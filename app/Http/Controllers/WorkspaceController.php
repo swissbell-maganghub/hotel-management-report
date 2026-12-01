@@ -90,10 +90,29 @@ class WorkspaceController extends Controller
         $canWastage = $user->canAccessWastage();
         $canModifyWastage = $user->canModifyWastage();
         $canReviewWastage = $user->canReviewWastage();
+        // Sama seperti POMEC: GM (read-only) hanya data final; staf input tanpa hak hapus melihat halaman input saja.
+        $wastageReadOnly = $canWastage && ! $canModifyWastage;
+        $wastageInputOnly = $canModifyWastage && ! $user->canDeleteWastage();
         $wastageReports = $canWastage
-            ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'records'])->latest('period_month')->latest('id')->get()
+            ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,wastage_report_id', 'records'])
+                ->when($wastageReadOnly, fn ($q) => $q->where('status', WastageReport::STATUS_APPROVED))
+                ->latest('period_month')->latest('id')->get()
             : collect();
         $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
+        // Baris harian untuk grafik dan tabel di browser (seperti pomecRecords); kecil, ~1 baris per hari.
+        $wastageRecordsPayload = $wastageReports->flatMap(fn (WastageReport $rep) => $rep->records->map(fn (WastageRecord $rec) => [
+            'id' => $rec->id,
+            'wastage_report_id' => $rep->id,
+            'record_code' => $rec->record_code,
+            'reading_date' => $rec->record_date?->format('Y-m-d'),
+            ...collect(WastageRecord::WASTE_FIELDS)->keys()->mapWithKeys(fn ($k) => [$k => (float) $rec->{$k}])->all(),
+            'total_kg' => (float) $rec->total_kg,
+            'covers' => (int) $rec->covers,
+            'kg_per_cover' => (float) $rec->kg_per_cover,
+            'ytd_kg' => (float) $rec->ytd_kg,
+            'ytd_cover' => (int) $rec->ytd_cover,
+            'notes' => $rec->notes,
+        ]))->sortBy('reading_date')->values()->all();
 
         $allWastageDailyRecords = $wastageReports
             ->flatMap(function (WastageReport $rep) {
@@ -341,10 +360,12 @@ class WorkspaceController extends Controller
             : $operationalDepartments->whereIn('id', $accessibleDeptIds)
         )->values();
         $requestedDept = strtoupper(trim((string) $request->query('dept', '')));
-        // Engineering melapor lewat POMEC: halaman departemennya adalah POMEC.
-        $engOnly = $accessibleDepts->count() === 1 && $accessibleDepts->first()->code === 'ENG';
-        if ($canPomec && $activeTab === 'reports' && ($requestedDept === 'ENG' || $engOnly)) {
-            $activeTab = 'pomec';
+        // Departemen yang melapor lewat modul: halaman departemennya adalah halaman modul (pola POMEC).
+        $moduleTabs = array_filter(['ENG' => $canPomec ? 'pomec' : null, 'FNB' => $canWastage ? 'wastage' : null]);
+        $onlyDept = $accessibleDepts->count() === 1 ? $accessibleDepts->first()->code : null;
+        $moduleDept = $requestedDept !== '' ? $requestedDept : $onlyDept;
+        if ($activeTab === 'reports' && isset($moduleTabs[$moduleDept])) {
+            $activeTab = $moduleTabs[$moduleDept];
         }
         $activeReportDept = ($activeTab === 'reports' && $accessibleDepts->contains(fn ($d) => $d->code === $requestedDept))
             ? $requestedDept
@@ -385,6 +406,10 @@ class WorkspaceController extends Controller
             'canWastage' => $canWastage,
             'canModifyWastage' => $canModifyWastage,
             'canReviewWastage' => $canReviewWastage,
+            'wastageReadOnly' => $wastageReadOnly,
+            'wastageRecordsPayload' => $wastageRecordsPayload,
+            'wastageInputOnly' => $wastageInputOnly,
+            'canDeleteWastage' => $user->canDeleteWastage(),
             'wastageReports' => $wastageReports,
             'wastageReportSummaries' => $wastageReportSummaries,
             'activeWastageReport' => $activeWastageReport,

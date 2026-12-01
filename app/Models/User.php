@@ -248,6 +248,7 @@ class User extends Authenticatable
         }
 
         $fnbId = self::fnbDepartmentId();
+
         return $fnbId ? $this->canViewDepartment((int) $fnbId) : false;
     }
 
@@ -262,6 +263,7 @@ class User extends Authenticatable
         }
 
         $fnbId = self::fnbDepartmentId();
+
         return $fnbId ? $this->canInputDepartment((int) $fnbId) : false;
     }
 
@@ -274,6 +276,12 @@ class User extends Authenticatable
         $fnbId = self::fnbDepartmentId();
 
         return $fnbId ? $this->canReviewDepartment((int) $fnbId) : false;
+    }
+
+    /** Hapus batch Wastage: level review F&B (HOD F&B dan IT Admin), sama seperti POMEC. */
+    public function canDeleteWastage(): bool
+    {
+        return $this->canReviewWastage();
     }
 
     /**

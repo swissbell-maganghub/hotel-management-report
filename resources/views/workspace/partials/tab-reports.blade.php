@@ -74,6 +74,7 @@
 
     <div id="reports-list-view" class="{{ $showOverview ? 'hidden' : '' }} space-y-4">
 
+
     <!-- Filter & Search Bar (Instant Client-Side Filtering) -->
     <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
 

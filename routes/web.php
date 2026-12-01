@@ -50,7 +50,9 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::get('/wastage/template', [WastageReportController::class, 'template'])->name('wastage.template');
     Route::get('/wastage/export/monthly/pdf', [WastageReportController::class, 'exportMonthlyPdf'])->name('wastage.export.monthly.pdf');
     Route::get('/wastage/records/{record}/pdf', [WastageReportController::class, 'exportRecordPdf'])->name('wastage.records.pdf');
-    Route::post('/wastage/{report}/status', [WastageReportController::class, 'updateStatus'])->name('wastage.status');
+    Route::get('/wastage/export/excel', [WastageReportController::class, 'exportExcel'])->name('wastage.export.excel');
+    // Persetujuan Wastage lewat alur laporan bersama (/reports/{id}/submit|review|approve); hapus batch untuk HOD F&B dan IT.
+    Route::delete('/wastage/{report}', [WastageReportController::class, 'destroy'])->name('wastage.destroy');
     // [WASTAGE-REPORT] END
 
     // System Topology (GM Read-Only & IT Admin Edit/Healthcheck)

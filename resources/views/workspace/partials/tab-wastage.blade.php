@@ -1,51 +1,30 @@
-{{-- [WASTAGE-REPORT] NEW FILE: Dashboard & Input Data Wastage Report --}}
+{{-- [WASTAGE-REPORT] Halaman Wastage Report, pola sama dengan POMEC Control. Isi kartu, grafik, dan tabel dirender workspace.js. --}}
 @php
     $isEn = $locale === 'en';
-    $currentReport = $activeWastageReport;
+    $wCard = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+    $field = 'w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal';
+    $fnbName = $departments->firstWhere('code', 'FNB')?->localizedName($locale) ?? 'Food & Beverage';
     $wasteFields = \App\Models\WastageRecord::WASTE_FIELDS;
-    $thCls = 'px-2 py-2 border border-slate-200 text-center align-middle text-[11px] font-bold text-navy';
-    $tdCls = 'px-2 py-2 border border-slate-200 text-right font-mono-num text-xs';
-
-    // [WASTAGE-REPORT] Helper 12 bulan Masehi & label periode
-    $masehiMonthNames = $isEn
-        ? [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December']
-        : [1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April', 5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus', 9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember'];
-
-    $formatPeriodLabel = function (string $ym) use ($masehiMonthNames): string {
-        $parts = explode('-', $ym);
-        if (count($parts) !== 2) {
-            return $ym;
-        }
-        $mNum = (int) $parts[1];
-
-        return ($masehiMonthNames[$mNum] ?? $parts[1]) . ' ' . $parts[0];
-    };
-
-    $selectedPeriodLabel = $formatPeriodLabel($wastageSelectedPeriod);
-    $wastageSearchDate = $wastageSearchDate ?? null;
-    $wastageRange = $wastageRange ?? 'month';
-    $wastageView = in_array(($wastageView ?? 'day'), ['day', 'month', 'year'], true) ? $wastageView : 'day';
-    $selectedYearLabel = substr($wastageSelectedPeriod, 0, 4);
-    $searchDateLabel = $wastageSearchDate
-        ? \Carbon\Carbon::createFromFormat('Y-m-d', $wastageSearchDate)->locale($isEn ? 'en' : 'id')->translatedFormat('d M Y')
-        : null;
-    $kpiScopeLabel = match (true) {
-        $searchDateLabel !== null => $searchDateLabel,
-        $wastageRange === 'last7' => ($isEn ? "Last 7 Days ({$selectedPeriodLabel})" : "7 Hari Terakhir ({$selectedPeriodLabel})"),
-        $wastageRange === 'last30' => ($isEn ? "Last 30 Days ({$selectedPeriodLabel})" : "30 Hari Terakhir ({$selectedPeriodLabel})"),
-        $wastageRange === 'all' => ($isEn ? "Year {$selectedYearLabel}" : "Tahun {$selectedYearLabel}"),
-        default => $selectedPeriodLabel,
-    };
+    // Kelompok kategori = tab rincian (seperti tab per utilitas di POMEC).
+    $wasteGroups = [
+        'Buffet' => $isEn ? 'Buffet' : 'Buffet',
+        'Preparation' => $isEn ? 'Preparation' : 'Preparation',
+        'Plate' => 'Plate Waste',
+        'Breakfast' => 'Breakfast',
+    ];
+    // Label bulan untuk modal pratinjau PDF (isi sebenarnya diatur workspace.js saat dibuka).
+    $wastageSelectedPeriod = $wastageSelectedPeriod ?? date('Y-m');
+    $selectedPeriodLabel = \Carbon\Carbon::parse("{$wastageSelectedPeriod}-01")->locale($isEn ? 'en' : 'id')->translatedFormat('F Y');
+    $wastageInputOnly = $wastageInputOnly ?? false;
+    $wastageReadOnly = $wastageReadOnly ?? false;
+    $segBtn = 'px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:bg-white aria-pressed:!text-navy aria-pressed:shadow-sm dark:aria-pressed:bg-[#2C374B] dark:aria-pressed:!text-white disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer';
+    $pill = 'px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-navy aria-pressed:bg-white aria-pressed:!text-navy aria-pressed:shadow-sm dark:aria-pressed:bg-[#2C374B] dark:aria-pressed:!text-white transition cursor-pointer';
 @endphp
 
-<div class="space-y-5">
-    {{-- Alert Flash Message & Validasi Error --}}
-    @if (session('status'))
-        <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
-            <span>{{ session('status') }}</span>
-            <button type="button" onclick="this.parentElement.remove()" class="text-emerald-600 hover:text-emerald-900 cursor-pointer">&times;</button>
-        </div>
-    @endif
+<div id="wastage-root" class="space-y-5" data-fields='@json($wasteFields)' data-groups='@json($wasteGroups)'
+    data-input-only="{{ $wastageInputOnly ? '1' : '0' }}" data-read-only="{{ $wastageReadOnly ? '1' : '0' }}" data-can-delete="{{ ($canDeleteWastage ?? false) ? '1' : '0' }}"
+    data-export-excel="{{ route('wastage.export.excel') }}" data-export-pdf="{{ route('wastage.export.monthly.pdf') }}">
+
     @if ($errors->any())
         <div id="wastage-validation-errors" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-crimson-dark text-xs font-semibold flex items-start justify-between gap-3">
             <ul class="list-disc list-inside space-y-0.5">
@@ -57,902 +36,341 @@
         </div>
     @endif
 
-    {{-- [WASTAGE-REPORT] Header & Sub-Navigasi (Tata letak rapi & sejajar) --}}
-    <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
-        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div class="min-w-0 space-y-1.5">
-                <span class="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-md bg-teal/10 text-teal font-mono-num text-[11px] font-bold uppercase tracking-wider">
-                    F&amp;B &bull; WASTAGE REPORT
-                </span>
-                <h2 class="text-lg sm:text-xl font-heading font-extrabold text-navy tracking-tight leading-snug">
-                    {{ $isEn ? 'Food Waste Management Dashboard' : 'Dashboard Laporan Food Waste' }}
-                </h2>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <a href="{{ route('wastage.template') }}"
-                    class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition cursor-pointer whitespace-nowrap"
-                    title="{{ $isEn ? 'Download sample Excel template' : 'Unduh Template Excel Harian' }}">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                    <span>{{ $isEn ? 'Excel Template' : 'Unduh Template' }}</span>
-                </a>
-
+    {{-- Tiga lapis seperti POMEC: (1) judul + aksi input, (2) tab, (3) filter + ekspor di atas isi. --}}
+    <div class="{{ $wCard }}">
+        <div class="p-4 space-y-3.5">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="space-y-1 min-w-0 max-w-3xl">
+                    <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
+                            <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
+                            <span aria-hidden="true">&rsaquo;</span>
+                        @endif
+                        <span>{{ $fnbName }}</span>
+                        <span aria-hidden="true">&rsaquo;</span>
+                        <span aria-current="page" class="font-semibold text-navy">Wastage Report</span>
+                    </nav>
+                    <h2 class="text-base font-heading font-extrabold text-navy truncate">Wastage Report{{ $wastageInputOnly ? ($isEn ? ' · Daily Data Input' : ' · Input Data Harian') : '' }}</h2>
+                    <p class="text-xs text-slate-500">
+                        @if ($wastageInputOnly)
+                            {{ $isEn ? 'Upload the Excel file or add data manually, then send it to the Head of Department. Check below which dates are still missing and the status of your reports.' : 'Unggah file Excel atau tambah data manual, lalu kirim ke Head of Department. Cek di bawah tanggal yang belum diisi dan status laporan Anda.' }}
+                        @elseif ($wastageReadOnly)
+                            {{ $isEn ? 'Daily F&B food waste per category and per guest cover. Only final reports (approved by GM) are shown.' : 'Sisa makanan harian F&B per kategori dan per cover tamu. Hanya laporan final (disetujui GM) yang ditampilkan.' }}
+                        @else
+                            {{ $isEn ? 'Daily F&B food waste in KG per category and per guest cover, compiled from the kitchen daily records and verified by the Head of Department.' : 'Sisa makanan (food waste) harian F&B dalam KG per kategori dan per cover tamu, disusun dari pencatatan harian dapur dan diverifikasi oleh Head of Department.' }}
+                        @endif
+                    </p>
+                </div>
                 @if ($canModifyWastage)
-                    <button type="button" onclick="window.openWastageUpload ? window.openWastageUpload() : document.getElementById('wastage-import-modal').showModal()"
-                        class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold bg-navy hover:bg-navy-light text-white transition cursor-pointer whitespace-nowrap">
-                        <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l4-4m0 0l4 4m-4-4v12"/></svg>
-                        <span>{{ $isEn ? 'Upload Excel' : 'Unggah File' }}</span>
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <a href="{{ route('wastage.template') }}" title="{{ $isEn ? 'Download the daily Excel template' : 'Unduh template Excel harian' }}"
+                            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-slate-500 hover:text-navy hover:bg-slate-100 text-xs font-semibold whitespace-nowrap transition">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                            Template
+                        </a>
+                        <button type="button" id="wastage-upload-toggle" aria-haspopup="dialog" onclick="window.openWastageUpload && window.openWastageUpload()"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 20V8m0 0l-4 4m4-4l4 4M4 4h16"/></svg>
+                            Import Excel
+                        </button>
+                        <button type="button" id="wastage-manual-toggle" aria-haspopup="dialog"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold whitespace-nowrap transition cursor-pointer">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg>
+                            {{ $isEn ? 'Add Data' : 'Tambah Data' }}
+                        </button>
+                    </div>
                 @endif
             </div>
+            {{-- Status pembaruan: data terakhir, hari tertinggal, antrean laporan (diisi workspace.js). --}}
+            <div id="wastage-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
         </div>
 
-        {{-- Pencarian Tanggal & Detail Metadata Aktif --}}
-        @if ($wastageReports->isNotEmpty() || $currentReport || ! empty($wastageSearchDate))
-            <div class="pt-4 border-t border-slate-100 space-y-3">
-                @if ($wastageReports->isNotEmpty() || ! empty($wastageSearchDate))
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        <form method="GET" action="{{ route('workspace.index') }}" class="flex flex-wrap items-center gap-2">
-                            <input type="hidden" name="tab" value="wastage">
-                            <label for="wastage-date-search" class="text-xs text-slate-500 font-semibold whitespace-nowrap">
-                                {{ $isEn ? 'Search Date:' : 'Cari Tanggal:' }}
-                            </label>
-                            <div class="inline-flex items-center gap-1.5">
-                                <input type="date" id="wastage-date-search" name="search_date" value="{{ $wastageSearchDate ?? '' }}"
-                                    class="h-9 px-3 text-xs font-mono-num rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/30 focus:border-teal">
-                                <button type="submit"
-                                    class="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-teal hover:bg-teal-light text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap">
-                                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z"/></svg>
-                                    <span>{{ $isEn ? 'Search' : 'Cari' }}</span>
-                                </button>
-                                @if (! empty($wastageSearchDate))
-                                    <a href="{{ route('workspace.index', ['tab' => 'wastage', 'period' => $wastageSelectedPeriod]) }}"
-                                        id="wastage-date-search-reset"
-                                        class="inline-flex items-center h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-600 transition whitespace-nowrap">
-                                        {{ $isEn ? 'Reset' : 'Reset' }}
-                                    </a>
-                                @endif
+        @unless ($wastageInputOnly)
+            <nav aria-label="{{ $isEn ? 'Wastage sections' : 'Bagian Wastage' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
+                @foreach (['all' => $isEn ? 'Overview' : 'Ringkasan'] + $wasteGroups + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
+                    <button type="button" data-wastage-open="{{ $key }}" aria-pressed="false" class="wastage-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
+                @endforeach
+            </nav>
+        @endunless
+    </div>
+
+    @unless ($wastageInputOnly)
+        {{-- Filter periode di kiri (disembunyikan di Perbandingan yang punya pemilih bulan sendiri), ekspor di kanan. --}}
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <label data-wastage-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
+                <select id="wastage-month-filter" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+            </label>
+            <div data-wastage-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span id="wastage-view-label">{{ $isEn ? 'Chart by' : 'Grafik per' }}</span>
+                <div role="group" aria-labelledby="wastage-view-label" class="flex gap-1 p-1 rounded-xl bg-slate-100">
+                    @foreach (['day' => $isEn ? 'Day' : 'Hari', 'week' => $isEn ? 'Week' : 'Minggu'] as $key => $label)
+                        <button type="button" data-wastage-view="{{ $key }}" aria-pressed="false" class="{{ $pill }}">{{ $label }}</button>
+                    @endforeach
+                </div>
+            </div>
+            {{-- Pengaturan grafik yang sama dengan POMEC (pilihan disimpan sekali untuk kedua halaman). --}}
+            <details data-wastage-period class="relative group">
+                <summary class="list-none inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer [&::-webkit-details-marker]:hidden">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 20V10m6 10V4m6 16v-7m4 7H2"/></svg>
+                    {{ $isEn ? 'Chart settings' : 'Pengaturan grafik' }}
+                    <svg class="w-3 h-3 transition group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
+                </summary>
+                <div class="absolute left-0 z-20 mt-1 w-80 rounded-xl border border-slate-200 bg-white shadow-lg p-3 space-y-3">
+                    <div class="space-y-1">
+                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Chart type' : 'Jenis grafik' }}</p>
+                        <div role="group" class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
+                            @foreach (['bar' => $isEn ? '3D Column' : 'Kolom 3D', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area', 'pie' => 'Pie', 'doughnut' => $isEn ? 'Doughnut' : 'Donat'] as $key => $label)
+                                <button type="button" data-wst-chart="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
+                            @endforeach
+                        </div>
+                    </div>
+                    <div class="space-y-1">
+                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Series layout' : 'Tata letak seri' }}</p>
+                        <div role="group" class="flex gap-1 p-1 rounded-xl bg-slate-100">
+                            @foreach (['stack' => $isEn ? 'Stacked' : 'Bertumpuk', 'group' => $isEn ? 'Grouped' : 'Berkelompok'] as $key => $label)
+                                <button type="button" data-wst-stack="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
+                            @endforeach
+                        </div>
+                        <p class="text-[10px] text-slate-400">{{ $isEn ? 'Same setting as POMEC Control. Line charts are always grouped.' : 'Pengaturan ini sama dengan POMEC Control. Grafik garis selalu berkelompok.' }}</p>
+                    </div>
+                    <p id="wastage-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800"></p>
+                </div>
+            </details>
+            <div data-wastage-compare class="hidden flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>{{ $isEn ? 'Compare' : 'Bandingkan' }}</span>
+                <select id="wastage-cmp-a" aria-label="{{ $isEn ? 'Month' : 'Bulan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                <span>vs</span>
+                <select id="wastage-cmp-b" aria-label="{{ $isEn ? 'Compared with' : 'Dibandingkan dengan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+            </div>
+            <details class="relative ml-auto group">
+                <summary class="list-none inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer [&::-webkit-details-marker]:hidden">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
+                    Export
+                    <svg class="w-3 h-3 transition group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
+                </summary>
+                <div class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-slate-200 bg-white shadow-lg p-1 text-xs font-semibold">
+                    <a id="wastage-export-excel" href="#" class="block px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5"></a>
+                    <a id="wastage-export-excel-year" href="#" class="block px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5"></a>
+                    <button type="button" id="wastage-export-pdf" class="block w-full text-left px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer"></button>
+                </div>
+            </details>
+        </div>
+
+        {{-- Kartu ringkasan berwarna seperti POMEC (diisi workspace.js mengikuti tab dan periode). --}}
+        <dl id="wastage-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></dl>
+
+        {{-- Ringkasan & tab kategori: grafik utama mengikuti Pengaturan grafik, lalu komposisi (donat). --}}
+        <div id="wastage-main" class="space-y-4">
+            <div class="{{ $wCard }} p-5 space-y-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h3 id="wastage-chart-title" class="text-sm font-heading font-bold text-navy"></h3>
+                        <p id="wastage-chart-note" class="text-xs text-slate-500"></p>
+                    </div>
+                    <div id="wastage-metric" role="group" aria-label="{{ $isEn ? 'Chart shows' : 'Grafik menampilkan' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
+                        @foreach (['kg' => 'KG', 'cover' => $isEn ? 'Guest covers' : 'Cover tamu'] as $key => $label)
+                            <button type="button" data-wastage-metric="{{ $key }}" aria-pressed="false" class="{{ $pill }} !py-1">{{ $label }}</button>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
+                    <canvas id="wastage-chart-trend" role="img"></canvas>
+                </div>
+                <p id="wastage-chart-hint" class="text-[11px] text-slate-500"></p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                @foreach (['wastage-share-group', 'wastage-share-item'] as $id)
+                    <div id="{{ $id }}" class="{{ $wCard }} p-5 space-y-3">
+                        <div>
+                            <h3 id="{{ $id }}-title" class="text-sm font-heading font-bold text-navy"></h3>
+                            <p id="{{ $id }}-note" class="text-xs text-slate-500"></p>
+                        </div>
+                        <div class="flex items-center gap-5">
+                            <div class="relative h-36 w-36 lg:h-44 lg:w-44 shrink-0">
+                                <canvas id="{{ $id }}-chart" role="img"></canvas>
+                                <div id="{{ $id }}-center" class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none"></div>
                             </div>
-                        </form>
-                    </div>
-                @endif
-
-                @if ($currentReport)
-                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 gap-2.5">
-                        <div class="lg:col-span-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Report Code' : 'Kode Laporan' }}</span>
-                            <span class="block font-heading font-bold text-navy font-mono-num text-xs truncate" title="{{ $currentReport->report_code }}">
-                                {{ $currentReport->report_code }}
-                            </span>
-                        </div>
-                        <div class="lg:col-span-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Period' : 'Periode Laporan' }}</span>
-                            <span class="block font-heading font-bold text-navy font-mono-num text-xs truncate">
-                                {{ $currentReport->period_month }}
-                            </span>
-                        </div>
-                        <div class="lg:col-span-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Imported By' : 'Diimpor Oleh' }}</span>
-                            <span class="block font-bold text-navy text-xs truncate" title="{{ $currentReport->importer?->name ?? 'System' }}">
-                                {{ $currentReport->importer?->name ?? 'Manual System' }}
-                            </span>
-                        </div>
-                        <div class="lg:col-span-3 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Source File' : 'Nama File Sumber' }}</span>
-                            <span class="block font-bold text-navy text-xs truncate" title="{{ $currentReport->original_filename ?? 'Input Manual' }}">
-                                {{ $currentReport->original_filename ?? 'Input Manual' }}
-                            </span>
-                        </div>
-                        <div class="lg:col-span-2 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Import Date' : 'Tanggal Impor' }}</span>
-                            <span class="block font-bold font-mono-num text-navy text-xs truncate">
-                                {{ $currentReport->imported_at ? $currentReport->imported_at->copy()->timezone('Asia/Makassar')->format('d M Y H:i') : $currentReport->created_at->copy()->timezone('Asia/Makassar')->format('d M Y') }}
-                            </span>
-                        </div>
-                        <div class="lg:col-span-1 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                            <span class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Records' : 'Jumlah Hari' }}</span>
-                            <span class="block font-heading font-bold text-navy font-mono-num text-xs truncate">
-                                {{ $currentReport->records->count() }} {{ $isEn ? 'd' : 'hari' }}
-                            </span>
+                            <ul id="{{ $id }}-legend" class="flex-1 min-w-0 max-w-sm space-y-2 text-xs"></ul>
                         </div>
                     </div>
-                @endif
-            </div>
-        @endif
-
-        {{-- [WASTAGE-REPORT] Ringkasan status pembaruan data harian seperti POMEC --}}
-        @php
-            $latestWastageDate = $wastageReports->flatMap->records->max('record_date');
-        @endphp
-        <div id="wastage-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500">
-            <span class="font-semibold text-navy">
-                {{ $isEn ? 'Latest daily record:' : 'Data harian terakhir:' }}
-                <span class="font-mono-num text-teal">
-                    {{ $latestWastageDate ? \Carbon\Carbon::parse($latestWastageDate)->locale($isEn ? 'en' : 'id')->translatedFormat('d M Y') : ($isEn ? 'No data yet' : 'Belum ada data') }}
-                </span>
-            </span>
-            <span class="text-slate-300">&bull;</span>
-            <span>
-                {{ $kpiScopeLabel }}:
-                <strong class="font-mono-num text-navy">{{ $wastageDailyRecords->count() }}</strong> {{ $isEn ? 'days recorded' : 'hari tercatat' }}
-            </span>
-            <span id="wastage-queue-pills" class="flex flex-wrap gap-1.5 ml-auto"></span>
-        </div>
-    </div>
-
-    {{-- [WASTAGE-REPORT] KPI Cards: Total Wastage (KG), Total Cover, KG per Cover (sinkron dengan tanggal cari / bulan terpilih) --}}
-    @php
-        $kpiHasDailyRows = $wastageDailyRecords->isNotEmpty();
-        $kpiFallbackMonth = empty($wastageSearchDate) && $wastageRange === 'month' && $currentReport && $currentReport->period_month === $wastageSelectedPeriod;
-        $kpiKg = $kpiHasDailyRows
-            ? (float) $wastageDailyRecords->sum('total_kg')
-            : ($kpiFallbackMonth ? (float) $currentReport->total_wastage_kg : 0.0);
-        $kpiCover = $kpiHasDailyRows
-            ? (int) $wastageDailyRecords->sum('covers')
-            : ($kpiFallbackMonth ? (int) $currentReport->total_cover : 0);
-        $kpiRatio = $kpiCover > 0 ? round($kpiKg / $kpiCover, 4) : 0.0;
-        $kpiLastRecord = $wastageDailyRecords->last();
-        $kpiYtdKg = ($kpiLastRecord && (float) $kpiLastRecord->ytd_kg > 0)
-            ? (float) $kpiLastRecord->ytd_kg
-            : ($kpiFallbackMonth ? (float) $currentReport->ytd_kg : $kpiKg);
-        $kpiYtdCover = ($kpiLastRecord && (int) $kpiLastRecord->ytd_cover > 0)
-            ? (int) $kpiLastRecord->ytd_cover
-            : ($kpiFallbackMonth ? (int) $currentReport->ytd_cover : $kpiCover);
-    @endphp
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {{-- Total Wastage KG --}}
-        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-            <div class="space-y-2">
-                <div class="flex items-center justify-between text-slate-500 text-xs font-medium gap-2">
-                    <span class="truncate">{{ $isEn ? 'Total Wastage' : 'Total Wastage' }} ({{ $kpiScopeLabel }})</span>
-                    <span class="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-xs shrink-0">KG</span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                    <span class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ number_format($kpiKg, 2, ',', '.') }}
-                    </span>
-                    <span class="text-xs font-medium text-slate-500">KG</span>
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-400 font-mono-num">
-                {{ ($kpiHasDailyRows || $kpiFallbackMonth) ? 'YTD: ' . number_format($kpiYtdKg, 2, ',', '.') . ' KG' : $kpiScopeLabel }}
-            </div>
-        </div>
-
-        {{-- Total Cover --}}
-        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-            <div class="space-y-2">
-                <div class="flex items-center justify-between text-slate-500 text-xs font-medium gap-2">
-                    <span class="truncate">{{ $isEn ? 'Total Cover' : 'Total Cover Tamu' }}</span>
-                    <span class="w-8 h-8 rounded-xl bg-teal/10 text-teal flex items-center justify-center shrink-0">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-                    </span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                    <span class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ number_format($kpiCover, 0, ',', '.') }}
-                    </span>
-                    <span class="text-xs font-medium text-slate-500">Covers</span>
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-400 font-mono-num">
-                {{ ($kpiHasDailyRows || $kpiFallbackMonth) ? 'YTD Cover: ' . number_format($kpiYtdCover, 0, ',', '.') : $kpiScopeLabel }}
-            </div>
-        </div>
-
-        {{-- KG per Cover --}}
-        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-            <div class="space-y-2">
-                <div class="flex items-center justify-between text-slate-500 text-xs font-medium gap-2">
-                    <span class="truncate">{{ $isEn ? 'KG / Cover Ratio' : 'Rasio KG / Cover' }}</span>
-                    <span class="w-8 h-8 rounded-xl bg-cyan-50 text-teal flex items-center justify-center font-bold text-xs shrink-0">&empty;</span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                    <span class="text-2xl font-heading font-extrabold font-mono-num text-teal">
-                        {{ number_format($kpiRatio, 4, ',', '.') }}
-                    </span>
-                    <span class="text-xs font-medium text-slate-500">KG/Cov</span>
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 text-[11px] text-slate-400">
-                @php
-                    $grams = $kpiRatio * 1000;
-                @endphp
-                &asymp; {{ number_format($grams, 1, ',', '.') }} gram per tamu
-            </div>
-        </div>
-
-        {{-- Total Laporan / Status Impor --}}
-        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-            <div class="space-y-2">
-                <div class="flex items-center justify-between text-slate-500 text-xs font-medium gap-2">
-                    <span class="truncate">{{ $isEn ? 'Database Records' : 'Total Batch Laporan' }}</span>
-                    <span class="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                    </span>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                    <span class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ $wastageReports->count() }}
-                    </span>
-                    <span class="text-xs font-medium text-slate-500">{{ $isEn ? 'reports' : 'periode' }}</span>
-                </div>
-            </div>
-            <div class="pt-2 border-t border-slate-100 text-[11px] text-emerald-700 font-medium">
-                Data terintegrasi Food Waste F&amp;B
-            </div>
-        </div>
-    </div>
-
-    {{-- [WASTAGE-REPORT] Bar Navigasi Halaman Hari, Bulan, Tahun bergaya POMEC Control --}}
-    <div class="@container">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <div role="group" aria-label="{{ $isEn ? 'Wastage Report View' : 'Tampilan Wastage Report' }}" class="flex gap-1 max-w-full overflow-x-auto p-1 rounded-xl bg-slate-100">
-                @foreach ([
-                    'day' => $isEn ? 'Day' : 'Hari',
-                    'month' => $isEn ? 'Month' : 'Bulan',
-                    'year' => $isEn ? 'Year' : 'Tahun',
-                ] as $vKey => $vLabel)
-                    <button type="button"
-                        data-wastage-view="{{ $vKey }}"
-                        aria-pressed="{{ $wastageView === $vKey ? 'true' : 'false' }}"
-                        class="wastage-view-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:bg-teal aria-pressed:!text-white transition cursor-pointer">{{ $vLabel }}</button>
                 @endforeach
             </div>
-            <div id="wastage-view-subtitle" class="text-xs font-medium text-slate-500">
-                @if ($wastageView === 'month')
-                    {{ $isEn ? "Monthly analytics & summary — Year {$selectedYearLabel}" : "Grafik & rekap bulanan — Tahun {$selectedYearLabel}" }}
-                @elseif ($wastageView === 'year')
-                    {{ $isEn ? 'Yearly analytics, YTD & multi-year comparison' : 'Grafik tahunan, evaluasi YTD & perbandingan antar tahun' }}
-                @else
-                    {{ $isEn ? "Daily analytics & Excel table — {$kpiScopeLabel}" : "Grafik & tabel harian — {$kpiScopeLabel}" }}
-                @endif
-            </div>
-        </div>
-    </div>
 
-    {{-- [WASTAGE-REPORT] Tabel Tunggal Sesuai Template Excel (bersih tanpa warna latar) --}}
-    @php
-        $fmtVal = fn ($v): string => fmod((float) $v, 1.0) == 0.0
-            ? number_format((float) $v, 0, ',', '.')
-            : number_format((float) $v, 1, ',', '.');
-        $totalRowKg = (float) $wastageDailyRecords->sum('total_kg');
-        $totalRowCover = (int) $wastageDailyRecords->sum('covers');
-        $totalRowRatio = $totalRowCover > 0 ? ($totalRowKg / $totalRowCover) : 0.0;
-    @endphp
-    <div class="bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden space-y-4 p-5">
-        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div>
-                <h3 id="wastage-table-card-title"
-                    data-title-day="{{ ($isEn ? 'Food Waste Report Table' : 'Tabel Laporan Food Waste') . ' — ' . $kpiScopeLabel }}"
-                    data-title-month="{{ ($isEn ? 'Monthly Food Waste Summary' : 'Rekap Food Waste Bulanan') . ' — ' . ($isEn ? "Year {$selectedYearLabel}" : "Tahun {$selectedYearLabel}") }}"
-                    data-title-year="{{ $isEn ? 'Yearly Food Waste Summary' : 'Rekap Food Waste Tahunan' }}"
-                    class="text-base font-heading font-bold text-navy">
-                    @if ($wastageView === 'month')
-                        {{ $isEn ? "Monthly Food Waste Summary — Year {$selectedYearLabel}" : "Rekap Food Waste Bulanan — Tahun {$selectedYearLabel}" }}
-                    @elseif ($wastageView === 'year')
-                        {{ $isEn ? 'Yearly Food Waste Summary' : 'Rekap Food Waste Tahunan' }}
-                    @else
-                        {{ $isEn ? 'Food Waste Report Table' : 'Tabel Laporan Food Waste' }} &mdash; {{ $kpiScopeLabel }}
-                    @endif
-                </h3>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-                {{-- [WASTAGE-REPORT] Filter Periode Bulan Masehi --}}
-                <form method="GET" action="{{ route('workspace.index') }}" class="inline-flex items-center gap-1.5">
-                    <input type="hidden" name="tab" value="wastage">
-                    <input type="hidden" name="view" id="wastage-period-view-input" value="{{ $wastageView }}">
-                    <label for="wastage-period-filter" class="text-xs text-slate-500 font-medium">
-                        {{ $isEn ? 'Month:' : 'Periode Bulan:' }}
-                    </label>
-                    <select name="period" id="wastage-period-filter" onchange="this.form.submit()"
-                        class="h-8.5 px-2.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/30 focus:border-teal">
-                        @foreach ($wastageAvailableYears as $yr)
-                            @if ($wastageAvailableYears->count() > 1)
-                                <optgroup label="{{ $isEn ? "Year {$yr}" : "Tahun {$yr}" }}">
-                            @endif
-                            @for ($mNum = 1; $mNum <= 12; $mNum++)
-                                @php
-                                    $pKey = sprintf('%04d-%02d', (int) $yr, $mNum);
-                                    $pDays = $wastagePeriodsWithData->get($pKey);
-                                @endphp
-                                <option value="{{ $pKey }}" {{ $wastageSelectedPeriod === $pKey ? 'selected' : '' }}>
-                                    {{ $masehiMonthNames[$mNum] }} {{ $yr }}{{ $pDays !== null && $pDays > 0 ? " • ({$pDays} " . ($isEn ? 'days' : 'hari') . ')' : '' }}
-                                </option>
-                            @endfor
-                            @if ($wastageAvailableYears->count() > 1)
-                                </optgroup>
-                            @endif
-                        @endforeach
-                    </select>
-                </form>
-
-                <div id="wastage-scope-badge"
-                    data-day-label="Total: {{ $wastageDailyRecords->count() }} {{ $isEn ? 'days' : 'hari' }}"
-                    class="text-xs font-mono-num text-slate-500 font-semibold px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
-                    Total: {{ $wastageDailyRecords->count() }} {{ $isEn ? 'days' : 'hari' }}
-                </div>
-                {{-- [WASTAGE-REPORT] Tombol tampil/sembunyikan grafik di dalam kartu tabel --}}
-                <button type="button" id="wastage-charts-toggle"
-                    class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 transition cursor-pointer whitespace-nowrap">
-                    {{ $isEn ? 'Hide Charts' : 'Sembunyikan Grafik' }}
-                </button>
-                @if ($canModifyWastage)
-                    <button type="button" onclick="document.getElementById('wastage-daily-input-panel').classList.toggle('hidden')"
-                        class="px-3.5 py-1.5 rounded-xl border border-teal text-teal hover:bg-teal hover:text-white text-xs font-semibold transition cursor-pointer">
-                        + {{ $isEn ? 'Add Daily Data' : 'Tambah Data Harian' }}
-                    </button>
-                @endif
-            </div>
-        </div>
-
-        {{-- [WASTAGE-REPORT] Pill bulan Masehi aktif yang sedang dipilih (bulan lain disembunyikan) --}}
-        @if ($wastagePeriodsWithData->has($wastageSelectedPeriod))
-            @php
-                $activePeriodDays = (int) $wastagePeriodsWithData->get($wastageSelectedPeriod, 0);
-            @endphp
-            <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                <span class="text-[11px] font-semibold text-slate-400 mr-1">
-                    {{ $isEn ? 'Available Months:' : 'Bulan Terisi:' }}
-                </span>
-                <a href="{{ route('workspace.index', ['tab' => 'wastage', 'period' => $wastageSelectedPeriod]) }}"
-                    class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-semibold transition bg-navy text-white border-navy">
-                    <span>{{ $selectedPeriodLabel }}</span>
-                    <span class="font-mono-num text-[10px] text-slate-200">({{ $activePeriodDays }} {{ $isEn ? 'd' : 'hari' }})</span>
-                </a>
-            </div>
-        @endif
-
-        {{-- Form Input Baris Harian (Collapsible) --}}
-        @if ($canModifyWastage)
-            @php
-                $hasDailyInputErrors = $errors->hasAny([
-                    'period_month', 'record_date', 'record_code',
-                    'buffet_lunch', 'buffet_dinner', 'buffet_gravity',
-                    'prep_butcher', 'prep_main_kitchen', 'prep_pastry', 'prep_cold_kitchen',
-                    'plate_waste', 'breakfast_cafe', 'covers', 'notes',
-                ]);
-                $defaultManualPeriod = old('period_month', $wastageSelectedPeriod);
-                $fallbackManualDate = $wastageSelectedPeriod === date('Y-m') ? date('Y-m-d') : $wastageSelectedPeriod . '-01';
-                $defaultManualDate = old('record_date', $fallbackManualDate);
-                $defaultManualCode = 'WST-' . str_replace('-', '', $defaultManualDate) . '-001';
-            @endphp
-            <div id="wastage-daily-input-panel" class="{{ $hasDailyInputErrors ? '' : 'hidden' }} bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
-                <div class="flex items-center justify-between">
-                    <span class="text-xs font-bold text-navy uppercase tracking-wider">
-                        {{ $isEn ? 'Input Daily Food Waste' : 'Form Input Data Harian' }} ({{ $selectedPeriodLabel }})
-                    </span>
-                    <button type="button" onclick="document.getElementById('wastage-daily-input-panel').classList.add('hidden')" class="text-slate-400 hover:text-navy text-xs cursor-pointer">&times; {{ $isEn ? 'Close' : 'Tutup' }}</button>
-                </div>
-                <form method="POST" action="{{ route('wastage.daily') }}" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
-                    @csrf
+            {{-- Rincian harian (TanStack, sama seperti POMEC): kolom mengikuti tab; klik grafik melompat ke barisnya. --}}
+            <div id="wastage-records-card" class="{{ $wCard }} overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Periode Bulan</label>
-                        <input type="month" id="wastage-manual-period" name="period_month" required value="{{ $defaultManualPeriod }}"
-                            onchange="const d=document.getElementById('wastage-manual-date');if(d&&this.value&&!String(d.value).startsWith(this.value)){d.value=this.value+'-01';}"
-                            class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal (Date)</label>
-                        <input type="date" id="wastage-manual-date" name="record_date" required value="{{ $defaultManualDate }}"
-                            onchange="const p=document.getElementById('wastage-manual-period');const c=document.getElementById('wastage-manual-code');if(p&&this.value){p.value=String(this.value).slice(0,7);}if(c&&this.value){c.placeholder='Otomatis: WST-'+String(this.value).replace(/-/g,'')+'-001';}"
-                            class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label for="wastage-manual-code" class="block text-[11px] font-semibold text-slate-600 mb-1">{{ $isEn ? 'Report ID (Optional)' : 'ID Laporan (Opsional)' }}</label>
-                        <input type="text" id="wastage-manual-code" name="record_code" maxlength="50" pattern="[A-Za-z0-9._-]+"
-                            value="{{ old('record_code', '') }}"
-                            placeholder="Otomatis: {{ $defaultManualCode }}"
-                            class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Lunch</label>
-                        <input type="number" step="0.01" min="0" name="buffet_lunch" value="{{ old('buffet_lunch', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Dinner</label>
-                        <input type="number" step="0.01" min="0" name="buffet_dinner" value="{{ old('buffet_dinner', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Gravity</label>
-                        <input type="number" step="0.01" min="0" name="buffet_gravity" value="{{ old('buffet_gravity', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Butcher</label>
-                        <input type="number" step="0.01" min="0" name="prep_butcher" value="{{ old('prep_butcher', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Main Kitchen</label>
-                        <input type="number" step="0.01" min="0" name="prep_main_kitchen" value="{{ old('prep_main_kitchen', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Pastry</label>
-                        <input type="number" step="0.01" min="0" name="prep_pastry" value="{{ old('prep_pastry', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Cold Kitchen</label>
-                        <input type="number" step="0.01" min="0" name="prep_cold_kitchen" value="{{ old('prep_cold_kitchen', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Plate Waste</label>
-                        <input type="number" step="0.01" min="0" name="plate_waste" value="{{ old('plate_waste', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Breakfast Swiss</label>
-                        <input type="number" step="0.01" min="0" name="breakfast_cafe" value="{{ old('breakfast_cafe', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 mb-1">Cover (Tamu)</label>
-                        <input type="number" min="0" name="covers" required value="{{ old('covers', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
-                    </div>
-                    <div class="col-span-2 sm:col-span-4 lg:col-span-6 flex justify-end gap-2 pt-2">
-                        <button type="submit" class="px-4 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold cursor-pointer">
-                            {{ $isEn ? 'Save Row' : 'Simpan Baris Data' }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        @endif
-
-        {{-- [WASTAGE-REPORT] 3 Grafik Analisis (Harian lebar penuh di atas, Bulanan & Tahunan berdampingan) di dalam kartu tabel --}}
-        <div id="wastage-charts-grid" class="grid grid-cols-1 xl:grid-cols-2 gap-4 pb-2 border-b border-slate-100">
-            {{-- Card 1: Grafik Per Hari (Tampilan Hari) --}}
-            <div data-wastage-panel="day" class="xl:col-span-2 bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 {{ $wastageView === 'day' ? '' : 'hidden' }}">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Daily Chart' : 'Grafik Per Hari' }}</div>
-                        <p id="wastage-chart-daily-hero" class="text-2xl sm:text-3xl font-heading font-extrabold font-mono-num text-navy">-</p>
-                        <p id="wastage-chart-daily-meta" class="text-xs text-slate-500">-</p>
+                        <h3 id="wastage-records-title" class="text-sm font-heading font-bold text-navy"></h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Same columns as the daily Excel template. Click a column header to sort.' : 'Kolom sama dengan template Excel harian. Klik judul kolom untuk mengurutkan.' }}</p>
                     </div>
                 </div>
-                <div class="relative h-60 w-full">
-                    <canvas id="wastage-chart-daily"></canvas>
-                    <div id="wastage-chart-daily-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4"></div>
-                </div>
-                <div id="wastage-chart-daily-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 text-[11px] text-slate-500 border-t border-slate-100"></div>
-            </div>
-
-            {{-- Card 2: Grafik Per Bulan (Tampilan Bulan) --}}
-            <div data-wastage-panel="month" class="bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 {{ $wastageView === 'month' ? '' : 'hidden' }}">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Monthly Chart' : 'Grafik Per Bulan' }}</div>
-                        <p id="wastage-chart-monthly-hero" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</p>
-                        <p id="wastage-chart-monthly-meta" class="text-xs text-slate-500">-</p>
-                    </div>
-                    <select id="wastage-chart-month-filter"
-                        aria-label="{{ $isEn ? 'Select month for monthly chart' : 'Pilih bulan untuk grafik per bulan' }}"
-                        class="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                </div>
-                <div class="relative h-52 w-full">
-                    <canvas id="wastage-chart-monthly"></canvas>
-                    <div id="wastage-chart-monthly-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4"></div>
-                </div>
-                <div id="wastage-chart-monthly-mom" class="hidden pt-2 border-t border-slate-100 text-xs"></div>
-            </div>
-
-            {{-- Card 3: Grafik Per Tahun & Evaluasi YTD (Tampilan Tahun) --}}
-            <div data-wastage-panel="year" class="bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 {{ $wastageView === 'year' ? '' : 'hidden' }}">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Yearly Chart & YTD Evaluation' : 'Grafik Per Tahun & Evaluasi YTD' }}</div>
-                        <p id="wastage-chart-yearly-hero" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</p>
-                        <p id="wastage-chart-yearly-meta" class="text-xs text-slate-500">-</p>
-                    </div>
-                    <select id="wastage-chart-yearly-filter"
-                        aria-label="{{ $isEn ? 'Select mode or year for yearly chart' : 'Pilih mode atau tahun untuk grafik per tahun' }}"
-                        class="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                </div>
-                <div class="relative h-52 w-full">
-                    <canvas id="wastage-chart-yearly"></canvas>
-                    <div id="wastage-chart-yearly-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4"></div>
-                </div>
-                <dl id="wastage-chart-yearly-eval" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100"></dl>
-            </div>
-
-            {{-- [WASTAGE-REPORT] Card 4: Grafik Pembanding Bulan (Tampilan Bulan) --}}
-            <div data-wastage-panel="month" class="bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 {{ $wastageView === 'month' ? '' : 'hidden' }}">
-                <div class="flex flex-wrap items-start justify-between gap-2.5">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulan' }}</div>
-                        <p id="wastage-chart-compare-monthly-hero" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</p>
-                        <p id="wastage-chart-compare-monthly-meta" class="text-xs text-slate-500">-</p>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <select id="wastage-chart-compare-month-a"
-                            aria-label="{{ $isEn ? 'Select first month to compare' : 'Pilih bulan pertama untuk dibandingkan' }}"
-                            class="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                        <span class="text-[11px] font-semibold text-slate-400">vs</span>
-                        <select id="wastage-chart-compare-month-b"
-                            aria-label="{{ $isEn ? 'Select second month to compare' : 'Pilih bulan pembanding' }}"
-                            class="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                    </div>
-                </div>
-                <div class="relative h-52 w-full">
-                    <canvas id="wastage-chart-compare-monthly"></canvas>
-                    <div id="wastage-chart-compare-monthly-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4"></div>
-                </div>
-                <dl id="wastage-chart-compare-monthly-summary" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100"></dl>
-            </div>
-
-            {{-- [WASTAGE-REPORT] Card 5: Grafik Pembanding Tahun (Tampilan Tahun) --}}
-            <div data-wastage-panel="year" class="bg-white border border-slate-200/80 rounded-xl p-4 space-y-3 {{ $wastageView === 'year' ? '' : 'hidden' }}">
-                <div class="flex flex-wrap items-start justify-between gap-2.5">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Yearly Comparison' : 'Perbandingan Tahun' }}</div>
-                        <p id="wastage-chart-compare-yearly-hero" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</p>
-                        <p id="wastage-chart-compare-yearly-meta" class="text-xs text-slate-500">-</p>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <select id="wastage-chart-compare-year-a"
-                            aria-label="{{ $isEn ? 'Select first year to compare' : 'Pilih tahun pertama untuk dibandingkan' }}"
-                            class="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                        <span class="text-[11px] font-semibold text-slate-400">vs</span>
-                        <select id="wastage-chart-compare-year-b"
-                            aria-label="{{ $isEn ? 'Select second year to compare' : 'Pilih tahun pembanding' }}"
-                            class="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></select>
-                    </div>
-                </div>
-                <div class="relative h-52 w-full">
-                    <canvas id="wastage-chart-compare-yearly"></canvas>
-                    <div id="wastage-chart-compare-yearly-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-slate-400 px-4"></div>
-                </div>
-                <dl id="wastage-chart-compare-yearly-summary" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100"></dl>
-            </div>
-        </div>
-
-        @php
-            $wastageDailyChunks = $wastageDailyRecords->isNotEmpty()
-                ? $wastageDailyRecords->chunk(6)->values()
-                : collect([collect()]);
-        @endphp
-        <div id="wastage-daily-table-wrap" data-wastage-table="day" class="space-y-3 {{ $wastageView === 'day' ? '' : 'hidden' }}">
-            {{-- [WASTAGE-REPORT] Tombol Preview PDF bulanan di atas tabel FOOD WASTE --}}
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-semibold text-slate-600">
-                    {{ $isEn ? "Monthly Food Waste Table — {$selectedPeriodLabel}" : "Tabel Food Waste Bulanan — {$selectedPeriodLabel}" }}
-                </span>
-                <button type="button"
-                    id="wastage-table-preview-pdf-btn"
-                    data-preview-url="{{ route('wastage.export.monthly.pdf', ['period' => $wastageSelectedPeriod, 'mode' => 'preview']) }}"
-                    data-download-url="{{ route('wastage.export.monthly.pdf', ['period' => $wastageSelectedPeriod]) }}"
-                    data-period-label="{{ $selectedPeriodLabel }}"
-                    onclick="window.openWastagePdfPreview && window.openWastagePdfPreview(this.getAttribute('data-preview-url'), this.getAttribute('data-download-url'), this.getAttribute('data-period-label'))"
-                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-crimson hover:bg-crimson-dark text-white text-xs font-semibold shadow-xs transition cursor-pointer whitespace-nowrap"
-                    title="{{ $isEn ? "Preview & Export {$selectedPeriodLabel} to PDF" : "Preview & Ekspor PDF Bulanan {$selectedPeriodLabel}" }}">
-                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                    <span>Preview PDF ({{ $selectedPeriodLabel }})</span>
-                </button>
-            </div>
-            @foreach ($wastageDailyChunks as $chunkIdx => $chunkRecords)
-                @php
-                    $chunkFirstDate = $chunkRecords->first()?->record_date?->format('M j, Y');
-                    $chunkLastDate = $chunkRecords->last()?->record_date?->format('M j, Y');
-                    $chunkRangeLabel = $chunkFirstDate
-                        ? ($chunkFirstDate === $chunkLastDate ? $chunkFirstDate : "{$chunkFirstDate} – {$chunkLastDate}")
-                        : null;
-                    $chunkKg = (float) $chunkRecords->sum('total_kg');
-                    $chunkCover = (int) $chunkRecords->sum('covers');
-                    $chunkRatio = $chunkCover > 0 ? ($chunkKg / $chunkCover) : 0.0;
-                    $lastChunkRec = $chunkRecords->last();
-                    $chunkYtdKg = ($lastChunkRec && (float) $lastChunkRec->ytd_kg > 0) ? (float) $lastChunkRec->ytd_kg : $chunkKg;
-                    $chunkYtdCover = ($lastChunkRec && (int) $lastChunkRec->ytd_cover > 0) ? (int) $lastChunkRec->ytd_cover : $chunkCover;
-                    $rangeStart = ($chunkIdx * 6) + 1;
-                    $rangeEnd = ($chunkIdx * 6) + $chunkRecords->count();
-                @endphp
-                <div class="overflow-x-auto border border-slate-200 rounded-xl {{ $chunkIdx === 0 ? '' : 'hidden' }}"
-                    data-wastage-daily-chunk="{{ $chunkIdx + 1 }}"
-                    data-range-start="{{ $rangeStart }}"
-                    data-range-end="{{ $rangeEnd }}">
-                    <table class="w-full min-w-[1280px] border-collapse text-xs">
-                        <thead>
-                            <tr>
-                                <th colspan="17" class="px-3 py-2.5 border border-slate-200 text-center text-sm font-heading font-extrabold tracking-wide text-navy uppercase">
-                                    FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR &mdash; {{ strtoupper($kpiScopeLabel) }}
-                                    @if ($wastageDailyChunks->count() > 1)
-                                        ({{ ($isEn ? 'Table' : 'Tabel') . ' ' . ($chunkIdx + 1) . '/' . $wastageDailyChunks->count() . ($chunkRangeLabel ? " • {$chunkRangeLabel}" : '') }})
-                                    @endif
-                                </th>
-                            </tr>
-                            <tr>
-                                <th rowspan="2" class="{{ $thCls }} min-w-[130px]">{{ $isEn ? 'Report ID' : 'ID Laporan' }}</th>
-                                <th rowspan="2" class="{{ $thCls }} min-w-[115px]">Date</th>
-                                <th colspan="3" class="{{ $thCls }}">Buffet Lunch, Dinner, Gravity</th>
-                                <th colspan="4" class="{{ $thCls }}">Preparation</th>
-                                <th rowspan="2" class="{{ $thCls }}">Plate Waste</th>
-                                <th rowspan="2" class="{{ $thCls }}">Breakfast Swiss</th>
-                                <th rowspan="2" class="{{ $thCls }}">TOTAL KG/Day</th>
-                                <th rowspan="2" class="{{ $thCls }}">COVER</th>
-                                <th rowspan="2" class="{{ $thCls }}">KG YTD</th>
-                                <th rowspan="2" class="{{ $thCls }}">COVER YTD</th>
-                                <th rowspan="2" class="{{ $thCls }}">KG/COVER</th>
-                                <th rowspan="2" class="{{ $thCls }}">Aksi</th>
-                            </tr>
-                            <tr>
-                                <th class="{{ $thCls }}">Lunch</th>
-                                <th class="{{ $thCls }}">Dinner</th>
-                                <th class="{{ $thCls }}">Gravity</th>
-                                <th class="{{ $thCls }}">Butcher</th>
-                                <th class="{{ $thCls }}">Main Kitchen</th>
-                                <th class="{{ $thCls }}">Pastry</th>
-                                <th class="{{ $thCls }}">Cold Kitchen</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100 text-slate-700">
-                            @forelse ($chunkRecords as $rec)
-                                @php
-                                    $rep = $rec->report;
-                                    $isRowActive = $currentReport && $currentReport->id === $rec->wastage_report_id;
-                                    $rowCode = $rec->record_code ?: ($rep?->report_code ?? '-');
-                                    $rowDateFormatted = $rec->record_date
-                                        ? ($rec->record_date->format('j') . ' ' . ($masehiMonthNames[(int) $rec->record_date->format('n')] ?? $rec->record_date->format('F')) . ' ' . $rec->record_date->format('Y'))
-                                        : $selectedPeriodLabel;
-                                    $rowPdfLabel = "{$rowCode} ({$rowDateFormatted})";
-                                    $rowPreviewUrl = route('wastage.records.pdf', ['record' => $rec->id, 'mode' => 'preview']);
-                                    $rowDownloadUrl = route('wastage.records.pdf', ['record' => $rec->id]);
-                                @endphp
-                                <tr class="hover:bg-slate-50 transition {{ $isRowActive ? 'font-semibold' : '' }}">
-                                    <td class="px-2.5 py-2 border border-slate-200 font-mono-num text-teal font-semibold whitespace-nowrap">
-                                        <button type="button"
-                                            data-wastage-record-id-btn="{{ $rec->id }}"
-                                            data-preview-url="{{ $rowPreviewUrl }}"
-                                            data-download-url="{{ $rowDownloadUrl }}"
-                                            data-period-label="{{ $rowPdfLabel }}"
-                                            onclick="window.openWastagePdfPreview && window.openWastagePdfPreview(this.getAttribute('data-preview-url'), this.getAttribute('data-download-url'), this.getAttribute('data-period-label'))"
-                                            class="hover:underline text-left cursor-pointer"
-                                            title="{{ $isEn ? "Preview PDF {$rowPdfLabel}" : "Preview PDF {$rowPdfLabel}" }}">
-                                            {{ $rowCode }}
-                                        </button>
-                                    </td>
-                                    <td class="px-2.5 py-2 border border-slate-200 font-mono-num text-navy font-semibold whitespace-nowrap">
-                                        <a href="{{ route('workspace.index', ['tab' => 'wastage', 'period' => $wastageSelectedPeriod, 'report_id' => $rec->wastage_report_id]) }}"
-                                            class="hover:text-teal hover:underline"
-                                            title="{{ ($rep?->report_code ?? '-') . ' • ' . ($rep?->original_filename ?? 'Input Manual') }}">
-                                            {{ $rec->record_date?->format('M j, Y') ?? '-' }}
-                                        </a>
-                                    </td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->buffet_lunch) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->buffet_dinner) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->buffet_gravity) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->prep_butcher) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->prep_main_kitchen) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->prep_pastry) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->prep_cold_kitchen) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->plate_waste) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($rec->breakfast_cafe) }}</td>
-                                    <td class="{{ $tdCls }} font-bold text-navy">{{ $fmtVal($rec->total_kg) }}</td>
-                                    <td class="{{ $tdCls }} font-semibold">{{ number_format((int)$rec->covers, 0, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }}">{{ number_format((float)$rec->ytd_kg, 1, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }}">{{ number_format((int)$rec->ytd_cover, 0, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }} font-bold text-navy">{{ number_format((float)$rec->kg_per_cover, 3, ',', '.') }}</td>
-                                    <td class="px-2 py-2 border border-slate-200 text-center whitespace-nowrap">
-                                        <div class="inline-flex items-center gap-1">
-                                            {{-- [WASTAGE-REPORT] Preview & Ekspor PDF khusus per nomor/baris --}}
-                                            <button type="button"
-                                                @if ($chunkIdx === 0 && $loop->first) id="wastage-export-monthly-pdf-btn" @endif
-                                                data-wastage-record-preview-btn="{{ $rec->id }}"
-                                                data-record-code="{{ $rowCode }}"
-                                                data-preview-url="{{ $rowPreviewUrl }}"
-                                                data-download-url="{{ $rowDownloadUrl }}"
-                                                data-period-label="{{ $rowPdfLabel }}"
-                                                onclick="window.openWastagePdfPreview && window.openWastagePdfPreview(this.getAttribute('data-preview-url'), this.getAttribute('data-download-url'), this.getAttribute('data-period-label'))"
-                                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-crimson-dark hover:bg-crimson hover:text-white text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
-                                                title="{{ $isEn ? "Preview & Export PDF for {$rowPdfLabel}" : "Preview & Ekspor PDF {$rowPdfLabel}" }}">
-                                                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                                                <span>Preview</span>
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="17" class="py-10 text-center text-slate-400 space-y-2">
-                                        @if (! empty($wastageSearchDate))
-                                            <div>
-                                                {{ $isEn
-                                                    ? "No food waste records found for {$searchDateLabel}."
-                                                    : "Belum ada data food waste untuk tanggal {$searchDateLabel}." }}
-                                            </div>
-                                            <div>
-                                                <a href="{{ route('workspace.index', ['tab' => 'wastage', 'period' => $wastageSelectedPeriod]) }}"
-                                                    class="inline-flex items-center px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-navy transition">
-                                                    {{ $isEn ? "Show all dates in {$selectedPeriodLabel}" : "Tampilkan seluruh bulan {$selectedPeriodLabel}" }}
-                                                </a>
-                                            </div>
-                                        @elseif ($canModifyWastage)
-                                            {{ $isEn
-                                                ? "No food waste records for {$selectedPeriodLabel}. Click \"Upload Excel\" or \"+ Add Daily Data\" above."
-                                                : "Belum ada data food waste untuk {$selectedPeriodLabel}. Gunakan tombol \"Unggah File\" atau \"+ Tambah Data Harian\" di atas." }}
-                                        @else
-                                            {{ $isEn
-                                                ? "No food waste records for {$selectedPeriodLabel}."
-                                                : "Belum ada data food waste untuk {$selectedPeriodLabel}." }}
-                                        @endif
-                                    </td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                        @if ($chunkRecords->isNotEmpty())
-                            @php
-                                $lastDailyRec = $wastageDailyRecords->last();
-                                $footerYtdKg = ($lastDailyRec && (float) $lastDailyRec->ytd_kg > 0) ? (float) $lastDailyRec->ytd_kg : $totalRowKg;
-                                $footerYtdCover = ($lastDailyRec && (int) $lastDailyRec->ytd_cover > 0) ? (int) $lastDailyRec->ytd_cover : $totalRowCover;
-                            @endphp
-                            <tfoot class="font-bold text-navy">
-                                @if ($wastageDailyChunks->count() > 1)
-                                    <tr class="bg-slate-50/70">
-                                        <td colspan="2" class="px-2.5 py-2 border border-slate-200 uppercase text-[11px] text-slate-600">
-                                            SUBTOTAL ({{ $isEn ? 'TABLE' : 'TABEL' }} {{ $chunkIdx + 1 }})
-                                        </td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('buffet_lunch')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('buffet_dinner')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('buffet_gravity')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('prep_butcher')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('prep_main_kitchen')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('prep_pastry')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('prep_cold_kitchen')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('plate_waste')) }}</td>
-                                        <td class="{{ $tdCls }}">{{ $fmtVal($chunkRecords->sum('breakfast_cafe')) }}</td>
-                                        <td class="{{ $tdCls }} text-navy">{{ $fmtVal($chunkKg) }}</td>
-                                        <td class="{{ $tdCls }}">{{ number_format($chunkCover, 0, ',', '.') }}</td>
-                                        <td class="{{ $tdCls }}">{{ number_format($chunkYtdKg, 1, ',', '.') }}</td>
-                                        <td class="{{ $tdCls }}">{{ number_format($chunkYtdCover, 0, ',', '.') }}</td>
-                                        <td class="{{ $tdCls }} text-navy">{{ number_format($chunkRatio, 3, ',', '.') }}</td>
-                                        <td class="border border-slate-200"></td>
-                                    </tr>
-                                @endif
-                                <tr>
-                                    <td colspan="2" class="px-2.5 py-2.5 border border-slate-200 uppercase text-[11px]">
-                                        TOTAL / SUMMARY
-                                    </td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('buffet_lunch')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('buffet_dinner')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('buffet_gravity')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('prep_butcher')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('prep_main_kitchen')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('prep_pastry')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('prep_cold_kitchen')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('plate_waste')) }}</td>
-                                    <td class="{{ $tdCls }}">{{ $fmtVal($wastageDailyRecords->sum('breakfast_cafe')) }}</td>
-                                    <td class="{{ $tdCls }} text-navy">{{ $fmtVal($totalRowKg) }}</td>
-                                    <td class="{{ $tdCls }}">{{ number_format($totalRowCover, 0, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }}">{{ number_format($footerYtdKg, 1, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }}">{{ number_format($footerYtdCover, 0, ',', '.') }}</td>
-                                    <td class="{{ $tdCls }} text-navy">{{ number_format($totalRowRatio, 3, ',', '.') }}</td>
-                                    <td class="border border-slate-200"></td>
-                                </tr>
-                            </tfoot>
-                        @endif
+                <div class="overflow-x-auto">
+                    <table id="wastage-records-table" class="w-full min-w-[720px] text-left border-collapse text-xs">
+                        <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                        <tbody class="divide-y divide-slate-100"></tbody>
                     </table>
                 </div>
-            @endforeach
+                <div id="wastage-records-pagination"></div>
+            </div>
+        </div>
 
-            @if ($wastageDailyChunks->count() > 1)
-                @php
-                    $totalDailyCount = $wastageDailyRecords->count();
-                    $firstChunkEnd = $wastageDailyChunks->first()->count();
-                    $totalChunkCount = $wastageDailyChunks->count();
-                @endphp
-                <div id="wastage-daily-pagination"
-                    data-total-records="{{ $totalDailyCount }}"
-                    data-total-tables="{{ $totalChunkCount }}"
-                    data-is-en="{{ $isEn ? '1' : '0' }}"
-                    class="px-5 py-3 bg-slate-50/60 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div id="wastage-daily-page-info" class="text-slate-500">
-                        @if ($isEn)
-                            Showing <strong class="font-mono-num text-navy">1–{{ $firstChunkEnd }}</strong> of <strong class="font-mono-num text-navy">{{ $totalDailyCount }}</strong> &bull; Table <strong class="font-mono-num text-navy">1</strong>/<strong class="font-mono-num text-navy">{{ $totalChunkCount }}</strong>
-                        @else
-                            Menampilkan <strong class="font-mono-num text-navy">1–{{ $firstChunkEnd }}</strong> dari <strong class="font-mono-num text-navy">{{ $totalDailyCount }}</strong> &bull; Tabel <strong class="font-mono-num text-navy">1</strong>/<strong class="font-mono-num text-navy">{{ $totalChunkCount }}</strong>
-                        @endif
-                    </div>
-                    <div class="flex flex-wrap items-center gap-1" role="navigation" aria-label="{{ $isEn ? 'Table Pagination' : 'Navigasi Nomor Tabel' }}">
-                        <button type="button" data-wastage-page-prev disabled
-                            class="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
-                            Prev
-                        </button>
-                        @foreach ($wastageDailyChunks as $chunkIdx => $chunkRecords)
-                            @php
-                                $pageNum = $chunkIdx + 1;
-                                $isFirstPage = $chunkIdx === 0;
-                            @endphp
-                            <button type="button"
-                                data-wastage-page-btn="{{ $pageNum }}"
-                                aria-current="{{ $isFirstPage ? 'page' : 'false' }}"
-                                class="min-w-[28px] h-7 px-2 rounded-lg text-xs font-mono-num font-semibold border transition cursor-pointer {{ $isFirstPage ? 'bg-navy text-white border-navy' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50' }}">
-                                {{ $pageNum }}
-                            </button>
-                        @endforeach
-                        <button type="button" data-wastage-page-next
-                            class="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
-                            Next
-                        </button>
+        {{-- Perbandingan dua bulan, dihitung per hari supaya bulan yang belum lengkap tetap adil (seperti POMEC). --}}
+        <div id="wastage-compare-view" class="hidden space-y-4">
+            <div class="{{ $wCard }} p-5 space-y-5">
+                <div>
+                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulanan' }}</h3>
+                    <p class="text-xs text-slate-500">{{ $isEn ? 'Changes are per day, so a month that is not yet complete is still compared fairly.' : 'Perubahan dihitung per hari, jadi bulan yang belum lengkap tetap dibandingkan dengan adil.' }}</p>
+                </div>
+                <p id="wastage-cmp-summary" class="rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 px-4 py-3 text-xs leading-relaxed text-slate-600"></p>
+                <dl id="wastage-cmp-kpis" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></dl>
+                <div class="space-y-2">
+                    <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Average KG per day by category' : 'Rata-rata KG per hari per kategori' }}</p>
+                    <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
+                        <canvas id="wastage-cmp-chart" role="img"></canvas>
                     </div>
                 </div>
-            @endif
-        </div>
+            </div>
 
-        {{-- [WASTAGE-REPORT] Tabel Rekap Bulanan (Tampilan Bulan) --}}
-        <div id="wastage-monthly-table-wrap" data-wastage-table="month" class="overflow-x-auto border border-slate-200 rounded-xl {{ $wastageView === 'month' ? '' : 'hidden' }}">
-            <table class="w-full min-w-[980px] border-collapse text-xs">
-                <thead>
-                    <tr>
-                        <th id="wastage-monthly-table-title" colspan="11" class="px-3 py-2.5 border border-slate-200 text-center text-sm font-heading font-extrabold tracking-wide text-navy uppercase">
-                            {{ $isEn ? "FOOD WASTE MONTHLY SUMMARY — YEAR {$selectedYearLabel}" : "REKAP FOOD WASTE BULANAN — TAHUN {$selectedYearLabel}" }}
-                        </th>
-                    </tr>
-                    <tr>
-                        <th class="{{ $thCls }} text-left min-w-[140px]">{{ $isEn ? 'Month' : 'Bulan' }}</th>
-                        <th class="{{ $thCls }}">{{ $isEn ? 'Days' : 'Hari' }}</th>
-                        <th class="{{ $thCls }}">Buffet</th>
-                        <th class="{{ $thCls }}">Preparation</th>
-                        <th class="{{ $thCls }}">Plate Waste</th>
-                        <th class="{{ $thCls }}">Breakfast Swiss</th>
-                        <th class="{{ $thCls }}">Total KG</th>
-                        <th class="{{ $thCls }}">Cover</th>
-                        <th class="{{ $thCls }}">KG YTD</th>
-                        <th class="{{ $thCls }}">Cover YTD</th>
-                        <th class="{{ $thCls }}">KG/Cover</th>
-                    </tr>
-                </thead>
-                <tbody id="wastage-monthly-table-tbody" class="divide-y divide-slate-100 text-slate-700"></tbody>
-                <tfoot id="wastage-monthly-table-tfoot" class="font-bold text-navy"></tfoot>
-            </table>
-        </div>
+            <div class="{{ $wCard }} p-5 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Trend' : 'Tren' }}</h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Category applies to both charts below.' : 'Pilihan kategori berlaku untuk kedua grafik di bawah.' }}</p>
+                    </div>
+                    <div role="group" aria-label="{{ $isEn ? 'Category' : 'Kategori' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
+                        @foreach (['all' => $isEn ? 'All' : 'Semua'] + $wasteGroups as $key => $label)
+                            <button type="button" data-wst-cmp-group="{{ $key }}" aria-pressed="false" class="{{ $pill }} !py-1">{{ $label }}</button>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    <div>
+                        <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Monthly trend' : 'Tren bulanan' }}</p>
+                        <p id="wastage-cmp-monthly-note" class="text-[11px] text-slate-500"></p>
+                    </div>
+                    <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
+                        <canvas id="wastage-cmp-monthly" role="img"></canvas>
+                    </div>
+                </div>
+                <div class="space-y-2 pt-4 border-t border-slate-100">
+                    <div>
+                        <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Day by day' : 'Per tanggal' }}</p>
+                        <p id="wastage-cmp-daily-note" class="text-[11px] text-slate-500"></p>
+                    </div>
+                    <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
+                        <canvas id="wastage-cmp-daily" role="img"></canvas>
+                    </div>
+                </div>
+            </div>
 
-        {{-- [WASTAGE-REPORT] Tabel Rekap Tahunan Multi-Tahun (Tampilan Tahun) --}}
-        <div id="wastage-yearly-table-wrap" data-wastage-table="year" class="overflow-x-auto border border-slate-200 rounded-xl {{ $wastageView === 'year' ? '' : 'hidden' }}">
-            <table class="w-full min-w-[980px] border-collapse text-xs">
-                <thead>
-                    <tr>
-                        <th colspan="11" class="px-3 py-2.5 border border-slate-200 text-center text-sm font-heading font-extrabold tracking-wide text-navy uppercase">
-                            {{ $isEn ? 'FOOD WASTE YEARLY & YTD EVALUATION SUMMARY' : 'REKAP FOOD WASTE TAHUNAN & EVALUASI YTD' }}
-                        </th>
-                    </tr>
-                    <tr>
-                        <th class="{{ $thCls }} text-left min-w-[100px]">{{ $isEn ? 'Year' : 'Tahun' }}</th>
-                        <th class="{{ $thCls }}">{{ $isEn ? 'Months' : 'Bulan' }}</th>
-                        <th class="{{ $thCls }}">{{ $isEn ? 'Days' : 'Hari' }}</th>
-                        <th class="{{ $thCls }}">Buffet</th>
-                        <th class="{{ $thCls }}">Preparation</th>
-                        <th class="{{ $thCls }}">Plate Waste</th>
-                        <th class="{{ $thCls }}">Breakfast Swiss</th>
-                        <th class="{{ $thCls }}">Total KG</th>
-                        <th class="{{ $thCls }}">Cover</th>
-                        <th class="{{ $thCls }}">{{ $isEn ? 'Avg KG/Cover' : 'Rata-rata KG/Cov' }}</th>
-                        <th class="{{ $thCls }}">{{ $isEn ? 'Target (-10%)' : 'Target (-10%)' }}</th>
-                    </tr>
-                </thead>
-                <tbody id="wastage-yearly-table-tbody" class="divide-y divide-slate-100 text-slate-700"></tbody>
-                <tfoot id="wastage-yearly-table-tfoot" class="font-bold text-navy"></tfoot>
-            </table>
+            <div class="{{ $wCard }} overflow-x-auto">
+                <table class="w-full min-w-[640px] text-left border-collapse text-xs">
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <tr>
+                            <th class="py-3 px-5">{{ $isEn ? 'Category' : 'Kategori' }}</th>
+                            <th id="wastage-cmp-head-a" class="py-3 px-5 text-right"></th>
+                            <th id="wastage-cmp-head-b" class="py-3 px-5 text-right"></th>
+                            <th class="py-3 px-5 text-right">{{ $isEn ? 'Change per day' : 'Perubahan per hari' }}</th>
+                        </tr>
+                    </thead>
+                    <tbody id="wastage-cmp-rows" class="divide-y divide-slate-100"></tbody>
+                </table>
+            </div>
         </div>
-    </div>
+    @endunless
 
-    {{-- [WASTAGE-REPORT] Daftar Laporan Wastage bergaya POMEC: Semua, Draft, Menunggu HOD, Diperiksa, Dikembalikan, Disetujui + Pagination 6/hal --}}
-    <section class="bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden" aria-labelledby="wastage-reports-title">
+    {{-- Satu batch = satu laporan F&B: Draft → Menunggu HOD → Menunggu GM → Final (atau Dikembalikan). --}}
+    <section class="{{ $wCard }} overflow-hidden" aria-labelledby="wastage-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
                 <h3 id="wastage-reports-title" class="text-sm font-heading font-bold text-navy">
                     {{ $isEn ? 'Wastage Reports' : 'Laporan Wastage' }}
-                    <span id="wastage-batch-count" class="ml-1 font-mono-num text-slate-500">{{ $wastageReports->count() }}</span>
+                    <span id="wastage-batch-count" class="ml-1 font-mono-num text-slate-500"></span>
                 </h3>
-                <p class="text-xs text-slate-500">{{ $isEn ? 'Each upload or entry forms one report for Head of Department verification.' : 'Setiap unggahan atau input menjadi satu laporan untuk diverifikasi Head of Department.' }}</p>
+                <p class="text-xs text-slate-500">{{ $isEn ? 'Each upload or entry forms one F&B report for Head of Department and GM approval.' : 'Setiap unggahan atau input menjadi satu laporan F&B untuk persetujuan Head of Department lalu GM.' }}</p>
             </div>
             <div role="group" aria-label="Status" class="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-100">
-                @foreach ($isEn ? ['all' => 'All', 'draft' => 'Draft', 'submitted' => 'Awaiting HOD', 'in_review' => 'In review', 'returned' => 'Returned', 'reviewed' => 'Approved'] : ['all' => 'Semua', 'draft' => 'Draft', 'submitted' => 'Menunggu HOD', 'in_review' => 'Diperiksa', 'returned' => 'Dikembalikan', 'reviewed' => 'Disetujui'] as $key => $label)
-                    <button type="button" data-wastage-status="{{ $key }}" aria-pressed="{{ $key === 'all' ? 'true' : 'false' }}" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-500 hover:text-navy aria-pressed:bg-white aria-pressed:!text-navy aria-pressed:shadow-sm dark:aria-pressed:bg-[#2C374B] dark:aria-pressed:!text-white transition cursor-pointer">{{ $label }} <span data-count class="font-normal opacity-70"></span></button>
+                @foreach ($isEn
+                    ? ['all' => 'All', 'draft' => 'Draft', 'submitted' => 'Awaiting HOD', 'in_review' => 'In review', 'returned' => 'Returned', 'reviewed' => 'Awaiting GM', 'approved' => 'Final']
+                    : ['all' => 'Semua', 'draft' => 'Draft', 'submitted' => 'Menunggu HOD', 'in_review' => 'Diperiksa', 'returned' => 'Dikembalikan', 'reviewed' => 'Menunggu GM', 'approved' => 'Final'] as $key => $label)
+                    <button type="button" data-wastage-status="{{ $key }}" aria-pressed="false" class="{{ $pill }} !py-1">{{ $label }} <span data-count class="font-mono-num text-slate-400"></span></button>
                 @endforeach
             </div>
         </div>
-        <div class="relative overflow-x-auto">
+        <div class="overflow-x-auto">
             <table id="wastage-reports-table" class="w-full min-w-[860px] text-left border-collapse text-xs">
-                <thead class="bg-slate-50/70 border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
                 <tbody id="wastage-reports-tbody" class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
         <div id="wastage-reports-pagination"></div>
     </section>
 </div>
+
+{{-- Tambah Data manual (seperti POMEC): satu hari, 9 kategori + cover; Simpan Draft / Kirim ke HOD; juga untuk Perbaiki Data. --}}
+@if ($canModifyWastage)
+    <dialog id="wastage-manual-panel" aria-labelledby="wastage-manual-title"
+        class="m-auto w-[calc(100%-2rem)] max-w-2xl max-h-[90vh] p-0 rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl backdrop:bg-slate-900/50 open:flex flex-col overflow-hidden">
+        <form id="wastage-manual-form" class="flex flex-col min-h-0">
+            <div class="flex items-start justify-between gap-3 px-6 py-4 border-b border-slate-100">
+                <div>
+                    <h3 id="wastage-manual-title" class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Add Data Manually' : 'Tambah Data Manual' }}</h3>
+                    <p class="text-xs text-slate-500">{{ $isEn ? 'One day of food waste in KG per category. Total and KG per cover are calculated automatically.' : 'Satu hari food waste dalam KG per kategori. Total dan KG per cover dihitung otomatis.' }}</p>
+                </div>
+                <button type="button" data-wastage-manual-close aria-label="{{ $isEn ? 'Close' : 'Tutup' }}" class="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="px-6 py-5 overflow-y-auto space-y-4">
+                <p id="wastage-manual-fix-note" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"></p>
+                <input type="hidden" name="replace_report_id" value="">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
+                        <span>{{ $isEn ? 'Date' : 'Tanggal' }}</span>
+                        <input type="date" name="record_date" required max="{{ now()->timezone('Asia/Makassar')->format('Y-m-d') }}" value="{{ now()->timezone('Asia/Makassar')->subDay()->format('Y-m-d') }}" class="{{ $field }} font-normal font-mono-num">
+                    </label>
+                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
+                        <span>Cover</span>
+                        <input type="number" name="covers" required min="0" step="1" inputmode="numeric" class="{{ $field }} font-normal font-mono-num">
+                    </label>
+                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
+                        <span>{{ $isEn ? 'Report ID (optional)' : 'ID Laporan (opsional)' }}</span>
+                        <input type="text" name="record_code" maxlength="50" pattern="[A-Za-z0-9._-]+" placeholder="WST-YYYYMMDD-001" class="{{ $field }} font-normal font-mono-num">
+                    </label>
+                </div>
+                @foreach (collect($wasteFields)->groupBy('category', true) as $group => $items)
+                    <fieldset class="space-y-2">
+                        <legend class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ $wasteGroups[$group] ?? $group }} (KG)</legend>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            @foreach ($items as $key => $meta)
+                                <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
+                                    <span>{{ $meta['label'] }}</span>
+                                    <input type="number" name="{{ $key }}" min="0" step="0.01" inputmode="decimal" data-wastage-kg class="{{ $field }} font-normal font-mono-num">
+                                </label>
+                            @endforeach
+                        </div>
+                    </fieldset>
+                @endforeach
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5 text-xs">
+                    <span class="text-slate-500">Total: <strong id="wastage-manual-total" class="font-mono-num text-navy">0 KG</strong></span>
+                    <span class="text-slate-500">{{ $isEn ? 'Per cover' : 'Per cover' }}: <strong id="wastage-manual-ratio" class="font-mono-num text-navy">-</strong></span>
+                </div>
+                <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
+                    <span>{{ $isEn ? 'Notes (optional)' : 'Catatan (opsional)' }}</span>
+                    <input type="text" name="notes" maxlength="255" class="{{ $field }} font-normal">
+                </label>
+                <p id="wastage-manual-error" role="alert" class="hidden rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"></p>
+            </div>
+            <div class="flex flex-wrap items-center justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50">
+                <button type="button" data-wastage-manual-close class="py-2 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-navy text-xs font-semibold transition cursor-pointer">{{ $isEn ? 'Cancel' : 'Batal' }}</button>
+                <button type="submit" value="draft" class="py-2 px-4 rounded-xl border border-navy/30 bg-white text-navy hover:bg-navy/5 text-xs font-semibold transition cursor-pointer disabled:opacity-50">{{ $isEn ? 'Save as Draft' : 'Simpan Draft' }}</button>
+                <button type="submit" value="submit" class="py-2 px-4 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">{{ $isEn ? 'Send to HOD' : 'Kirim ke HOD' }}</button>
+            </div>
+        </form>
+    </dialog>
+@endif
 
 {{-- [WASTAGE-REPORT] DIALOG UNGGAH DATA HARIAN WASTAGE (Mengikuti Pola POMEC: Incremental Upload / Skip Existing) --}}
 @if ($canModifyWastage)
@@ -978,6 +396,9 @@
         <div class="px-6 py-5 space-y-4 overflow-y-auto">
             <form id="wastage-preview-form" class="space-y-3">
                 @csrf
+                {{-- Perbaikan laporan yang dikembalikan: batch lama diganti (diisi openWastageUpload). --}}
+                <input type="hidden" name="replace_report_id" value="">
+                <p id="wst-replace-note" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"></p>
                 {{-- Kotak drag-and-drop seperti POMEC: input transparan menutupi area --}}
                 <div class="relative flex items-center gap-3 rounded-xl border border-dashed border-slate-300 hover:border-teal focus-within:border-teal focus-within:ring-2 focus-within:ring-teal/25 px-4 py-4 transition">
                     <span class="w-10 h-10 rounded-xl bg-cyan-50 text-teal flex items-center justify-center shrink-0">
@@ -1101,7 +522,18 @@
                 if (previewTbody) previewTbody.innerHTML = '';
             }
 
-            window.openWastageUpload = function () {
+            // rpt: laporan yang dikembalikan untuk diperbaiki (unggah ulang), atau kosong untuk unggahan baru.
+            window.openWastageUpload = function (rpt = null) {
+                form.reset();
+                renderFileInfo();
+                resetPreview();
+                form.elements.replace_report_id.value = rpt ? rpt.id : '';
+                const note = document.getElementById('wst-replace-note');
+                note.classList.toggle('hidden', !rpt);
+                note.textContent = rpt
+                    ? (isEn ? `Correcting ${rpt.report_code}: the dates in this file replace the returned report and it is sent to the HOD again.` : `Memperbaiki ${rpt.report_code}: tanggal di file ini mengganti laporan yang dikembalikan, lalu dikirim lagi ke HOD.`)
+                        + (rpt.review_note ? ` ${isEn ? 'Note' : 'Catatan'}: ${rpt.review_note}` : '')
+                    : '';
                 dialog.showModal();
             };
 
@@ -1225,7 +657,7 @@
 
                     if (draftBtn) {
                         draftBtn.disabled = false;
-                        draftBtn.classList.toggle('hidden', !canSave);
+                        draftBtn.classList.toggle('hidden', !canSave || !!form.elements.replace_report_id.value);
                     }
                     if (commitBtn) {
                         commitBtn.disabled = false;
@@ -1272,14 +704,8 @@
                     }
 
                     dialog.close();
-                    if (window.showToast) {
-                        window.showToast(data.message || (isEn ? 'Report saved!' : 'Laporan berhasil disimpan!'), 'success');
-                    }
-                    const targetPeriod = data.period_month || '';
-                    const targetUrl = "{{ route('workspace.index', ['tab' => 'wastage']) }}"
-                        + (targetPeriod ? `&period=${encodeURIComponent(targetPeriod)}` : '')
-                        + (data.report?.id ? `&report_id=${data.report.id}` : '');
-                    window.location.href = targetUrl;
+                    // Halaman diperbarui tanpa memuat ulang, seperti POMEC.
+                    window.applyWastageCommit?.(data);
                 } catch (err) {
                     showBanner(isEn ? 'Failed to reach server.' : 'Gagal menghubungi server.', 'error');
                     if (draftBtn) draftBtn.disabled = false;
@@ -1399,147 +825,3 @@
     })();
 </script>
 
-{{-- [WASTAGE-REPORT] Modal Periksa / Verifikasi HOD Laporan Wastage --}}
-<dialog id="wastage-review-modal" aria-labelledby="wst-rev-code"
-    class="m-auto w-[calc(100%-2rem)] max-w-xl max-h-[90vh] p-0 rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl backdrop:bg-slate-900/50 open:flex flex-col overflow-hidden">
-    <div class="flex items-start justify-between gap-3 px-6 py-4 border-b border-slate-100">
-        <div class="min-w-0 space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
-                <h3 id="wst-rev-code" class="text-base font-heading font-bold font-mono-num text-navy">-</h3>
-                <span id="wst-rev-status-badge"></span>
-            </div>
-            <p id="wst-rev-file" class="text-xs text-slate-500 truncate">-</p>
-        </div>
-        <button type="button" data-wastage-review-close aria-label="{{ $isEn ? 'Close' : 'Tutup' }}"
-            class="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition cursor-pointer">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-        </button>
-    </div>
-
-    <div class="px-6 py-5 space-y-4 overflow-y-auto text-xs">
-        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80">
-            <div>
-                <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Period' : 'Periode' }}</dt>
-                <dd id="wst-rev-period" class="font-bold text-navy mt-0.5">-</dd>
-            </div>
-            <div>
-                <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Total Wastage' : 'Total Wastage' }}</dt>
-                <dd id="wst-rev-total" class="font-bold font-mono-num text-navy mt-0.5">-</dd>
-            </div>
-            <div>
-                <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Submitted by' : 'Diunggah / Input Oleh' }}</dt>
-                <dd id="wst-rev-uploader" class="font-medium text-slate-700 mt-0.5">-</dd>
-            </div>
-            <div>
-                <dt class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{{ $isEn ? 'Verified by' : 'Diverifikasi Oleh' }}</dt>
-                <dd id="wst-rev-reviewer" class="font-medium text-slate-700 mt-0.5">-</dd>
-            </div>
-        </dl>
-
-        <div id="wst-rev-existing-note-wrap" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 space-y-1">
-            <div class="text-[10px] font-bold uppercase tracking-wider">{{ $isEn ? 'Verification Note' : 'Catatan Verifikasi' }}</div>
-            <div id="wst-rev-existing-note" class="text-xs whitespace-pre-line"></div>
-        </div>
-
-        <div id="wst-rev-note-wrap" class="hidden space-y-1.5">
-            <label for="wst-rev-note-input" class="block text-xs font-semibold text-slate-700">
-                {{ $isEn ? 'HOD Note (required if returning)' : 'Catatan HOD (wajib diisi jika dikembalikan)' }}
-            </label>
-            <textarea id="wst-rev-note-input" rows="3" placeholder="{{ $isEn ? 'Write verification or revision notes...' : 'Tulis catatan verifikasi atau alasan pengembalian...' }}"
-                class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal"></textarea>
-        </div>
-
-        <div id="wst-rev-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-crimson-dark text-xs font-semibold"></div>
-    </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50">
-        <a id="wst-rev-open-period" href="{{ route('workspace.index', ['tab' => 'wastage', 'view' => 'day']) }}"
-            class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-navy transition">
-            {{ $isEn ? 'Open in Table' : 'Lihat Data di Tabel' }}
-        </a>
-        <div class="flex flex-wrap items-center gap-2 ml-auto">
-            <button type="button" data-wastage-review-close
-                class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-600 transition cursor-pointer">
-                {{ $isEn ? 'Close' : 'Tutup' }}
-            </button>
-            <button type="button" id="wst-rev-submit-btn" data-wastage-action="submit"
-                class="hidden px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
-                {{ $isEn ? 'Send to HOD' : 'Kirim ke HOD' }}
-            </button>
-            <button type="button" id="wst-rev-inreview-btn" data-wastage-action="in_review"
-                class="hidden px-3.5 py-2 rounded-xl border border-cyan-200 bg-cyan-50 text-teal hover:bg-teal hover:text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
-                {{ $isEn ? 'Mark In Review' : 'Tandai Diperiksa' }}
-            </button>
-            <button type="button" id="wst-rev-return-btn" data-wastage-action="returned"
-                class="hidden px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-crimson-dark hover:bg-crimson hover:text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
-                {{ $isEn ? 'Return' : 'Kembalikan' }}
-            </button>
-            <button type="button" id="wst-rev-approve-btn" data-wastage-action="reviewed"
-                class="hidden px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
-                {{ $isEn ? 'Approve' : 'Setujui' }}
-            </button>
-        </div>
-    </div>
-</dialog>
-
-{{-- [WASTAGE-REPORT] Navigasi Geser Nomor Tabel (6 data per tabel, gaya POMEC) --}}
-<script>
-    (function () {
-        const nav = document.getElementById('wastage-daily-pagination');
-        if (!nav) return;
-
-        const chunks = Array.from(document.querySelectorAll('[data-wastage-daily-chunk]'));
-        const pageBtns = Array.from(nav.querySelectorAll('[data-wastage-page-btn]'));
-        const prevBtn = nav.querySelector('[data-wastage-page-prev]');
-        const nextBtn = nav.querySelector('[data-wastage-page-next]');
-        const infoEl = document.getElementById('wastage-daily-page-info');
-        const totalRecords = Number(nav.dataset.totalRecords || 0);
-        const totalTables = Number(nav.dataset.totalTables || chunks.length);
-        const isEn = nav.dataset.isEn === '1';
-        let currentPage = 1;
-
-        function setWastageDailyPage(targetPage) {
-            const page = Math.max(1, Math.min(totalTables, Number(targetPage) || 1));
-            currentPage = page;
-
-            let activeChunk = null;
-            chunks.forEach((chunk) => {
-                const isMatch = Number(chunk.getAttribute('data-wastage-daily-chunk')) === page;
-                chunk.classList.toggle('hidden', !isMatch);
-                if (isMatch) activeChunk = chunk;
-            });
-
-            pageBtns.forEach((btn) => {
-                const isActive = Number(btn.getAttribute('data-wastage-page-btn')) === page;
-                btn.setAttribute('aria-current', isActive ? 'page' : 'false');
-                btn.classList.toggle('bg-navy', isActive);
-                btn.classList.toggle('text-white', isActive);
-                btn.classList.toggle('border-navy', isActive);
-                btn.classList.toggle('bg-white', !isActive);
-                btn.classList.toggle('text-slate-600', !isActive);
-                btn.classList.toggle('border-slate-200', !isActive);
-                btn.classList.toggle('hover:bg-slate-50', !isActive);
-            });
-
-            if (prevBtn) prevBtn.disabled = page <= 1;
-            if (nextBtn) nextBtn.disabled = page >= totalTables;
-
-            if (infoEl && activeChunk) {
-                const start = Number(activeChunk.getAttribute('data-range-start') || 1);
-                const end = Number(activeChunk.getAttribute('data-range-end') || start);
-                infoEl.innerHTML = isEn
-                    ? `Showing <strong class="font-mono-num text-navy">${start}–${end}</strong> of <strong class="font-mono-num text-navy">${totalRecords}</strong> &bull; Table <strong class="font-mono-num text-navy">${page}</strong>/<strong class="font-mono-num text-navy">${totalTables}</strong>`
-                    : `Menampilkan <strong class="font-mono-num text-navy">${start}–${end}</strong> dari <strong class="font-mono-num text-navy">${totalRecords}</strong> &bull; Tabel <strong class="font-mono-num text-navy">${page}</strong>/<strong class="font-mono-num text-navy">${totalTables}</strong>`;
-            }
-        }
-
-        pageBtns.forEach((btn) => {
-            btn.addEventListener('click', () => {
-                setWastageDailyPage(btn.getAttribute('data-wastage-page-btn'));
-            });
-        });
-
-        prevBtn?.addEventListener('click', () => setWastageDailyPage(currentPage - 1));
-        nextBtn?.addEventListener('click', () => setWastageDailyPage(currentPage + 1));
-    })();
-</script>
