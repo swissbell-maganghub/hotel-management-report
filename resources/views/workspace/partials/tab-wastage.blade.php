@@ -39,11 +39,21 @@
 @endphp
 
 <div class="space-y-5">
-    {{-- Alert Flash Message --}}
+    {{-- Alert Flash Message & Validasi Error --}}
     @if (session('status'))
         <div class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
             <span>{{ session('status') }}</span>
-            <button type="button" onclick="this.parentElement.remove()" class="text-emerald-600 hover:text-emerald-900">&times;</button>
+            <button type="button" onclick="this.parentElement.remove()" class="text-emerald-600 hover:text-emerald-900 cursor-pointer">&times;</button>
+        </div>
+    @endif
+    @if ($errors->any())
+        <div id="wastage-validation-errors" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-crimson-dark text-xs font-semibold flex items-start justify-between gap-3">
+            <ul class="list-disc list-inside space-y-0.5">
+                @foreach ($errors->all() as $errMsg)
+                    <li>{{ $errMsg }}</li>
+                @endforeach
+            </ul>
+            <button type="button" onclick="this.parentElement.remove()" class="text-rose-500 hover:text-crimson-dark shrink-0 cursor-pointer">&times;</button>
         </div>
     @endif
 
@@ -395,7 +405,19 @@
 
         {{-- Form Input Baris Harian (Collapsible) --}}
         @if ($canModifyWastage)
-            <div id="wastage-daily-input-panel" class="hidden bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
+            @php
+                $hasDailyInputErrors = $errors->hasAny([
+                    'period_month', 'record_date', 'record_code',
+                    'buffet_lunch', 'buffet_dinner', 'buffet_gravity',
+                    'prep_butcher', 'prep_main_kitchen', 'prep_pastry', 'prep_cold_kitchen',
+                    'plate_waste', 'breakfast_cafe', 'covers', 'notes',
+                ]);
+                $defaultManualPeriod = old('period_month', $wastageSelectedPeriod);
+                $fallbackManualDate = $wastageSelectedPeriod === date('Y-m') ? date('Y-m-d') : $wastageSelectedPeriod . '-01';
+                $defaultManualDate = old('record_date', $fallbackManualDate);
+                $defaultManualCode = 'WST-' . str_replace('-', '', $defaultManualDate) . '-001';
+            @endphp
+            <div id="wastage-daily-input-panel" class="{{ $hasDailyInputErrors ? '' : 'hidden' }} bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
                 <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-navy uppercase tracking-wider">
                         {{ $isEn ? 'Input Daily Food Waste' : 'Form Input Data Harian' }} ({{ $selectedPeriodLabel }})
@@ -406,16 +428,12 @@
                     @csrf
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Periode Bulan</label>
-                        <input type="month" id="wastage-manual-period" name="period_month" required value="{{ $wastageSelectedPeriod }}"
+                        <input type="month" id="wastage-manual-period" name="period_month" required value="{{ $defaultManualPeriod }}"
                             onchange="const d=document.getElementById('wastage-manual-date');if(d&&this.value&&!String(d.value).startsWith(this.value)){d.value=this.value+'-01';}"
                             class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tanggal (Date)</label>
-                        @php
-                            $defaultManualDate = $wastageSelectedPeriod === date('Y-m') ? date('Y-m-d') : $wastageSelectedPeriod . '-01';
-                            $defaultManualCode = 'WST-' . str_replace('-', '', $defaultManualDate) . '-001';
-                        @endphp
                         <input type="date" id="wastage-manual-date" name="record_date" required value="{{ $defaultManualDate }}"
                             onchange="const p=document.getElementById('wastage-manual-period');const c=document.getElementById('wastage-manual-code');if(p&&this.value){p.value=String(this.value).slice(0,7);}if(c&&this.value){c.placeholder='Otomatis: WST-'+String(this.value).replace(/-/g,'')+'-001';}"
                             class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
@@ -423,48 +441,49 @@
                     <div>
                         <label for="wastage-manual-code" class="block text-[11px] font-semibold text-slate-600 mb-1">{{ $isEn ? 'Report ID (Optional)' : 'ID Laporan (Opsional)' }}</label>
                         <input type="text" id="wastage-manual-code" name="record_code" maxlength="50" pattern="[A-Za-z0-9._-]+"
+                            value="{{ old('record_code', '') }}"
                             placeholder="Otomatis: {{ $defaultManualCode }}"
                             class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Lunch</label>
-                        <input type="number" step="0.01" name="buffet_lunch" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="buffet_lunch" value="{{ old('buffet_lunch', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Dinner</label>
-                        <input type="number" step="0.01" name="buffet_dinner" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="buffet_dinner" value="{{ old('buffet_dinner', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Buffet Gravity</label>
-                        <input type="number" step="0.01" name="buffet_gravity" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="buffet_gravity" value="{{ old('buffet_gravity', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Butcher</label>
-                        <input type="number" step="0.01" name="prep_butcher" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="prep_butcher" value="{{ old('prep_butcher', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Main Kitchen</label>
-                        <input type="number" step="0.01" name="prep_main_kitchen" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="prep_main_kitchen" value="{{ old('prep_main_kitchen', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Pastry</label>
-                        <input type="number" step="0.01" name="prep_pastry" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="prep_pastry" value="{{ old('prep_pastry', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Prep Cold Kitchen</label>
-                        <input type="number" step="0.01" name="prep_cold_kitchen" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="prep_cold_kitchen" value="{{ old('prep_cold_kitchen', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Plate Waste</label>
-                        <input type="number" step="0.01" name="plate_waste" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="plate_waste" value="{{ old('plate_waste', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Breakfast Swiss</label>
-                        <input type="number" step="0.01" name="breakfast_cafe" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" step="0.01" min="0" name="breakfast_cafe" value="{{ old('breakfast_cafe', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div>
                         <label class="block text-[11px] font-semibold text-slate-600 mb-1">Cover (Tamu)</label>
-                        <input type="number" name="covers" required placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
+                        <input type="number" min="0" name="covers" required value="{{ old('covers', '') }}" placeholder="0" class="w-full h-8 px-2 rounded-lg border border-slate-200 bg-white font-mono-num">
                     </div>
                     <div class="col-span-2 sm:col-span-4 lg:col-span-6 flex justify-end gap-2 pt-2">
                         <button type="submit" class="px-4 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold cursor-pointer">

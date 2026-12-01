@@ -63,15 +63,17 @@ class WastageRecord extends Model
         }
 
         $prefix = "WST-{$ymd}-";
-        $latest = self::where('record_code', 'like', "{$prefix}%")
-            ->orderByDesc('record_code')
-            ->value('record_code');
+        $existingCodes = self::where('record_code', 'like', "{$prefix}%")
+            ->pluck('record_code');
 
-        $seq = 1;
-        if ($latest && preg_match('/(\d+)$/', $latest, $m)) {
-            $seq = (int) $m[1] + 1;
+        $maxSeq = 0;
+        foreach ($existingCodes as $existingCode) {
+            if (preg_match('/^WST-\d{8}-(\d+)$/', (string) $existingCode, $m)) {
+                $maxSeq = max($maxSeq, (int) $m[1]);
+            }
         }
 
+        $seq = $maxSeq + 1;
         $code = sprintf('%s%03d', $prefix, $seq);
         while (self::where('record_code', $code)->exists()) {
             $seq++;

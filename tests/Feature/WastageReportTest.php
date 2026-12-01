@@ -1332,4 +1332,76 @@ class WastageReportTest extends TestCase
         // 5. User non-F&B dilarang mengakses endpoint PDF per nomor
         $this->actingAs($staffFo)->get("/wastage/records/{$rec1->id}/pdf")->assertForbidden();
     }
+
+    // [WASTAGE-REPORT] Verifikasi anti-bentrok WST-YYYYMM-CONTOH, privasi relasi user pada JSON commit, dan tampilan error validasi input harian
+    public function test_wastage_report_code_avoids_collision_with_contoh_suffix_and_commit_hides_user_email_and_renders_validation_errors(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+            // 1. Seed batch berakhiran huruf (-CONTOH) di Februari 2026
+            $contohReport = WastageReport::create([
+                'report_code' => 'WST-202602-CONTOH',
+                'period_month' => '2026-02',
+                'total_wastage_kg' => 10.00,
+                'total_cover' => 250,
+                'kg_per_cover' => 0.0400,
+                'ytd_kg' => 10.00,
+                'ytd_cover' => 250,
+                'source_type' => 'excel_import',
+                'imported_by' => $staffFnb->id,
+            ]);
+            $contohReport->records()->create([
+                'record_code' => 'WST-20260201-001',
+                'record_date' => '2026-02-01',
+                'buffet_lunch' => 10.00,
+                'total_kg' => 10.00,
+                'covers' => 250,
+                'ytd_kg' => 10.00,
+                'ytd_cover' => 250,
+                'kg_per_cover' => 0.0400,
+            ]);
+
+            $uploadDate = static function (string $date, string $filename): UploadedFile {
+                $ss = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $ws = $ss->getActiveSheet();
+                $ws->setCellValue('A4', $date);
+                $ws->setCellValue('B4', 14);
+                $ws->setCellValue('L4', 350);
+                $tmp = tempnam(sys_get_temp_dir(), 'wst_col_') . '.xlsx';
+                (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($ss))->save($tmp);
+
+                return new UploadedFile($tmp, $filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+            };
+
+            // 2. Upload ke-1 dan ke-2 menghasilkan WST-202602-001 lalu WST-202602-002 (tidak bentrok dengan -CONTOH), & email importer tidak bocor
+            $p1 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $uploadDate('2026-02-02', 'feb02.xlsx')])->assertOk();
+            $c1 = $this->actingAs($staffFnb)->postJson('/wastage/commit', ['preview_token' => $p1->json('preview_token')])->assertCreated();
+            $this->assertSame('WST-202602-001', $c1->json('report.report_code'));
+            $this->assertArrayNotHasKey('email', $c1->json('report.importer'));
+            $this->assertSame($staffFnb->name, $c1->json('report.importer.name'));
+
+            $p2 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $uploadDate('2026-02-03', 'feb03.xlsx')])->assertOk();
+            $c2 = $this->actingAs($staffFnb)->postJson('/wastage/commit', ['preview_token' => $p2->json('preview_token')])->assertCreated();
+            $this->assertSame('WST-202602-002', $c2->json('report.report_code'));
+
+            // 3. Input harian dengan record_code yang sudah dipakai di tanggal lain menampilkan error validasi di halaman
+            $errRes = $this->actingAs($staffFnb)
+                ->followingRedirects()
+                ->from('/?tab=wastage&period=2026-02')
+                ->post('/wastage/daily', [
+                    'period_month' => '2026-02',
+                    'record_date' => '2026-02-05',
+                    'record_code' => 'WST-20260201-001',
+                    'buffet_lunch' => 11,
+                    'covers' => 220,
+                ]);
+            $errRes->assertOk();
+            $errRes->assertSee('id="wastage-validation-errors"', false);
+            $errRes->assertSee('sudah digunakan pada tanggal lain');
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
 }

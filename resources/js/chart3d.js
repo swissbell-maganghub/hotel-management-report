@@ -1,0 +1,285 @@
+// Efek 3D untuk semua grafik Chart.js di aplikasi, didaftarkan sekali di workspace.js.
+// - Batang (tegak maupun mendatar): muka depan bergradasi, sisi gelap, tutup terang, kilap tepi, bayangan di lantai.
+// - Lantai 3D di bawah grafik batang tegak.
+// - Pie/Donut: cakram tebal dengan sisi bergradasi, kilap di permukaan, bayangan di bawah.
+// - Garis/Area: bayangan sehingga tampak terangkat.
+// ponytail: ilusi kedalaman di canvas yang sama (tanpa library 3D); sumbu, ukuran irisan, tooltip, dan klik tetap akurat.
+
+// Kedalaman ikut ukuran batang: batang harian tipis, batang bulanan lebih tebal.
+export const depthSize = (thickness) => Math.max(4, Math.min(14, thickness * 0.4));
+const SLANT = 0.55; // kemiringan sisi: dy = -dx * SLANT
+
+// Warna apa saja (#rgb, #rrggbb, #rrggbbaa, rgb/rgba) -> [r, g, b, a]; null kalau bukan warna polos (mis. gradien).
+function parseColor(color) {
+    if (typeof color !== 'string') return null;
+    const hex = color.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+    if (hex) {
+        let h = hex[1];
+        if (h.length === 3) h = [...h].map((c) => c + c).join('');
+        return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).concat(h.length === 8 ? parseInt(h.slice(6), 16) / 255 : 1);
+    }
+    const rgb = color.match(/^rgba?\(([^)]+)\)$/i);
+    if (rgb) {
+        const [r, g, b, a = 1] = rgb[1].split(',').map((v) => parseFloat(v));
+        return [r, g, b, a];
+    }
+    return null;
+}
+
+// Campur dengan hitam (amount < 0) atau putih (amount > 0); transparansi asli dipertahankan.
+export function tint(color, amount) {
+    const parsed = parseColor(color);
+    if (!parsed) return null;
+    const [r, g, b, a] = parsed;
+    const target = amount < 0 ? 0 : 255;
+    const mix = (c) => Math.round(c + (target - c) * Math.abs(amount));
+    return `rgba(${mix(r)}, ${mix(g)}, ${mix(b)}, ${a})`;
+}
+
+const colorAt = (dataset, i) => (Array.isArray(dataset.backgroundColor) ? dataset.backgroundColor[i] : dataset.backgroundColor);
+// Garis bantu (rata-rata, bulan lalu) tidak ikut efek dan tidak dihitung sebagai tumpukan.
+const isGuide = (dataset) => dataset.average || dataset.prev;
+const isDisc = (type) => type === 'doughnut' || type === 'pie';
+const isDark = () => document.documentElement.classList.contains('dark');
+// Saat kursor di atas grafik: indeks yang disorot; null kalau tidak ada.
+const focusOf = (chart) => {
+    const active = chart.getActiveElements();
+    return active.length ? new Set(active.map((el) => el.index)) : null;
+};
+// Lapisan peredup untuk data yang tidak disorot (warna latar kartu, setengah transparan).
+const dimFill = () => (isDark() ? 'rgba(17, 21, 30, 0.62)' : 'rgba(255, 255, 255, 0.62)');
+
+function face(ctx, points, fill) {
+    ctx.beginPath();
+    points.forEach(([px, py], p) => (p ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+}
+
+function gradient(ctx, x0, y0, x1, y1, stops) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    stops.forEach(([at, c]) => g.addColorStop(at, c));
+    return g;
+}
+
+// Kotak muka depan sebuah batang, dari dua orientasi.
+function barBox(bar, horizontal) {
+    const p = bar.getProps(['x', 'y', 'base', 'width', 'height'], true);
+    return horizontal
+        ? { left: Math.min(p.x, p.base), right: Math.max(p.x, p.base), top: p.y - p.height / 2, bottom: p.y + p.height / 2, base: p.base }
+        : { left: p.x - p.width / 2, right: p.x + p.width / 2, top: Math.min(p.y, p.base), bottom: Math.max(p.y, p.base), base: p.base };
+}
+
+const barDatasets = (chart) => chart.data.datasets
+    .map((dataset, index) => ({ dataset, index, meta: chart.getDatasetMeta(index) }))
+    .filter(({ dataset, index, meta }) => meta.type === 'bar' && !isGuide(dataset) && chart.isDatasetVisible(index));
+
+// Lantai miring di bawah area grafik dan bayangan lembut tiap batang yang berdiri di lantai.
+function drawFloor(chart) {
+    const bars = barDatasets(chart);
+    if (!bars.length) return;
+    const { ctx, chartArea } = chart;
+    const horizontal = chart.options.indexAxis === 'y';
+    const valueScale = chart.scales[horizontal ? 'x' : 'y'];
+    const zero = valueScale ? valueScale.getPixelForValue(0) : null;
+    const sample = bars[0].meta.data.find(Boolean);
+    const thickness = sample ? (horizontal ? sample.height : sample.width) || 12 : 12;
+    const d = depthSize(thickness);
+
+    if (!horizontal && zero !== null) {
+        face(ctx, [[chartArea.left, zero], [chartArea.right, zero], [chartArea.right + d, zero - d * SLANT], [chartArea.left + d, zero - d * SLANT]],
+            gradient(ctx, 0, zero - d * SLANT, 0, zero, [[0, 'rgba(148, 163, 184, 0.10)'], [1, 'rgba(148, 163, 184, 0.28)']]));
+    }
+
+    bars.forEach(({ dataset, meta }) => meta.data.forEach((bar, i) => {
+        if (!dataset.data[i]) return;
+        const box = barBox(bar, horizontal);
+        // Hanya potongan yang menempel di lantai (bukan potongan atas dalam tumpukan).
+        if (zero === null || Math.abs(box.base - zero) > 1) return;
+        ctx.save();
+        if (horizontal) {
+            const cy = (box.top + box.bottom) / 2 + d * 0.6;
+            ctx.translate(box.right + d * 0.4, cy);
+            ctx.scale(d * 1.2, (box.bottom - box.top) * 0.7);
+        } else {
+            ctx.translate((box.left + box.right) / 2 + d * 0.6, zero - d * SLANT * 0.3);
+            ctx.scale((box.right - box.left) * 0.85 + d, d * 0.9);
+        }
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        g.addColorStop(0, 'rgba(15, 23, 42, 0.28)');
+        g.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }));
+}
+
+function drawBars(chart, index, meta) {
+    const dataset = chart.data.datasets[index];
+    const { ctx } = chart;
+    const horizontal = chart.options.indexAxis === 'y';
+    const stacked = Boolean(chart.options.scales?.[horizontal ? 'x' : 'y']?.stacked);
+    const focus = focusOf(chart);
+    meta.data.forEach((bar, i) => {
+        if (!dataset.data[i]) return;
+        const color = colorAt(dataset, i);
+        if (!parseColor(color)) return;
+        const { left, right, top, bottom } = barBox(bar, horizontal);
+        if (right - left < 1 || bottom - top < 1) return;
+        const dx = depthSize(horizontal ? bottom - top : right - left);
+        const dy = -dx * SLANT;
+        // Ujung batang tertutup potongan berikutnya kalau ditumpuk.
+        const covered = stacked && chart.data.datasets.some((d, di) => di > index && !isGuide(d) && d.data[i] && chart.isDatasetVisible(di)
+            && chart.getDatasetMeta(di).type === 'bar');
+
+        // Muka depan: gradasi dari warna batang sendiri (terang di atas, pekat di bawah), lalu kilap dari kiri.
+        face(ctx, [[left, top], [right, top], [right, bottom], [left, bottom]],
+            gradient(ctx, 0, top, 0, bottom, [[0, tint(color, 0.18)], [1, tint(color, -0.12)]]));
+        face(ctx, [[left, top], [right, top], [right, bottom], [left, bottom]],
+            gradient(ctx, left, 0, right, 0, [[0, 'rgba(255,255,255,0.16)'], [0.4, 'rgba(255,255,255,0)'], [1, 'rgba(0,0,0,0.12)']]));
+        // Sisi kanan: makin gelap menjauhi cahaya.
+        if (!horizontal || !covered) {
+            face(ctx, [[right, top], [right + dx, top + dy], [right + dx, bottom + dy], [right, bottom]],
+                gradient(ctx, 0, top, 0, bottom, [[0, tint(color, -0.28)], [1, tint(color, -0.5)]]));
+        }
+        // Tutup atas: paling terang, dengan garis kilap di tepi depan.
+        const showTop = horizontal || !covered;
+        if (showTop) {
+            face(ctx, [[left, top], [left + dx, top + dy], [right + dx, top + dy], [right, top]],
+                gradient(ctx, left, top, right + dx, top + dy, [[0, tint(color, 0.45)], [1, tint(color, 0.2)]]));
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(left, top + 0.5);
+            ctx.lineTo(right, top + 0.5);
+            ctx.stroke();
+        }
+        if (focus && !focus.has(i)) {
+            face(ctx, [[left, bottom], [left, top], ...(showTop ? [[left + dx, top + dy]] : []), [right + dx, top + dy], [right + dx, bottom + dy], [right, bottom]], dimFill());
+        }
+    });
+}
+
+// Ketebalan cakram: sisi bergradasi di bawah tiap irisan, plus bayangan di lantai.
+function drawDiscDepth(chart, meta, dataset) {
+    const { ctx } = chart;
+    const first = meta.data.find(Boolean);
+    if (!first) return;
+    const { x, y, outerRadius } = first.getProps(['x', 'y', 'outerRadius'], true);
+    const depth = Math.max(6, Math.min(18, outerRadius * 0.16));
+
+    ctx.save();
+    ctx.translate(x, y + depth + outerRadius * 0.92);
+    ctx.scale(outerRadius * 1.05, outerRadius * 0.16);
+    const shadow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shadow.addColorStop(0, 'rgba(15, 23, 42, 0.30)');
+    shadow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = shadow;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    meta.data.forEach((arc, i) => {
+        const color = colorAt(dataset, i);
+        if (!parseColor(color) || !chart.getDataVisibility(i)) return;
+        const p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'], true);
+        if (p.endAngle - p.startAngle <= 0) return;
+        ctx.fillStyle = gradient(ctx, 0, p.y, 0, p.y + p.outerRadius + depth, [[0, tint(color, -0.25)], [1, tint(color, -0.55)]]);
+        for (let off = depth; off > 0; off -= 1) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y + off, p.outerRadius, p.startAngle, p.endAngle);
+            ctx.arc(p.x, p.y + off, p.innerRadius, p.endAngle, p.startAngle, true);
+            ctx.closePath();
+            ctx.fill();
+        }
+    });
+}
+
+// Irisan yang tidak disorot diredupkan.
+function dimDiscSlices(chart, meta) {
+    const focus = focusOf(chart);
+    if (!focus) return;
+    const { ctx } = chart;
+    ctx.save();
+    ctx.fillStyle = dimFill();
+    meta.data.forEach((arc, i) => {
+        if (focus.has(i)) return;
+        const p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'], true);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.outerRadius + 1, p.startAngle, p.endAngle);
+        ctx.arc(p.x, p.y, Math.max(0, p.innerRadius - 1), p.endAngle, p.startAngle, true);
+        ctx.closePath();
+        ctx.fill();
+    });
+    ctx.restore();
+}
+
+// Kilap di permukaan cakram: cahaya dari kiri atas.
+function drawDiscGloss(chart, meta) {
+    const first = meta.data.find(Boolean);
+    if (!first) return;
+    const { ctx } = chart;
+    const { x, y, innerRadius, outerRadius } = first.getProps(['x', 'y', 'innerRadius', 'outerRadius'], true);
+    const g = ctx.createRadialGradient(x - outerRadius * 0.45, y - outerRadius * 0.55, outerRadius * 0.05, x, y, outerRadius);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.32)');
+    g.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0.10)');
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, outerRadius, 0, Math.PI * 2);
+    if (innerRadius > 0) ctx.arc(x, y, innerRadius, Math.PI * 2, 0, true);
+    ctx.fill('evenodd');
+    ctx.restore();
+}
+
+export default {
+    id: 'chart3d',
+    beforeUpdate(chart) {
+        chart.data.datasets.forEach((dataset) => {
+            const type = dataset.type || chart.config.type;
+            // Sudut membulat tidak menyambung dengan sisi 3D.
+            if (type === 'bar') dataset.borderRadius = 0;
+            // Ruang di bawah cakram untuk ketebalan dan bayangannya.
+            if (isDisc(type) && dataset.radius === undefined) dataset.radius = '86%';
+        });
+    },
+    beforeDatasetsDraw(chart) {
+        chart.ctx.save();
+        drawFloor(chart);
+        chart.ctx.restore();
+    },
+    beforeDatasetDraw(chart, { index, meta }) {
+        const dataset = chart.data.datasets[index];
+        if (isDisc(meta.type)) {
+            chart.ctx.save();
+            drawDiscDepth(chart, meta, dataset);
+            chart.ctx.restore();
+        } else if (meta.type === 'line' && !isGuide(dataset)) {
+            const { ctx } = chart;
+            ctx.save();
+            const glow = tint(typeof dataset.borderColor === 'string' ? dataset.borderColor : '', -0.1);
+            ctx.shadowColor = glow ? glow.replace(/[\d.]+\)$/, '0.45)') : 'rgba(15, 23, 42, 0.32)';
+            ctx.shadowBlur = 12;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 6;
+        }
+    },
+    afterDatasetDraw(chart, { index, meta }) {
+        const dataset = chart.data.datasets[index];
+        if (meta.type === 'line' && !isGuide(dataset)) chart.ctx.restore();
+        if (!chart.isDatasetVisible(index)) return;
+        if (meta.type === 'bar' && !isGuide(dataset)) {
+            chart.ctx.save();
+            drawBars(chart, index, meta);
+            chart.ctx.restore();
+        } else if (isDisc(meta.type)) {
+            drawDiscGloss(chart, meta);
+            dimDiscSlices(chart, meta);
+        }
+    },
+};

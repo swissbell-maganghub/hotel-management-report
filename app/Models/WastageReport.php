@@ -73,6 +73,37 @@ class WastageReport extends Model
     }
 
     /**
+     * [WASTAGE-REPORT] Generate kode batch unik (WST-YYYYMM-001) yang kebal terhadap suffix teks seperti -CONTOH.
+     */
+    public static function generateCode(string $periodMonth): string
+    {
+        $ym = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $periodMonth)
+            ? str_replace('-', '', $periodMonth)
+            : date('Ym');
+
+        $prefix = "WST-{$ym}-";
+        $existingCodes = self::where('report_code', 'like', "{$prefix}%")
+            ->lockForUpdate()
+            ->pluck('report_code');
+
+        $maxSeq = 0;
+        foreach ($existingCodes as $existingCode) {
+            if (preg_match('/^WST-\d{6}-(\d+)$/', (string) $existingCode, $m)) {
+                $maxSeq = max($maxSeq, (int) $m[1]);
+            }
+        }
+
+        $seq = $maxSeq + 1;
+        $code = sprintf('%s%03d', $prefix, $seq);
+        while (self::where('report_code', $code)->exists()) {
+            $seq++;
+            $code = sprintf('%s%03d', $prefix, $seq);
+        }
+
+        return $code;
+    }
+
+    /**
      * Hitung ulang total laporan dari record-record yang tersimpan
      */
     public function recalculateTotals(): void

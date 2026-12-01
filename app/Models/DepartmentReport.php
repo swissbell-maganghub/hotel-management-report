@@ -16,7 +16,11 @@ class DepartmentReport extends Model
 
     public const STATUS_RETURNED = 'returned';
 
+    /** Disetujui HOD, menunggu persetujuan GM. */
     public const STATUS_REVIEWED = 'reviewed';
+
+    /** Disetujui GM: laporan final. */
+    public const STATUS_APPROVED = 'approved';
 
     protected $fillable = [
         'report_code',
@@ -36,6 +40,8 @@ class DepartmentReport extends Model
         'reviewed_by',
         'reviewed_at',
         'review_note',
+        'approved_by',
+        'approved_at',
     ];
 
     protected function casts(): array
@@ -45,6 +51,7 @@ class DepartmentReport extends Model
             'rows_data' => 'array',
             'submitted_at' => 'datetime',
             'reviewed_at' => 'datetime',
+            'approved_at' => 'datetime',
         ];
     }
 
@@ -87,6 +94,12 @@ class DepartmentReport extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    /** GM yang memberi persetujuan akhir. */
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
@@ -118,6 +131,12 @@ class DepartmentReport extends Model
         }
 
         return $user->canReviewDepartment($this->department_id);
+    }
+
+    /** Persetujuan akhir GM: hanya laporan yang sudah disetujui HOD. */
+    public function isApprovableBy(User $user): bool
+    {
+        return $this->status === self::STATUS_REVIEWED && $user->canApproveAsGm();
     }
 
     public function isVisibleTo(User $user): bool

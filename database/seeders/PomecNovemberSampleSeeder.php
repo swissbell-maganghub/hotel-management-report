@@ -73,6 +73,7 @@ class PomecNovemberSampleSeeder extends Seeder
                     'total_rows' => $rows->count(),
                     'total_usage' => round($rows->sum('total_usage'), 2),
                     'total_cost' => PomecRecord::TYPES[$type]['cost'] ? round($rows->sum('cost'), 2) : null,
+                    'ppj_rate' => $records->first()->import->ppj_rate,
                     'status' => 'committed',
                     'uploaded_by' => $records->first()->import->uploaded_by,
                     'committed_at' => now(),
@@ -106,9 +107,12 @@ class PomecNovemberSampleSeeder extends Seeder
             'water_m3' => $record->utility_type === 'water' ? $usage : null,
             'total_usage' => $usage,
             'cost' => $scale($record->cost),
+            'lwbp_cost' => $scale($record->lwbp_cost),
+            'wbp_cost' => $scale($record->wbp_cost),
             // Sama dengan rumus impor, jadi tanggal yang sama tidak bisa terhitung dua kali.
             'transaction_hash' => hash('sha256', "{$record->utility_type}|{$date}|{$record->meter_name}"),
             'notes' => 'Data contoh (seeder)',
+            ...$record->only(PomecRecord::GAS_STOCK),
         ];
     }
 }

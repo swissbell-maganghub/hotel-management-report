@@ -404,18 +404,7 @@ class WastageExcelService
             }
 
             $periodMonth = $preview['period_month'];
-            $ym = str_replace('-', '', $periodMonth);
-
-            // Generate report code: WST-YYYYMM-001 (lockForUpdate mencegah bentrok saat bersamaan)
-            $latest = WastageReport::where('report_code', 'like', "WST-{$ym}-%")
-                ->lockForUpdate()
-                ->orderByDesc('report_code')
-                ->value('report_code');
-            $seq = 1;
-            if ($latest && preg_match('/(\d+)$/', $latest, $m)) {
-                $seq = (int) $m[1] + 1;
-            }
-            $code = sprintf('WST-%s-%03d', $ym, $seq);
+            $code = WastageReport::generateCode($periodMonth);
 
             $totalWastageKg = round((float) collect($rowsToInsert)->sum('total_kg'), 2);
             $totalCover = (int) collect($rowsToInsert)->sum('covers');
@@ -479,7 +468,7 @@ class WastageExcelService
                 ['report_code' => $report->report_code, 'sha256' => $preview['file_hash']]
             );
 
-            return $report->load(['importer', 'records']);
+            return $report->load(['importer:id,name', 'reviewer:id,name', 'records']);
         });
     }
 
