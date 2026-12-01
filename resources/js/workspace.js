@@ -754,8 +754,8 @@ function initWorkspace() {
         document.getElementById(`tab-panel-${tabKey}`)?.classList.remove('hidden');
         updateKpiRow();
 
-        // POMEC berada di bawah Laporan Departemen → Engineering.
-        const navKey = tabKey === 'pomec' ? 'reports' : tabKey;
+        // Modul departemen berada di bawah Laporan Departemen: POMEC → Engineering, Wastage → F&B.
+        const navKey = ['pomec', 'wastage'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
@@ -1182,10 +1182,17 @@ function initWorkspace() {
         });
 
         const onPomecTab = !document.getElementById('tab-panel-pomec')?.classList.contains('hidden');
+        const onWastageTab = !document.getElementById('tab-panel-wastage')?.classList.contains('hidden');
+        // Submenu modul (POMEC, Wastage) menyala saat halamannya dibuka.
+        document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
+            const on = (btn.dataset.sidebarModule === 'pomec' && onPomecTab) || (btn.dataset.sidebarModule === 'wastage' && onWastageTab);
+            [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]
+                .forEach(([cls, v]) => btn.classList.toggle(cls, v));
+        });
         document.querySelectorAll('.sidebar-dept-btn').forEach((btn) => {
             const code = btn.dataset.sidebarDept || '';
-            // Di halaman POMEC, baris Engineering yang menyala.
-            const active = (onReportsTab && code === activeDept) || (onPomecTab && code === 'ENG');
+            // Di halaman modul, baris departemen pemiliknya ikut menyala.
+            const active = (onReportsTab && code === activeDept) || (onPomecTab && code === 'ENG') || (onWastageTab && code === 'FNB');
 
             // Toggle only state classes so the structural layout from Blade is preserved.
             [
@@ -1282,6 +1289,13 @@ function initWorkspace() {
         }
         window.selectReportDepartment('');
         window.switchWorkspaceTab('reports');
+        window.scrollTo({ top: 0 });
+    };
+
+    // Submenu modul departemen (POMEC Control, Wastage Report).
+    window.openDeptModule = function (tabKey) {
+        closeMobileSidebar();
+        window.switchWorkspaceTab(tabKey);
         window.scrollTo({ top: 0 });
     };
 

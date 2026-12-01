@@ -94,14 +94,21 @@
                 </div>
 
                 @php
-                    // POMEC milik Engineering: dibuka dari halaman departemen Engineering, tanpa menu sendiri.
-                    $onReportsArea = in_array($activeTab, ['reports', 'pomec'], true);
-                    $showReportsSubmenu = ($accessibleDepts ?? collect())->count() > 1;
+                    // Modul milik departemen tampil sebagai submenu di bawah departemennya, bukan menu sendiri:
+                    // POMEC Control di Engineering, Wastage Report di F&B.
+                    $deptModules = collect([
+                        'ENG' => ['tab' => 'pomec', 'label' => 'POMEC Control'],
+                        'FNB' => ['tab' => 'wastage', 'label' => 'Wastage Report'],
+                    ])->filter(fn ($m) => in_array($m['tab'], $allowedTabs, true));
+                    $moduleTabs = $deptModules->pluck('tab')->all();
+                    $onReportsArea = in_array($activeTab, ['reports', ...$moduleTabs], true);
+                    $showReportsSubmenu = ($accessibleDepts ?? collect())->count() > 1
+                        || ($accessibleDepts ?? collect())->contains(fn ($d) => $deptModules->has($d->code));
                 @endphp
                 @foreach ($allowedTabs as $tabKey)
-                    @continue($tabKey === 'pomec')
+                    @continue(in_array($tabKey, $moduleTabs, true))
                     @php
-                        $isActive = $activeTab === $tabKey || ($tabKey === 'reports' && $activeTab === 'pomec');
+                        $isActive = $activeTab === $tabKey || ($tabKey === 'reports' && in_array($activeTab, $moduleTabs, true));
                     @endphp
                     <button type="button" data-tab="{{ $tabKey }}" onclick="{{ $tabKey === 'reports' ? 'openReportsMenu()' : "switchWorkspaceTab('{$tabKey}', { toggleSubmenu: true })" }}"
                         title="{{ $tabLabels[$tabKey] }}"
@@ -159,7 +166,8 @@
                             @foreach ($accessibleDepts as $subDept)
                                 @php
                                     $subCount = $reports->where('department_id', $subDept->id)->count();
-                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code) || ($activeTab === 'pomec' && $subDept->code === 'ENG');
+                                    $module = $deptModules->get($subDept->code);
+                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code) || ($module && $activeTab === $module['tab']);
                                     $subName = $subDept->localizedName($locale);
                                 @endphp
                                 <button type="button" data-sidebar-dept="{{ $subDept->code }}" onclick="selectReportDepartment('{{ $subDept->code }}')" title="{{ $subName }} ({{ $subCount }})"
@@ -168,6 +176,19 @@
                                     <span class="flex-1 min-w-0 truncate text-left">{{ $subName }}</span>
                                     <span data-sidebar-dept-count="{{ $subDept->code }}" class="{{ $sidebarCountBase }} {{ $isSubActive ? 'bg-navy text-white' : 'bg-white border border-slate-200 text-slate-600' }}">{{ $subCount }}</span>
                                 </button>
+                                @if ($module)
+                                    @php $isModActive = $activeTab === $module['tab']; @endphp
+                                    <button type="button" data-sidebar-module="{{ $module['tab'] }}" onclick="openDeptModule('{{ $module['tab'] }}')" title="{{ $module['label'] }}"
+                                        class="sidebar-module-btn w-full flex items-center gap-2 ml-[1.375rem] pl-3 pr-1.5 py-1.5 border-l border-slate-200 rounded-r-lg text-[11px] leading-none transition cursor-pointer {{ $isModActive ? 'text-navy font-semibold bg-navy/5' : 'text-slate-500 font-medium hover:bg-slate-100/80 hover:text-navy' }}"
+                                        style="width: calc(100% - 1.375rem)">
+                                        @if ($module['tab'] === 'pomec')
+                                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                        @else
+                                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                        @endif
+                                        <span class="flex-1 min-w-0 truncate text-left">{{ $module['label'] }}</span>
+                                    </button>
+                                @endif
                             @endforeach
                         </div>
                     @endif
