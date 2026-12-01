@@ -1,6 +1,6 @@
 # Hotel Management Report System
 
-**Swiss-Belhotel Waterfront Makassar** — Internal departmental reporting, POMEC Control (utility monitoring), role-based approval workflow, audit governance, and read-only AI operational assistant.
+**Swiss-Belhotel Waterfront Makassar** — Internal departmental reporting, POMEC Control (utility monitoring), F&B Wastage Report, three-tier approval workflow (Staff → HOD → GM), audit governance, and read-only AI operational assistant.
 
 ---
 
@@ -8,18 +8,35 @@
 
 - **Role-Based Executive & Operational Workspaces (`RBAC`)**
   - **General Manager (`GM`)**: Dedicated **Executive Dashboard** (`/?tab=dashboard`) with cross-departmental compliance matrix, operational pulse (FO, F&B, HK, ENG, FIN, SLS, HR), read-only System Topology, and Chart.js analytics.
-  - **Head of Department (`HOD`) & Staff**: Departmental report authoring, draft/submit/revision/review workflow, multi-department delegation support, and workflow revision history.
+  - **Head of Department (`HOD`) & Staff**: Departmental report authoring, draft/submit/revision/review workflow, multi-department delegation support, and workflow revision history. A department page opens its module directly (Engineering → POMEC, F&B → Wastage) instead of a separate module hub.
   - **IT Administrator**: **System Overview**, Executive Preview, **System Topology** & live health checks, **User Management** (accounts, active sessions, RBAC matrix, report templates, database backup snapshots), **Audit Trail** center, and AI Knowledge Base administration.
 - **Departmental Reports & Workflow (`Reports`)**
   - Dynamic per-department table templates, attachment support, HOD review & revision loop, filterable searchable tables, and Excel (`.xlsx`) + PDF export (`PhpSpreadsheet` & `Dompdf`).
+  - Module reports (POMEC, Wastage) join the same Staff → HOD → GM approval pipeline, so nothing piles up inside the generic department table.
 - **POMEC Control (`POMEC`)**
-  - Structured Excel preview/commit workflow (electricity LWBP/WBP and water consumption), interactive trend & split charts, and PDF/Excel export.
+  - Engineering's dedicated module page: structured Excel preview/commit workflow (electricity LWBP/WBP and water consumption), interactive trend & split charts, and PDF/Excel export.
+- **F&B Wastage Report (`Wastage`)**
+  - F&B opens Wastage the same way Engineering opens POMEC: monthly tabs, per-day input plus Excel preview/commit, trend charts, revision history, and PDF/Excel export (monthly, per record, and full export).
+  - Each Wastage report is linked to a `department_reports` row, which owns the workflow status (`draft` → `submitted` → `in_review` → `reviewed` → `approved`); the Wastage record mirrors that status so both views always agree.
+  - Read-only users only see approved Wastage data; input-only users can add daily entries but cannot delete or approve.
 - **Dedicated Security & Workflow Audit Center (`Audit Trail`)**
-  - Sortable, multi-filter audit log viewer (`Auth`, `RBAC`, `Reports`, `POMEC`, `Topology`, `Chatbot`, `Templates`, `Database`), JSON payload inspection modal, Workflow Approval audit view, and CSV export.
+  - Sortable, multi-filter audit log viewer (`Auth`, `RBAC`, `Reports`, `POMEC`, `Wastage Report`, `Topology`, `Chatbot`, `Templates`, `Database`), JSON payload inspection modal, Workflow Approval audit view, and CSV export.
 - **Interactive AI Assistant (`Bernie`)**
   - Read-only RBAC-scoped assistant with hybrid Knowledge Base & LLM routing (`Ollama` on-premise, `Gemini`, `OpenRouter`, `OpenAI`, or deterministic `local` fallback) and circuit-breaker protection. See [docs/chatbot.md](docs/chatbot.md).
 - **Light & Obsidian Dark Mode**
   - Persistent Light default with optional dark mode toggle across login, workspace, Bernie chat widget, and reactive Chart.js charts.
+
+---
+
+## Pintu Masuk Modul per Departemen
+
+| Departemen | Modul | Halaman |
+|---|---|---|
+| Engineering (`ENG`) | **POMEC Control** | Tab POMEC: unggah Excel / input manual, grafik listrik & air |
+| Food & Beverage (`FNB`) | **Wastage Report** | Tab Wastage: tab bulan, input harian, unggah Excel, grafik food waste |
+| Departemen lain | **Laporan Departemen** | Tab Reports: tabel dinamis sesuai template departemen |
+
+Semua modul berbagi satu pipeline persetujuan: **Staff** membuat/mengirim → **HOD** mereview & merevisi → **GM** menyetujui. Laporan modul tidak lagi ditumpuk di tabel laporan departemen; tabel hanya menautkan ringkasan modulnya.
 
 ---
 
@@ -31,8 +48,8 @@
 |---|---|---|---|
 | Runtime | **PHP** | `^8.3` (terpasang `8.3.30`) | Runtime utama aplikasi server-side |
 | Framework | **Laravel Framework** (`laravel/framework`) | `v13.43.0` | Routing, Eloquent ORM, Auth, RBAC, Validation, Scheduler |
-| Dokumen Spreadsheet | **PhpSpreadsheet** (`phpoffice/phpspreadsheet`) | `5.11.0` | Impor & preview Excel POMEC serta ekspor laporan `.xlsx` |
-| Dokumen PDF | **Laravel Dompdf** (`barryvdh/laravel-dompdf`) | `v3.1.2` | Pembuatan & ekspor laporan PDF (Departemen & POMEC) |
+| Dokumen Spreadsheet | **PhpSpreadsheet** (`phpoffice/phpspreadsheet`) | `5.11.0` | Impor & preview Excel POMEC/Wastage serta ekspor laporan `.xlsx` |
+| Dokumen PDF | **Laravel Dompdf** (`barryvdh/laravel-dompdf`) | `v3.1.2` | Pembuatan & ekspor laporan PDF (Departemen, POMEC, & Wastage) |
 | CLI REPL | **Laravel Tinker** (`laravel/tinker`) | `v3.2.0` | Konsol interaktif untuk inspeksi data & debugging |
 
 ### 2. Frontend, UI & Visualisasi Data
@@ -42,7 +59,7 @@
 | Templating | **Laravel Blade + Vanilla ES Modules** | Bawaan Laravel 13 | Struktur tampilan server-rendered & interaktivitas SPA-tab (`resources/js/workspace.js`) |
 | CSS Framework | **Tailwind CSS** (`tailwindcss`, `@tailwindcss/vite`) | `4.3.5` | Desain antarmuka responsif Light Mode & Obsidian Dark Mode |
 | Asset Bundler | **Vite** (`vite`, `laravel-vite-plugin`) | `8.3.8` / `3.2.1` | Kompilasi aset produksi & Hot Module Replacement (`npm run dev`) |
-| Grafik & Chart | **Chart.js** (`chart.js`) | `4.6.1` | 8 grafik analitik interaktif (Executive Dashboard, Reports, POMEC) |
+| Grafik & Chart | **Chart.js** (`chart.js`) | `4.6.1` | Grafik analitik interaktif (Executive Dashboard, Reports, POMEC, Wastage) |
 | Tipografi Web | **Google Fonts** (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono`) | CDN Webfont | Font heading, teks antarmuka, dan angka tabular monospace |
 
 ### 3. Environment Lokal, Database, Storage & Operasional
@@ -69,7 +86,7 @@
 |---|---|---|---|
 | AI Agentic IDE | **Google Antigravity** | Desktop IDE | Pengembangan fitur, refactoring UI/UX, debugging, & verifikasi otomatis |
 | Code Editor / IDE | **Visual Studio Code (VS Code)** | Desktop Editor | Penyuntingan kode PHP, Blade, JS, konfigurasi, & manajemen Git |
-| Automated Testing | **PHPUnit** (`phpunit/phpunit`) | `12.5.44` | Menjalankan 48 unit & feature test suite (`php artisan test`) |
+| Automated Testing | **PHPUnit** (`phpunit/phpunit`) | `12.5.44` | Menjalankan 76 unit & feature test (`php artisan test`): workflow Staf → HOD → GM, POMEC, Wastage, RBAC, & Chatbot |
 | Code Formatter | **Laravel Pint** (`laravel/pint`) | `v1.32.3` | Standarisasi gaya penulisan kode PHP |
 | Test Helper | **Faker** & **Mockery** | `^1.23` / `^1.6` | Generator data seeder/uji & mocking HTTP/layanan |
 | Dev Runner & Log | **Concurrently**, **Laravel Pail**, **Collision** | `10.0.7` / `^1.2.5` / `^8.6` | Orkestrasi proses `dev`, pemantauan log, & pelaporan error CLI |
