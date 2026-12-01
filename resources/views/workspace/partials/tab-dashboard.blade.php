@@ -263,6 +263,11 @@
                         + {{ $isEn ? 'Create Report' : 'Input Laporan' }}
                     </button>
                 @endif
+                @if (! ($canPomec && $pomecInputOnly) && ($wastageInputOnly ?? false))
+                    <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                        + {{ $isEn ? 'Input Data' : 'Input Data' }}
+                    </button>
+                @endif
                 @if ($canPomec && $pomecInputOnly)
                     <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
                         + {{ $isEn ? 'Input Data' : 'Input Data' }}
@@ -309,13 +314,13 @@
         </section>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            @if ($canPomec)
-                <!-- Kalender kelengkapan input POMEC (diisi workspace.js) -->
+            @if ($canPomec || ($canWastage ?? false))
+                <!-- Kalender kelengkapan input POMEC / Wastage (diisi workspace.js) -->
                 <section id="dash-calendar" class="lg:col-span-7 {{ $card }} p-5 space-y-3 min-w-0">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
                             <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Input Completeness' : 'Kelengkapan Input' }}</h2>
-                            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Daily readings per utility. Click a day to open it in POMEC.' : 'Pembacaan harian per utilitas. Klik tanggal untuk membukanya di POMEC.' }}</p>
+                            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Daily data per report type. Click a day to open it.' : 'Data harian per jenis laporan. Klik tanggal untuk membukanya.' }}</p>
                         </div>
                         <div class="inline-flex items-center gap-1">
                             <button type="button" data-dash-cal="-1" aria-label="{{ $isEn ? 'Previous month' : 'Bulan sebelumnya' }}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 text-navy cursor-pointer disabled:opacity-30 disabled:cursor-default">&lsaquo;</button>
@@ -336,7 +341,7 @@
             @endif
 
             <!-- Laporan terbaru: daftar ringkas -->
-            <section class="{{ $canPomec ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
+            <section class="{{ ($canPomec || ($canWastage ?? false)) ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
                     <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Recent Reports' : 'Laporan Terbaru' }}</h2>
                     <button type="button" onclick="switchWorkspaceTab('reports')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">

@@ -51,6 +51,7 @@
         'wastageReports' => $wastageReportSummaries ?? [], // [WASTAGE-REPORT]
         'canReviewWastage' => $canReviewWastage ?? false, // [WASTAGE-REPORT]
         'canModifyWastage' => $canModifyWastage ?? false, // [WASTAGE-REPORT]
+        'wastageRecords' => $wastageRecordsPayload ?? [],
         'managedUsers' => $managedUsers,
         'auditLogs' => $auditLogs,
         'backupFiles' => $backupFiles ?? [],
