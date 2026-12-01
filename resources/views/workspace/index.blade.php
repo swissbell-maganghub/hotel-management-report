@@ -46,6 +46,9 @@
         'pomecImports' => $pomecImports,
         'gmCharts' => $gmCharts ?? null,
         'wastageCharts' => $wastageCharts ?? null, // [WASTAGE-REPORT]
+        'wastageReports' => $wastageReportSummaries ?? [], // [WASTAGE-REPORT]
+        'canReviewWastage' => $canReviewWastage ?? false, // [WASTAGE-REPORT]
+        'canModifyWastage' => $canModifyWastage ?? false, // [WASTAGE-REPORT]
         'managedUsers' => $managedUsers,
         'auditLogs' => $auditLogs,
         'backupFiles' => $backupFiles ?? [],

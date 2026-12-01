@@ -186,7 +186,7 @@ class WastageReportTest extends TestCase
         $res->assertSee('wastage-chart-daily');
         $res->assertSee('wastage-chart-monthly');
         $res->assertSee('wastage-chart-yearly');
-        $res->assertSee('wastage-chart-date-filter');
+        $res->assertDontSee('wastage-chart-date-filter');
         $res->assertSee('wastage-chart-month-filter');
         $res->assertSee('wastage-chart-yearly-filter');
         $res->assertSee('wastage-chart-daily-legend');
@@ -318,14 +318,29 @@ class WastageReportTest extends TestCase
             'kg_per_cover' => 0.0377,
         ]);
 
-        // Pastikan tombol preview PDF & modal tampil mengarah ke period=2026-10 dengan mode=preview
+        // Pastikan tombol Preview di kolom Aksi tabel & modal tampil mengarah ke period=2026-10 dengan mode=preview, dan tombol hapus laporan / baris tabel sudah hilang
         $page = $this->actingAs($admin)->get('/?tab=wastage&period=2026-10');
         $page->assertOk();
+        $page->assertDontSee('title="Hapus Laporan (', false);
+        $page->assertDontSee('ini beserta baris datanya?');
+        $page->assertDontSee('Hapus Laporan');
+        $page->assertDontSee('Delete Report');
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.destroy'));
+        $page->assertSee('<span>Preview</span>', false);
+        $page->assertSee('id="wastage-table-preview-pdf-btn"', false);
+        $page->assertSee('Preview PDF (Oktober 2026)');
         $page->assertSee('wastage-export-monthly-pdf-btn');
         $page->assertSee('wastage-pdf-preview-modal');
         $page->assertSee('wastage-confirm-download-pdf-btn');
         $page->assertSee('period=2026-10');
         $page->assertSee('mode=preview');
+
+        $pageHtml = $page->getContent();
+        $posTopPreviewBtn = strpos($pageHtml, 'id="wastage-table-preview-pdf-btn"');
+        $posFoodWasteHeader = strpos($pageHtml, 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR');
+        $this->assertNotFalse($posTopPreviewBtn);
+        $this->assertNotFalse($posFoodWasteHeader);
+        $this->assertTrue($posTopPreviewBtn < $posFoodWasteHeader);
 
         // Preview inline PDF untuk Oktober 2026
         $previewRes = $this->actingAs($admin)->get('/wastage/export/monthly/pdf?period=2026-10&mode=preview');
@@ -363,5 +378,958 @@ class WastageReportTest extends TestCase
         // Format period tidak valid ditolak dengan 422
         $invalidRes = $this->actingAs($admin)->get('/wastage/export/monthly/pdf?period=invalid');
         $invalidRes->assertStatus(422);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi pola upload POMEC: skip tanggal lama, peringati tanggal berubah tanpa menimpa, deteksi missing_dates, blokir duplikat SHA-256
+    public function test_wastage_incremental_upload_follows_pomec_pattern(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        try {
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+            $makeExcelUpload = static function (array $rows, string $filename): UploadedFile {
+                $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $ws = $spreadsheet->getActiveSheet();
+                $ws->setCellValue('A1', 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR');
+
+                $rIdx = 4;
+                foreach ($rows as $row) {
+                    $ws->setCellValue("A{$rIdx}", $row['date']);
+                    $ws->setCellValue("B{$rIdx}", $row['lunch']);
+                    $ws->setCellValue("F{$rIdx}", $row['main']);
+                    $ws->setCellValue("L{$rIdx}", $row['covers']);
+                    $ws->setCellValue("M{$rIdx}", $row['ytd_kg']);
+                    $ws->setCellValue("N{$rIdx}", $row['ytd_cover']);
+                    $rIdx++;
+                }
+
+                $tmpPath = tempnam(sys_get_temp_dir(), 'wst_') . '.xlsx';
+                (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
+
+                return new UploadedFile(
+                    $tmpPath,
+                    $filename,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    null,
+                    true
+                );
+            };
+
+            // 1. Upload pertama (2026-10-01 dan 2026-10-02)
+            $file1 = $makeExcelUpload([
+                ['date' => '2026-10-01', 'lunch' => 4, 'main' => 6, 'covers' => 500, 'ytd_kg' => 10, 'ytd_cover' => 500],
+                ['date' => '2026-10-02', 'lunch' => 5, 'main' => 15, 'covers' => 400, 'ytd_kg' => 30, 'ytd_cover' => 900],
+            ], 'wastage_oct_v1.xlsx');
+
+            $prev1 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file1])->assertOk();
+            $this->assertEquals(2, $prev1->json('preview.valid_count'));
+            $this->assertEquals(0, $prev1->json('preview.existing_count'));
+
+            $commit1 = $this->actingAs($staffFnb)->postJson('/wastage/commit', [
+                'preview_token' => $prev1->json('preview_token'),
+            ])->assertCreated();
+            $this->assertEquals('2026-10', $commit1->json('period_month'));
+            $this->assertSame(2, \App\Models\WastageRecord::count());
+
+            // 2. Upload ulang file yang sama persis -> ditandai is_duplicate_file & ditolak saat commit
+            $prevDup = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file1])->assertOk();
+            $this->assertTrue($prevDup->json('preview.is_duplicate_file'));
+            $this->actingAs($staffFnb)->postJson('/wastage/commit', [
+                'preview_token' => $prevDup->json('preview_token'),
+            ])->assertStatus(422);
+
+            // 3. Upload kedua: 10-01 sama (existing/skip), 10-02 berubah (changed/warn), 10-03 hilang (missing), 10-04 baru (valid), 12-05 masa depan (error)
+            $file2 = $makeExcelUpload([
+                ['date' => '2026-10-01', 'lunch' => 4, 'main' => 6, 'covers' => 500, 'ytd_kg' => 10, 'ytd_cover' => 500],
+                ['date' => '2026-10-02', 'lunch' => 9, 'main' => 15, 'covers' => 400, 'ytd_kg' => 34, 'ytd_cover' => 900],
+                ['date' => '2026-10-04', 'lunch' => 3, 'main' => 7, 'covers' => 450, 'ytd_kg' => 44, 'ytd_cover' => 1350],
+                ['date' => '2026-12-05', 'lunch' => 2, 'main' => 3, 'covers' => 300, 'ytd_kg' => 49, 'ytd_cover' => 1650],
+            ], 'wastage_oct_v2.xlsx');
+
+            $prev2 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file2])->assertOk();
+            $p2 = $prev2->json('preview');
+            $this->assertEquals(1, $p2['existing_count']);
+            $this->assertEquals(1, $p2['changed_count']);
+            $this->assertEquals(1, $p2['valid_count']);
+            $this->assertEquals(1, $p2['error_count']);
+            $this->assertContains('2026-10-03', $p2['missing_dates']);
+
+            // Commit hanya menyimpan tanggal baru (2026-10-04); 2026-10-01 tidak duplikat & 2026-10-02 tidak ditimpa
+            $this->actingAs($staffFnb)->postJson('/wastage/commit', [
+                'preview_token' => $prev2->json('preview_token'),
+            ])->assertCreated();
+
+            $this->assertSame(3, \App\Models\WastageRecord::count());
+            $this->assertEquals(20.00, (float) \App\Models\WastageRecord::whereDate('record_date', '2026-10-02')->value('total_kg'));
+            $rec4 = \App\Models\WastageRecord::whereDate('record_date', '2026-10-04')->first();
+            $this->assertNotNull($rec4);
+            $this->assertEquals(10.00, (float) $rec4->total_kg);
+            $this->assertSame(450, (int) $rec4->covers);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    // [WASTAGE-REPORT] Verifikasi tombol & fitur Preview Grafik Food Waste sudah dihapus bersih
+    public function test_wastage_charts_preview_feature_is_removed(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+        $report = WastageReport::create([
+            'report_code' => 'WST-202610-001',
+            'period_month' => '2026-10',
+            'total_wastage_kg' => 24.00,
+            'total_cover' => 600,
+            'kg_per_cover' => 0.0400,
+            'ytd_kg' => 24.00,
+            'ytd_cover' => 600,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+        $report->records()->create([
+            'record_date' => '2026-10-01',
+            'buffet_lunch' => 6.00,
+            'prep_main_kitchen' => 10.00,
+            'plate_waste' => 8.00,
+            'total_kg' => 24.00,
+            'covers' => 600,
+            'ytd_kg' => 24.00,
+            'ytd_cover' => 600,
+            'kg_per_cover' => 0.0400,
+        ]);
+
+        $tabRes = $this->actingAs($admin)->get('/?tab=wastage&period=2026-10');
+        $tabRes->assertOk();
+        $tabRes->assertDontSee('wastage-charts-preview-btn');
+        $tabRes->assertDontSee('Preview Grafik');
+        $tabRes->assertDontSee('/wastage/charts/preview', false);
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.charts.preview'));
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.export.charts.pdf'));
+    }
+
+    // [WASTAGE-REPORT] Verifikasi select report diganti alat pencarian berdasarkan tanggal
+    public function test_can_search_wastage_records_by_date(): void
+    {
+        $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+        $rep1 = WastageReport::create([
+            'report_code' => 'WST-202610-001',
+            'period_month' => '2026-10',
+            'total_wastage_kg' => 24.00,
+            'total_cover' => 600,
+            'kg_per_cover' => 0.0400,
+            'ytd_kg' => 24.00,
+            'ytd_cover' => 600,
+            'source_type' => 'excel_import',
+            'imported_by' => $staffFnb->id,
+        ]);
+        $rep1->records()->create([
+            'record_date' => '2026-10-01',
+            'buffet_lunch' => 24.00,
+            'total_kg' => 24.00,
+            'covers' => 600,
+            'ytd_kg' => 24.00,
+            'ytd_cover' => 600,
+            'kg_per_cover' => 0.0400,
+        ]);
+
+        $rep2 = WastageReport::create([
+            'report_code' => 'WST-202610-002',
+            'period_month' => '2026-10',
+            'total_wastage_kg' => 18.00,
+            'total_cover' => 450,
+            'kg_per_cover' => 0.0400,
+            'ytd_kg' => 42.00,
+            'ytd_cover' => 1050,
+            'source_type' => 'excel_import',
+            'imported_by' => $staffFnb->id,
+        ]);
+        $rep2->records()->create([
+            'record_date' => '2026-10-02',
+            'plate_waste' => 18.00,
+            'total_kg' => 18.00,
+            'covers' => 450,
+            'ytd_kg' => 42.00,
+            'ytd_cover' => 1050,
+            'kg_per_cover' => 0.0400,
+        ]);
+
+        // 1. Dropdown select report hilang dan diganti form pencarian tanggal
+        $page = $this->actingAs($staffFnb)->get('/?tab=wastage&period=2026-10');
+        $page->assertOk();
+        $page->assertDontSee('wastage-report-selector');
+        $page->assertSee('wastage-date-search');
+        $page->assertSee('name="search_date"', false);
+
+        // 2. Pencarian tanggal 2026-10-02 menyaring tabel & metadata ke tanggal tersebut
+        $searchRes = $this->actingAs($staffFnb)->get('/?tab=wastage&search_date=2026-10-02');
+        $searchRes->assertOk();
+        $searchRes->assertSee('Oct 2, 2026');
+        $searchRes->assertDontSee('Oct 1, 2026');
+        $searchRes->assertSee('WST-202610-002');
+        $searchRes->assertSee('wastage-date-search-reset');
+
+        // 3. Pencarian tanggal yang tidak memiliki data menampilkan pesan kosong & tombol reset
+        $emptyRes = $this->actingAs($staffFnb)->get('/?tab=wastage&search_date=2026-10-20');
+        $emptyRes->assertOk();
+        $emptyRes->assertDontSee('Oct 1, 2026');
+        $emptyRes->assertDontSee('Oct 2, 2026');
+        $emptyRes->assertSee('wastage-date-search-reset');
+        $emptyRes->assertSee('20 Okt 2026');
+    }
+
+    // [WASTAGE-REPORT] Verifikasi sinkronisasi filter hari, rentang, & bulan antara grafik dan tabel
+    public function test_wastage_day_and_month_filters_stay_consistent_between_charts_and_table(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+        $nov2025 = WastageReport::create([
+            'report_code' => 'WST-202511-001',
+            'period_month' => '2025-11',
+            'total_wastage_kg' => 90.00,
+            'total_cover' => 2700,
+            'kg_per_cover' => 0.0333,
+            'ytd_kg' => 90.00,
+            'ytd_cover' => 2700,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+        for ($d = 1; $d <= 9; $d++) {
+            $nov2025->records()->create([
+                'record_date' => sprintf('2025-11-%02d', $d),
+                'buffet_lunch' => 10.00,
+                'total_kg' => 10.00,
+                'covers' => 300,
+                'ytd_kg' => $d * 10.00,
+                'ytd_cover' => $d * 300,
+                'kg_per_cover' => 0.0333,
+            ]);
+        }
+
+        $oct2026 = WastageReport::create([
+            'report_code' => 'WST-202610-001',
+            'period_month' => '2026-10',
+            'total_wastage_kg' => 45.00,
+            'total_cover' => 1200,
+            'kg_per_cover' => 0.0375,
+            'ytd_kg' => 45.00,
+            'ytd_cover' => 1200,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+        $oct2026->records()->createMany([
+            [
+                'record_date' => '2026-10-01',
+                'buffet_lunch' => 20.00,
+                'total_kg' => 20.00,
+                'covers' => 500,
+                'ytd_kg' => 20.00,
+                'ytd_cover' => 500,
+                'kg_per_cover' => 0.0400,
+            ],
+            [
+                'record_date' => '2026-10-02',
+                'plate_waste' => 25.00,
+                'total_kg' => 25.00,
+                'covers' => 700,
+                'ytd_kg' => 45.00,
+                'ytd_cover' => 1200,
+                'kg_per_cover' => 0.0357,
+            ],
+        ]);
+
+        // 1. Filter search_date menyinkronkan payload grafik (defaultDate & defaultMonth) dengan baris tabel
+        $resDate = $this->actingAs($admin)->get('/?tab=wastage&search_date=2025-11-05');
+        $resDate->assertOk();
+        $resDate->assertSee('Nov 5, 2025');
+        $resDate->assertDontSee('Nov 1, 2025');
+        $resDate->assertDontSee('Nov 9, 2025');
+        $chartsDate = $resDate->viewData('wastageCharts');
+        $this->assertSame('2025-11-05', $chartsDate['defaultDate']);
+        $this->assertSame('2025-11', $chartsDate['defaultMonth']);
+
+        // 2. Filter range=last7 pada period=2025-11 menyinkronkan grafik dan tabel ke 7 hari terakhir bulan Nov 2025 (3..9)
+        $resLast7 = $this->actingAs($admin)->get('/?tab=wastage&period=2025-11&range=last7');
+        $resLast7->assertOk();
+        $resLast7->assertDontSee('Nov 1, 2025');
+        $resLast7->assertDontSee('Nov 2, 2025');
+        $resLast7->assertSee('Nov 3, 2025');
+        $resLast7->assertSee('Nov 9, 2025');
+        $resLast7->assertSee('7 Hari Terakhir (November 2025)');
+        $chartsLast7 = $resLast7->viewData('wastageCharts');
+        $this->assertSame('last7', $chartsLast7['defaultRange']);
+        $this->assertSame('2025-11', $chartsLast7['defaultMonth']);
+
+        // 3. Filter chart_month=2026-10 menyinkronkan period tabel, KPI, & defaultChartMonth grafik
+        $resChartMonth = $this->actingAs($admin)->get('/?tab=wastage&chart_month=2026-10');
+        $resChartMonth->assertOk();
+        $resChartMonth->assertSee('Oct 1, 2026');
+        $resChartMonth->assertSee('Oct 2, 2026');
+        $resChartMonth->assertDontSee('Nov 5, 2025');
+        $chartsMonth = $resChartMonth->viewData('wastageCharts');
+        $this->assertSame('2026-10', $chartsMonth['defaultChartMonth']);
+        $this->assertSame('2026-10', $chartsMonth['defaultMonth']);
+
+        // 4. Filter range=all pada tahun 2025 menyinkronkan tabel & grafik ke semua tanggal 2025 tanpa mencampur 2026
+        $resAllYear = $this->actingAs($admin)->get('/?tab=wastage&period=2025-11&range=all');
+        $resAllYear->assertOk();
+        $resAllYear->assertSee('Nov 1, 2025');
+        $resAllYear->assertSee('Nov 9, 2025');
+        $resAllYear->assertDontSee('Oct 1, 2026');
+        $resAllYear->assertSee('Tahun 2025');
+        $this->assertSame('all', $resAllYear->viewData('wastageCharts')['defaultRange']);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi 2 grafik pembanding (Bulan & Tahun) di bawah grafik bulanan/tahunan dan di atas tabel Food Waste
+    public function test_wastage_renders_monthly_and_yearly_comparison_charts(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+        $sep2025 = WastageReport::create([
+            'report_code' => 'WST-202509-001',
+            'period_month' => '2025-09',
+            'total_wastage_kg' => 30.00,
+            'total_cover' => 900,
+            'kg_per_cover' => 0.0333,
+            'ytd_kg' => 30.00,
+            'ytd_cover' => 900,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+        $sep2025->records()->create([
+            'record_date' => '2025-09-15',
+            'buffet_lunch' => 10.00,
+            'prep_main_kitchen' => 12.00,
+            'plate_waste' => 8.00,
+            'total_kg' => 30.00,
+            'covers' => 900,
+            'ytd_kg' => 30.00,
+            'ytd_cover' => 900,
+            'kg_per_cover' => 0.0333,
+        ]);
+
+        // 1. Pada halaman tab wastage, 2 kartu grafik pembanding tampil setelah grafik tahunan dan sebelum tabel FOOD WASTE
+        $tabRes = $this->actingAs($admin)->get('/?tab=wastage&period=2025-09');
+        $tabRes->assertOk();
+        $tabRes->assertSee('wastage-chart-compare-monthly');
+        $tabRes->assertSee('wastage-chart-compare-month-a');
+        $tabRes->assertSee('wastage-chart-compare-month-b');
+        $tabRes->assertSee('wastage-chart-compare-yearly');
+        $tabRes->assertSee('wastage-chart-compare-year-a');
+        $tabRes->assertSee('wastage-chart-compare-year-b');
+        $tabRes->assertDontSee('wastage-chart-year-filter');
+
+        $html = $tabRes->getContent();
+        $posYearly = strpos($html, 'wastage-chart-yearly');
+        $posCmpMonthly = strpos($html, 'wastage-chart-compare-monthly');
+        $posCmpYearly = strpos($html, 'wastage-chart-compare-yearly');
+        $posTableBanner = strpos($html, 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR');
+
+        $this->assertNotFalse($posYearly);
+        $this->assertNotFalse($posCmpMonthly);
+        $this->assertNotFalse($posCmpYearly);
+        $this->assertNotFalse($posTableBanner);
+        $this->assertTrue($posYearly < $posCmpMonthly && $posCmpMonthly < $posCmpYearly && $posCmpYearly < $posTableBanner);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi pemisahan halaman Hari, Bulan, dan Tahun bergaya POMEC
+    public function test_wastage_separates_day_month_and_year_views_like_pomec(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+        // 1. Default view=day: tombol Hari aktif, tabel harian terbuka, tabel bulanan & tahunan tersembunyi
+        $dayRes = $this->actingAs($admin)->get('/?tab=wastage&period=2025-12');
+        $dayRes->assertOk();
+        $dayRes->assertSee('data-wastage-view="day"', false);
+        $dayRes->assertSee('data-wastage-view="month"', false);
+        $dayRes->assertSee('data-wastage-view="year"', false);
+        $dayRes->assertSee('id="wastage-daily-table-wrap" data-wastage-table="day" class="space-y-3 "', false);
+        $dayRes->assertSee('id="wastage-monthly-table-wrap" data-wastage-table="month" class="overflow-x-auto border border-slate-200 rounded-xl hidden"', false);
+        $dayRes->assertSee('id="wastage-yearly-table-wrap" data-wastage-table="year" class="overflow-x-auto border border-slate-200 rounded-xl hidden"', false);
+        $this->assertSame('day', $dayRes->viewData('wastageCharts')['defaultView']);
+
+        // 2. view=month: hanya panel & tabel bulanan yang tampil terbuka
+        $monthRes = $this->actingAs($admin)->get('/?tab=wastage&period=2025-12&view=month');
+        $monthRes->assertOk();
+        $monthRes->assertSee('id="wastage-daily-table-wrap" data-wastage-table="day" class="space-y-3 hidden"', false);
+        $monthRes->assertSee('id="wastage-monthly-table-wrap" data-wastage-table="month" class="overflow-x-auto border border-slate-200 rounded-xl "', false);
+        $monthRes->assertSee('id="wastage-yearly-table-wrap" data-wastage-table="year" class="overflow-x-auto border border-slate-200 rounded-xl hidden"', false);
+        $this->assertSame('month', $monthRes->viewData('wastageCharts')['defaultView']);
+
+        // 3. view=year: hanya panel & tabel tahunan yang tampil terbuka
+        $yearRes = $this->actingAs($admin)->get('/?tab=wastage&period=2025-12&view=year');
+        $yearRes->assertOk();
+        $yearRes->assertSee('id="wastage-daily-table-wrap" data-wastage-table="day" class="space-y-3 hidden"', false);
+        $yearRes->assertSee('id="wastage-monthly-table-wrap" data-wastage-table="month" class="overflow-x-auto border border-slate-200 rounded-xl hidden"', false);
+        $yearRes->assertSee('id="wastage-yearly-table-wrap" data-wastage-table="year" class="overflow-x-auto border border-slate-200 rounded-xl "', false);
+        $this->assertSame('year', $yearRes->viewData('wastageCharts')['defaultView']);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi otorisasi template/export untuk user non-F&B dan input read-only GM
+    public function test_wastage_enforces_authorization_on_template_export_and_modify(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+
+        $report = WastageReport::create([
+            'report_code' => 'WST-202610-001',
+            'period_month' => '2026-10',
+            'total_wastage_kg' => 10.00,
+            'total_cover' => 200,
+            'kg_per_cover' => 0.0500,
+            'ytd_kg' => 10.00,
+            'ytd_cover' => 200,
+            'source_type' => 'manual',
+            'imported_by' => $admin->id,
+        ]);
+
+        // Route ekspor Excel per batch (wastage.export) sudah dihapus permanen
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.export'));
+        $this->actingAs($admin)->get("/wastage/{$report->id}/export")->assertNotFound();
+
+        // Non-F&B tidak boleh akses template & ekspor PDF
+        $this->actingAs($staffFo)->get('/wastage/template')->assertStatus(403);
+        $this->actingAs($staffFo)->get('/wastage/export/monthly/pdf?period=2026-10')->assertStatus(403);
+
+        // GM boleh lihat/unduh template & PDF, namun ditolak mengubah data
+        $this->actingAs($gm)->get('/wastage/template')->assertOk();
+        $this->actingAs($gm)->get('/wastage/export/monthly/pdf?period=2026-10')->assertOk();
+        $this->actingAs($gm)->post('/wastage/daily', [
+            'period_month' => '2026-10',
+            'record_date' => '2026-10-01',
+            'covers' => 100,
+        ])->assertStatus(403);
+        $this->actingAs($gm)->postJson('/wastage/preview', [])->assertStatus(403);
+        $this->actingAs($gm)->postJson('/wastage/commit', ['preview_token' => 'abc'])->assertStatus(403);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi storeDaily tidak duplikat dengan batch Excel & YTD kumulatif terhitung ulang lintas bulan
+    public function test_manual_daily_input_updates_existing_excel_date_without_duplicate_and_recalculates_ytd(): void
+    {
+        $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+        $excelReport = WastageReport::create([
+            'report_code' => 'WST-202609-001',
+            'period_month' => '2026-09',
+            'total_wastage_kg' => 15.00,
+            'total_cover' => 300,
+            'kg_per_cover' => 0.0500,
+            'ytd_kg' => 15.00,
+            'ytd_cover' => 300,
+            'source_type' => 'excel_import',
+            'imported_by' => $staffFnb->id,
+        ]);
+        $excelReport->records()->create([
+            'record_date' => '2026-09-10',
+            'buffet_lunch' => 15.00,
+            'total_kg' => 15.00,
+            'covers' => 300,
+            'ytd_kg' => 15.00,
+            'ytd_cover' => 300,
+            'kg_per_cover' => 0.0500,
+        ]);
+
+        // Input manual untuk 2026-10-05 (bulan berikutnya) -> YTD harus mengakumulasi data September
+        $this->actingAs($staffFnb)->post('/wastage/daily', [
+            'period_month' => '2026-10',
+            'record_date' => '2026-10-05',
+            'buffet_lunch' => 10,
+            'covers' => 200,
+        ])->assertRedirect();
+
+        // Koreksi tanggal 2026-09-10 (yang berasal dari batch Excel) lewat form input harian -> tidak membuat baris ganda
+        $res = $this->actingAs($staffFnb)->post('/wastage/daily', [
+            'period_month' => '2026-09',
+            'record_date' => '2026-09-10',
+            'buffet_lunch' => 25,
+            'covers' => 500,
+        ]);
+        $res->assertRedirect();
+
+        $sepRecords = \App\Models\WastageRecord::whereDate('record_date', '2026-09-10')->get();
+        $this->assertCount(1, $sepRecords);
+        $this->assertEquals(25.00, (float) $sepRecords->first()->total_kg);
+        $this->assertEquals(25.00, (float) $sepRecords->first()->ytd_kg);
+        $this->assertSame(500, (int) $sepRecords->first()->ytd_cover);
+
+        // Baris 2026-10-05 otomatis terhitung ulang YTD-nya (25 + 10 = 35 KG, 500 + 200 = 700 cover)
+        $octRec = \App\Models\WastageRecord::whereDate('record_date', '2026-10-05')->firstOrFail();
+        $this->assertEquals(35.00, (float) $octRec->ytd_kg);
+        $this->assertSame(700, (int) $octRec->ytd_cover);
+
+        $excelReport->refresh();
+        $this->assertEquals(25.00, (float) $excelReport->total_wastage_kg);
+        $this->assertSame(500, (int) $excelReport->total_cover);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi formula Excel terbaca, footer YTD PDF kumulatif, & tahun kosong di ChartService
+    public function test_excel_formula_cells_pdf_ytd_footer_and_empty_selected_year_in_chart_service(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        try {
+            $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+            // 1. Seed data awal September 2026
+            $sep = WastageReport::create([
+                'report_code' => 'WST-202609-001',
+                'period_month' => '2026-09',
+                'total_wastage_kg' => 20.00,
+                'total_cover' => 400,
+                'kg_per_cover' => 0.0500,
+                'ytd_kg' => 20.00,
+                'ytd_cover' => 400,
+                'source_type' => 'manual',
+                'imported_by' => $admin->id,
+            ]);
+            $sep->records()->create([
+                'record_date' => '2026-09-30',
+                'buffet_lunch' => 20.00,
+                'total_kg' => 20.00,
+                'covers' => 400,
+                'ytd_kg' => 20.00,
+                'ytd_cover' => 400,
+                'kg_per_cover' => 0.0500,
+            ]);
+
+            // 2. Buat file Excel Oktober 2026 dengan rumus formula & tanpa kolom YTD M/N
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $ws = $spreadsheet->getActiveSheet();
+            $ws->setCellValue('A4', '2026-10-01');
+            $ws->setCellValue('B4', 10);
+            $ws->setCellValue('F4', '=B4*2'); // formula -> 20
+            $ws->setCellValue('L4', '=300+200'); // formula -> 500
+            $tmpPath = tempnam(sys_get_temp_dir(), 'wst_fml_') . '.xlsx';
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
+            $file = new UploadedFile(
+                $tmpPath,
+                'wastage_formula.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+
+            $prev = $this->actingAs($admin)->postJson('/wastage/preview', ['excel_file' => $file])->assertOk();
+            $this->assertEquals(30.00, (float) $prev->json('preview.rows.0.total_kg'));
+            $this->assertSame(500, (int) $prev->json('preview.rows.0.covers'));
+
+            $this->actingAs($admin)->postJson('/wastage/commit', [
+                'preview_token' => $prev->json('preview_token'),
+            ])->assertCreated();
+
+            $octRec = \App\Models\WastageRecord::whereDate('record_date', '2026-10-01')->firstOrFail();
+            $this->assertEquals(30.00, (float) $octRec->total_kg);
+            $this->assertEquals(50.00, (float) $octRec->ytd_kg); // 20 (Sep) + 30 (Okt)
+            $this->assertSame(900, (int) $octRec->ytd_cover); // 400 (Sep) + 500 (Okt)
+
+            // 3. Footer PDF bulanan Oktober 2026 memakai YTD kumulatif (50,0 KG / 900 cover), bukan total bulan Okt (30,0 / 500)
+            $rendered = view('exports.wastage-monthly-pdf', [
+                'period' => '2026-10',
+                'periodLabel' => 'Oktober 2026',
+                'records' => collect([$octRec]),
+                'totalKg' => 30.00,
+                'totalCover' => 500,
+                'kgPerCover' => 0.0600,
+                'generatedBy' => $admin,
+            ])->render();
+            $this->assertStringContainsString('<td class="num">50,0</td>', $rendered);
+            $this->assertStringContainsString('<td class="num">900</td>', $rendered);
+
+            // 4. WastageChartService menyertakan tahun kosong (mis. 2024) ketika selectedPeriod = '2024-05'
+            $charts = app(\App\Services\WastageChartService::class)->buildPayload(
+                WastageReport::with('records')->get(),
+                '2024-05'
+            );
+            $this->assertContains(2024, $charts['years']);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    // [WASTAGE-REPORT] Verifikasi tabel harian dipecah 6 data per tabel dengan footer pagination gaya POMEC
+    public function test_wastage_daily_table_splits_into_chunks_of_six_records(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+
+        $report = WastageReport::create([
+            'report_code' => 'WST-202609-001',
+            'period_month' => '2026-09',
+            'total_wastage_kg' => 140.00,
+            'total_cover' => 2800,
+            'kg_per_cover' => 0.0500,
+            'ytd_kg' => 140.00,
+            'ytd_cover' => 2800,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+
+        for ($d = 1; $d <= 14; $d++) {
+            $report->records()->create([
+                'record_date' => sprintf('2026-09-%02d', $d),
+                'buffet_lunch' => 10.00,
+                'total_kg' => 10.00,
+                'covers' => 200,
+                'ytd_kg' => $d * 10.00,
+                'ytd_cover' => $d * 200,
+                'kg_per_cover' => 0.0500,
+            ]);
+        }
+
+        $res = $this->actingAs($admin)->get('/?tab=wastage&view=day&period=2026-09');
+        $res->assertOk();
+        $res->assertSee('data-wastage-daily-chunk="1"', false);
+        $res->assertSee('data-wastage-daily-chunk="2"', false);
+        $res->assertSee('data-wastage-daily-chunk="3"', false);
+        $res->assertDontSee('data-wastage-daily-chunk="4"', false);
+        $res->assertSee('id="wastage-daily-pagination"', false);
+        $res->assertSee('data-wastage-page-prev', false);
+        $res->assertSee('data-wastage-page-next', false);
+        $res->assertSee('Prev');
+        $res->assertSee('Next');
+        $res->assertSee('data-wastage-page-btn="1"', false);
+        $res->assertSee('data-wastage-page-btn="2"', false);
+        $res->assertSee('data-wastage-page-btn="3"', false);
+        $res->assertSee('Tabel 1/3');
+        $res->assertSee('SUBTOTAL (TABEL 1)');
+        $res->assertSee('TOTAL / SUMMARY');
+
+        $html = $res->getContent();
+        $this->assertSame(1, substr_count($html, 'id="wastage-export-monthly-pdf-btn"'));
+
+        $dom = new \DOMDocument();
+        libxml_use_internal_errors(true);
+        $dom->loadHTML($html);
+        libxml_clear_errors();
+        $xpath = new \DOMXPath($dom);
+
+        $chunk1El = $xpath->query('//*[@data-wastage-daily-chunk="1"]')->item(0);
+        $chunk2El = $xpath->query('//*[@data-wastage-daily-chunk="2"]')->item(0);
+        $chunk3El = $xpath->query('//*[@data-wastage-daily-chunk="3"]')->item(0);
+        $this->assertStringNotContainsString('hidden', (string) $chunk1El->getAttribute('class'));
+        $this->assertStringContainsString('hidden', (string) $chunk2El->getAttribute('class'));
+        $this->assertStringContainsString('hidden', (string) $chunk3El->getAttribute('class'));
+
+        $this->assertSame(6, $xpath->query('//*[@data-wastage-daily-chunk="1"]//tbody/tr')->length);
+        $this->assertSame(6, $xpath->query('//*[@data-wastage-daily-chunk="2"]//tbody/tr')->length);
+        $this->assertSame(2, $xpath->query('//*[@data-wastage-daily-chunk="3"]//tbody/tr')->length);
+    }
+
+    // [WASTAGE-REPORT] Verifikasi daftar Laporan Wastage bergaya POMEC (Semua/Draft/Menunggu HOD/Diperiksa/Dikembalikan/Disetujui) & alur verifikasi HOD
+    public function test_wastage_reports_table_has_pomec_status_filters_and_hod_review_workflow(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        try {
+            $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+            // 1. Halaman tab wastage menampilkan kartu Laporan Wastage + tombol status seperti POMEC + modal periksa
+            $page = $this->actingAs($admin)->get('/?tab=wastage');
+            $page->assertOk();
+            $page->assertSee('Laporan Wastage');
+            $page->assertSee('wastage-reports-table');
+            $page->assertSee('wastage-reports-pagination');
+            $page->assertSee('wastage-review-modal');
+            $page->assertSee('data-wastage-status="all"', false);
+            $page->assertSee('data-wastage-status="draft"', false);
+            $page->assertSee('data-wastage-status="submitted"', false);
+            $page->assertSee('data-wastage-status="in_review"', false);
+            $page->assertSee('data-wastage-status="returned"', false);
+            $page->assertSee('data-wastage-status="reviewed"', false);
+
+            // 2. Staff F&B mengunggah Excel dengan intent=draft -> status tersimpan 'draft'
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $ws = $spreadsheet->getActiveSheet();
+            $ws->setCellValue('A4', '2026-10-01');
+            $ws->setCellValue('B4', 12);
+            $ws->setCellValue('L4', 300);
+            $tmpPath = tempnam(sys_get_temp_dir(), 'wst_wf_') . '.xlsx';
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
+            $file = new UploadedFile(
+                $tmpPath,
+                'wastage_draft.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+
+            $prev = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file])->assertOk();
+            $commit = $this->actingAs($staffFnb)->postJson('/wastage/commit', [
+                'preview_token' => $prev->json('preview_token'),
+                'intent' => 'draft',
+            ])->assertCreated();
+
+            $reportId = (int) $commit->json('report.id');
+            $this->assertDatabaseHas('wastage_reports', [
+                'id' => $reportId,
+                'status' => WastageReport::STATUS_DRAFT,
+            ]);
+
+            // 3. Staff F&B mengirim laporan ke HOD -> status menjadi 'submitted'
+            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'submit',
+            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_SUBMITTED);
+
+            // 4. Staff biasa tidak berhak menyetujui (403)
+            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'reviewed',
+            ])->assertStatus(403);
+
+            // 5. IT Admin / HOD menandai Diperiksa -> Dikembalikan wajib catatan -> Staff kirim ulang -> Disetujui
+            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'in_review',
+            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_IN_REVIEW);
+
+            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'returned',
+                'review_note' => '',
+            ])->assertStatus(422);
+
+            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'returned',
+                'review_note' => 'Mohon cek ulang angka lunch.',
+            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_RETURNED);
+
+            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'submit',
+            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_SUBMITTED);
+
+            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
+                'action' => 'reviewed',
+                'review_note' => 'Sudah sesuai.',
+            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_REVIEWED);
+
+            $this->assertDatabaseHas('wastage_reports', [
+                'id' => $reportId,
+                'status' => WastageReport::STATUS_REVIEWED,
+                'reviewed_by' => $admin->id,
+                'review_note' => 'Sudah sesuai.',
+            ]);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    // [WASTAGE-REPORT] Verifikasi ID Laporan pada data existing, input manual/Excel, tampilan halaman, PDF bulanan, & ekspor/template Excel
+    public function test_wastage_record_id_on_manual_input_existing_data_page_and_exports(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+            // 1. Data lama yang dibuat tanpa record_code otomatis terisi format WST-YYYYMMDD-001
+            $existingReport = WastageReport::create([
+                'report_code' => 'WST-202608-001',
+                'period_month' => '2026-08',
+                'total_wastage_kg' => 18.00,
+                'total_cover' => 450,
+                'kg_per_cover' => 0.0400,
+                'ytd_kg' => 18.00,
+                'ytd_cover' => 450,
+                'source_type' => 'excel_import',
+                'imported_by' => $admin->id,
+            ]);
+            $existingRec = $existingReport->records()->create([
+                'record_date' => '2026-08-01',
+                'buffet_lunch' => 18.00,
+                'total_kg' => 18.00,
+                'covers' => 450,
+                'ytd_kg' => 18.00,
+                'ytd_cover' => 450,
+                'kg_per_cover' => 0.0400,
+            ]);
+            $this->assertSame('WST-20260801-001', $existingRec->record_code);
+
+            // 2. Input manual tanpa record_code otomatis dibuat; input manual dengan record_code kustom tersimpan persis
+            $this->actingAs($staffFnb)->post('/wastage/daily', [
+                'period_month' => '2026-08',
+                'record_date' => '2026-08-02',
+                'buffet_lunch' => 12,
+                'covers' => 300,
+            ])->assertRedirect();
+            $autoRec = \App\Models\WastageRecord::whereDate('record_date', '2026-08-02')->firstOrFail();
+            $this->assertSame('WST-20260802-001', $autoRec->record_code);
+
+            $this->actingAs($staffFnb)->post('/wastage/daily', [
+                'period_month' => '2026-08',
+                'record_date' => '2026-08-03',
+                'record_code' => 'WST-20260803-CUSTOM',
+                'buffet_lunch' => 15,
+                'covers' => 350,
+            ])->assertRedirect();
+            $customRec = \App\Models\WastageRecord::whereDate('record_date', '2026-08-03')->firstOrFail();
+            $this->assertSame('WST-20260803-CUSTOM', $customRec->record_code);
+
+            // 3. Upload Excel dengan kolom P (ID Laporan) membaca & menyimpan record_code kolom P
+            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $ws = $spreadsheet->getActiveSheet();
+            $ws->setCellValue('A4', '2026-08-04');
+            $ws->setCellValue('B4', 20);
+            $ws->setCellValue('L4', 400);
+            $ws->setCellValue('P4', 'WST-20260804-XLS');
+            $tmpUpload = tempnam(sys_get_temp_dir(), 'wst_id_') . '.xlsx';
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpUpload);
+            $file = new UploadedFile(
+                $tmpUpload,
+                'wastage_with_id.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+
+            $prev = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file])->assertOk();
+            $this->assertSame('WST-20260804-XLS', $prev->json('preview.rows.0.record_code'));
+            $this->assertSame('WST-20260804-XLS', $prev->json('preview.rows.0.display_record_code'));
+
+            $commit = $this->actingAs($staffFnb)->postJson('/wastage/commit', [
+                'preview_token' => $prev->json('preview_token'),
+            ])->assertCreated();
+            $uploadedReportId = (int) $commit->json('report.id');
+            $this->assertDatabaseHas('wastage_records', [
+                'wastage_report_id' => $uploadedReportId,
+                'record_code' => 'WST-20260804-XLS',
+            ]);
+
+            // 4. Halaman Wastage Report menampilkan kolom ID Laporan & input record_code serta seluruh ID baris Agustus 2026, tanpa tombol Export WST / XLSX
+            $page = $this->actingAs($admin)->get('/?tab=wastage&view=day&period=2026-08');
+            $page->assertOk();
+            $page->assertDontSee('Export WST-');
+            $page->assertDontSee('title="Export Excel (', false);
+            $page->assertSee('id="wastage-manual-code"', false);
+            $page->assertSee('name="record_code"', false);
+            $page->assertSee('ID Laporan');
+            $page->assertSee('WST-20260801-001');
+            $page->assertSee('WST-20260802-001');
+            $page->assertSee('WST-20260803-CUSTOM');
+            $page->assertSee('WST-20260804-XLS');
+
+            // 5. PDF bulanan menampilkan kolom ID Laporan dan kode setiap baris
+            $augRecords = \App\Models\WastageRecord::with('report')
+                ->whereBetween('record_date', ['2026-08-01', '2026-08-31'])
+                ->orderBy('record_date')
+                ->get();
+            $pdfHtml = view('exports.wastage-monthly-pdf', [
+                'period' => '2026-08',
+                'periodLabel' => 'Agustus 2026',
+                'records' => $augRecords,
+                'totalKg' => 65.00,
+                'totalCover' => 1500,
+                'kgPerCover' => 0.0433,
+                'generatedBy' => $admin,
+            ])->render();
+            $this->assertStringContainsString('ID Laporan', $pdfHtml);
+            $this->assertStringContainsString('WST-20260801-001', $pdfHtml);
+            $this->assertStringContainsString('WST-20260802-001', $pdfHtml);
+            $this->assertStringContainsString('WST-20260803-CUSTOM', $pdfHtml);
+            $this->assertStringContainsString('WST-20260804-XLS', $pdfHtml);
+
+            // 6. Template Excel menyertakan kolom P (ID Laporan)
+            $tplRes = $this->actingAs($admin)->get('/wastage/template');
+            $tplRes->assertOk();
+            $tmpTpl = tempnam(sys_get_temp_dir(), 'wst_tpl_') . '.xlsx';
+            file_put_contents($tmpTpl, $tplRes->streamedContent());
+            $tplSheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpTpl)->getActiveSheet();
+            $this->assertSame('ID Laporan', $tplSheet->getCell('P2')->getValue());
+            $this->assertSame('WST-20261001-001', $tplSheet->getCell('P4')->getValue());
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    // [WASTAGE-REPORT] Verifikasi tombol Preview & klik ID Laporan pada tabel hanya menampilkan PDF 1 nomor/baris terkait (terisolasi dari tanggal lain)
+    public function test_can_preview_and_export_single_wastage_record_pdf_isolated_per_row(): void
+    {
+        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+
+        $report = WastageReport::create([
+            'report_code' => 'WST-202602-001',
+            'period_month' => '2026-02',
+            'total_wastage_kg' => 35.00,
+            'total_cover' => 900,
+            'kg_per_cover' => 0.0389,
+            'ytd_kg' => 35.00,
+            'ytd_cover' => 900,
+            'source_type' => 'excel_import',
+            'imported_by' => $admin->id,
+        ]);
+
+        $rec1 = $report->records()->create([
+            'record_code' => 'WST-20260201-001',
+            'record_date' => '2026-02-01',
+            'buffet_lunch' => 15.00,
+            'total_kg' => 15.00,
+            'covers' => 400,
+            'ytd_kg' => 15.00,
+            'ytd_cover' => 400,
+            'kg_per_cover' => 0.0375,
+        ]);
+
+        $rec2 = $report->records()->create([
+            'record_code' => 'WST-20260202-001',
+            'record_date' => '2026-02-02',
+            'buffet_lunch' => 20.00,
+            'total_kg' => 20.00,
+            'covers' => 500,
+            'ytd_kg' => 35.00,
+            'ytd_cover' => 900,
+            'kg_per_cover' => 0.0400,
+        ]);
+
+        // 1. Tombol atas tetap preview PDF bulanan, sedangkan tombol Preview & ID Laporan tiap baris mengarah ke endpoint per record
+        $page = $this->actingAs($admin)->get('/?tab=wastage&view=day&period=2026-02');
+        $page->assertOk();
+        $page->assertSee('id="wastage-table-preview-pdf-btn"', false);
+        $page->assertSee('Preview PDF (Februari 2026)');
+        $page->assertSee("data-wastage-record-preview-btn=\"{$rec1->id}\"", false);
+        $page->assertSee("data-wastage-record-preview-btn=\"{$rec2->id}\"", false);
+        $page->assertSee("data-wastage-record-id-btn=\"{$rec1->id}\"", false);
+        $page->assertSee("data-wastage-record-id-btn=\"{$rec2->id}\"", false);
+        $page->assertSee("/wastage/records/{$rec1->id}/pdf?mode=preview", false);
+        $page->assertSee("/wastage/records/{$rec2->id}/pdf?mode=preview", false);
+        $page->assertSee('WST-20260201-001 (1 Februari 2026)');
+        $page->assertSee('WST-20260202-001 (2 Februari 2026)');
+
+        // 2. Endpoint preview inline PDF baris 1 merespons application/pdf inline & nama file per nomor/tanggal
+        $previewRes = $this->actingAs($admin)->get("/wastage/records/{$rec1->id}/pdf?mode=preview");
+        $previewRes->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $previewRes->headers->get('Content-Type'));
+        $this->assertStringContainsString('inline', (string) $previewRes->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('food_waste_WST-20260201-001_2026-02-01.pdf', (string) $previewRes->headers->get('Content-Disposition'));
+        $this->assertStringStartsWith('%PDF-', $previewRes->getContent());
+
+        // 3. Endpoint download PDF baris 1 merespons attachment & mencatat AuditLog
+        $downloadRes = $this->actingAs($admin)->get("/wastage/records/{$rec1->id}/pdf");
+        $downloadRes->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $downloadRes->headers->get('Content-Type'));
+        $this->assertStringContainsString('attachment', (string) $downloadRes->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('food_waste_WST-20260201-001_2026-02-01.pdf', (string) $downloadRes->headers->get('Content-Disposition'));
+        $this->assertStringStartsWith('%PDF-', $downloadRes->getContent());
+        $this->assertDatabaseHas('audit_logs', [
+            'user_id' => $admin->id,
+            'event' => 'wastage_record.export_pdf',
+        ]);
+
+        // 4. Isi HTML PDF baris 1 hanya memuat tanggal 1 Februari 2026 (WST-20260201-001) dan tidak memuat baris tanggal 2 Februari 2026
+        $singleHtml = view('exports.wastage-monthly-pdf', [
+            'isSingleRecord' => true,
+            'recordCode' => 'WST-20260201-001',
+            'dateLabel' => '1 Februari 2026',
+            'period' => '2026-02',
+            'periodLabel' => '1 Februari 2026',
+            'records' => collect([$rec1->load('report')]),
+            'totalKg' => 15.00,
+            'totalCover' => 400,
+            'kgPerCover' => 0.0375,
+            'generatedBy' => $admin,
+        ])->render();
+        $this->assertStringContainsString('WST-20260201-001', $singleHtml);
+        $this->assertStringContainsString('1 Februari 2026', $singleHtml);
+        $this->assertStringContainsString('Feb 1, 2026', $singleHtml);
+        $this->assertStringNotContainsString('WST-20260202-001', $singleHtml);
+        $this->assertStringNotContainsString('Feb 2, 2026', $singleHtml);
+
+        // 5. User non-F&B dilarang mengakses endpoint PDF per nomor
+        $this->actingAs($staffFo)->get("/wastage/records/{$rec1->id}/pdf")->assertForbidden();
     }
 }
