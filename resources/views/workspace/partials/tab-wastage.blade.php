@@ -46,7 +46,7 @@
                             <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
                             <span aria-hidden="true">&rsaquo;</span>
                         @endif
-                        <button type="button" onclick="selectReportDepartment('FNB')" class="hover:text-navy hover:underline cursor-pointer">{{ $fnbName }}</button>
+                        <span>{{ $fnbName }}</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Wastage Report</span>
                     </nav>
