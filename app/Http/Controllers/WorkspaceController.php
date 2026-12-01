@@ -360,10 +360,12 @@ class WorkspaceController extends Controller
             : $operationalDepartments->whereIn('id', $accessibleDeptIds)
         )->values();
         $requestedDept = strtoupper(trim((string) $request->query('dept', '')));
-        // Engineering melapor lewat POMEC: halaman departemennya adalah POMEC.
-        $engOnly = $accessibleDepts->count() === 1 && $accessibleDepts->first()->code === 'ENG';
-        if ($canPomec && $activeTab === 'reports' && ($requestedDept === 'ENG' || $engOnly)) {
-            $activeTab = 'pomec';
+        // Departemen yang melapor lewat modul: halaman departemennya adalah halaman modul (pola POMEC).
+        $moduleTabs = array_filter(['ENG' => $canPomec ? 'pomec' : null, 'FNB' => $canWastage ? 'wastage' : null]);
+        $onlyDept = $accessibleDepts->count() === 1 ? $accessibleDepts->first()->code : null;
+        $moduleDept = $requestedDept !== '' ? $requestedDept : $onlyDept;
+        if ($activeTab === 'reports' && isset($moduleTabs[$moduleDept])) {
+            $activeTab = $moduleTabs[$moduleDept];
         }
         $activeReportDept = ($activeTab === 'reports' && $accessibleDepts->contains(fn ($d) => $d->code === $requestedDept))
             ? $requestedDept

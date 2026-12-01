@@ -1073,6 +1073,10 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('data-sidebar-dept="FO"', false)
             ->assertSee('"activeTab":"pomec"', false);
         $this->actingAs($itAdmin)->get('/?tab=reports&dept=ENG')->assertOk()->assertSee('"activeTab":"pomec"', false);
+        // F&B melapor lewat Wastage dengan pola yang sama: halaman departemennya adalah halaman Wastage.
+        $this->actingAs($itAdmin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"wastage"', false);
+        $this->actingAs(User::where('email', 'staff.fnb@swissbel.local')->firstOrFail())
+            ->get('/?tab=reports')->assertOk()->assertSee('"activeTab":"wastage"', false);
         $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())
             ->get('/?tab=reports')
             ->assertOk()

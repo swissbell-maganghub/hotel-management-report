@@ -74,13 +74,6 @@
 
     <div id="reports-list-view" class="{{ $showOverview ? 'hidden' : '' }} space-y-4">
 
-    {{-- Hub modul departemen (mis. F&B: Wastage; Finance: Receiving): kartu ringkas dan pintasan, diisi workspace.js.
-         Laporan dari modul dibuka di halaman modulnya, jadi tidak ikut menumpuk di tabel laporan di bawah. --}}
-    <section id="reports-dept-modules" class="hidden space-y-2" aria-labelledby="reports-dept-modules-title">
-        <h3 id="reports-dept-modules-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Department modules' : 'Modul departemen' }}</h3>
-        <div id="reports-dept-modules-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
-        <p class="text-[11px] text-slate-500">{{ $isEn ? 'Reports from these modules are reviewed on the module page; the table below lists the other reports of this department.' : 'Laporan dari modul ini diperiksa di halaman modulnya; tabel di bawah berisi laporan lain departemen ini.' }}</p>
-    </section>
 
     <!-- Filter & Search Bar (Instant Client-Side Filtering) -->
     <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
