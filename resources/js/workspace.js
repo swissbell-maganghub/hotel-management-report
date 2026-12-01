@@ -219,8 +219,7 @@ function initWorkspace() {
     let POMEC_RECORDS = boot.pomecRecords || [];
     let POMEC_IMPORTS = boot.pomecImports || [];
     let WASTAGE_REPORTS = boot.wastageReports || [];
-    const CAN_REVIEW_WASTAGE = !!boot.canReviewWastage;
-    const CAN_MODIFY_WASTAGE = !!boot.canModifyWastage;
+    let WASTAGE_RECORDS = []; // diisi modul Wastage (baris harian yang sudah dinormalisasi)
     let MANAGED_USERS = boot.managedUsers || [];
     let AUDIT_LOGS = boot.auditLogs || [];
     let BACKUP_FILES = boot.backupFiles || [];
@@ -589,6 +588,7 @@ function initWorkspace() {
             renderPomecImports();
             renderPomecFreshness();
         }
+        if (updated.wastage_report_id) syncWastageStatus(updated);
     }
 
     // -------------------------------------------------------------------------
@@ -744,9 +744,17 @@ function initWorkspace() {
     // Engineering melapor lewat POMEC: halaman laporannya adalah POMEC.
     const hasPomec = () => !!document.getElementById('pomec-root');
     const engOnly = () => (boot.accessibleDepts || []).length === 1 && boot.accessibleDepts[0].code === 'ENG' && hasPomec();
+    // Departemen yang melapor lewat modul (pola POMEC): Engineering → POMEC, F&B → Wastage.
+    const moduleTabOf = (code) => ({ ENG: 'pomec', FNB: 'wastage' })[code] || null;
+    const hasModulePage = (tab) => !!document.getElementById(`${tab}-root`);
+    const onlyModuleTab = () => {
+        const depts = boot.accessibleDepts || [];
+        const tab = depts.length === 1 ? moduleTabOf(depts[0].code) : null;
+        return tab && hasModulePage(tab) ? tab : null;
+    };
 
     window.switchWorkspaceTab = function (tabKey, { toggleSubmenu = false } = {}) {
-        if (tabKey === 'reports' && engOnly()) tabKey = 'pomec';
+        if (tabKey === 'reports' && onlyModuleTab()) tabKey = onlyModuleTab();
         const currentVisiblePanel = document.querySelector('.workspace-panel:not(.hidden)');
         const alreadyOnTab = currentVisiblePanel?.id === `tab-panel-${tabKey}`;
 
@@ -754,8 +762,8 @@ function initWorkspace() {
         document.getElementById(`tab-panel-${tabKey}`)?.classList.remove('hidden');
         updateKpiRow();
 
-        // POMEC berada di bawah Laporan Departemen → Engineering.
-        const navKey = tabKey === 'pomec' ? 'reports' : tabKey;
+        // Modul departemen berada di bawah Laporan Departemen: POMEC → Engineering, Wastage → F&B.
+        const navKey = ['pomec', 'wastage'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
@@ -801,7 +809,7 @@ function initWorkspace() {
             const shouldAnimateReveal = !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-daily', 'wastage-chart-monthly', 'wastage-chart-yearly', 'wastage-chart-compare-monthly', 'wastage-chart-compare-yearly'].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily'].forEach((id) => {
                     const c = document.getElementById(id);
                     const chart = c ? Chart.getChart(c) : null;
                     if (!chart) return;
@@ -1182,10 +1190,17 @@ function initWorkspace() {
         });
 
         const onPomecTab = !document.getElementById('tab-panel-pomec')?.classList.contains('hidden');
+        const onWastageTab = !document.getElementById('tab-panel-wastage')?.classList.contains('hidden');
+        // Submenu modul (POMEC, Wastage) menyala saat halamannya dibuka.
+        document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
+            const on = (btn.dataset.sidebarModule === 'pomec' && onPomecTab) || (btn.dataset.sidebarModule === 'wastage' && onWastageTab);
+            [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]
+                .forEach(([cls, v]) => btn.classList.toggle(cls, v));
+        });
         document.querySelectorAll('.sidebar-dept-btn').forEach((btn) => {
             const code = btn.dataset.sidebarDept || '';
-            // Di halaman POMEC, baris Engineering yang menyala.
-            const active = (onReportsTab && code === activeDept) || (onPomecTab && code === 'ENG');
+            // Di halaman modul, baris departemen pemiliknya ikut menyala.
+            const active = (onReportsTab && code === activeDept) || (onPomecTab && code === 'ENG') || (onWastageTab && code === 'FNB');
 
             // Toggle only state classes so the structural layout from Blade is preserved.
             [
@@ -1285,10 +1300,18 @@ function initWorkspace() {
         window.scrollTo({ top: 0 });
     };
 
+    // Submenu modul departemen (POMEC Control, Wastage Report).
+    window.openDeptModule = function (tabKey) {
+        closeMobileSidebar();
+        window.switchWorkspaceTab(tabKey);
+        window.scrollTo({ top: 0 });
+    };
+
     window.selectReportDepartment = function (deptCode = '') {
-        if (deptCode === 'ENG' && hasPomec()) {
+        const moduleTab = moduleTabOf(deptCode);
+        if (moduleTab && hasModulePage(moduleTab)) {
             closeMobileSidebar();
-            window.switchWorkspaceTab('pomec');
+            window.switchWorkspaceTab(moduleTab);
             window.scrollTo({ top: 0 });
             return;
         }
@@ -2115,6 +2138,18 @@ function initWorkspace() {
                 ${canInputRpt && rpt.status === 'returned' ? pomecBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
+        const wastageBtn = (action, label, tone) => `<button type="button" onclick="wastageReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const wastageManual = WASTAGE_REPORTS.find((w) => w.id === rpt.wastage_report_id)?.source_type === 'manual';
+        const wastageActions = rpt.wastage_report_id ? `
+            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from the Wastage Report (F&B food waste).' : 'Data dari Wastage Report (food waste F&B).'}</span>
+                ${wastageBtn('view', IS_EN ? 'View in Wastage' : 'Lihat di Wastage', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
+                ${canInputRpt && rpt.status === 'draft' ? wastageBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
+                ${canInputRpt && rpt.status === 'draft' ? wastageBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
+                ${canInputRpt && rpt.status === 'returned' && wastageManual ? wastageBtn('fix', IS_EN ? 'Fix Data' : 'Perbaiki Data', 'bg-teal hover:bg-teal-light text-white') : ''}
+                ${canInputRpt && rpt.status === 'returned' ? wastageBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
+            </div>` : '';
+
         // Siapa yang terakhir mengembalikan (HOD atau GM), dari riwayat.
         const lastReturn = rpt.status === 'returned'
             ? [...(rpt.histories || [])].filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
@@ -2164,6 +2199,7 @@ function initWorkspace() {
             ${rpt.attachment_name ? `<div class="text-xs"><a href="/reports/${rpt.id}/attachment" class="inline-flex items-center gap-1.5 font-semibold text-teal hover:underline"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>${T.downloadAttachment}: ${escapeHtml(rpt.attachment_name)}</a></div>` : ''}
 
             ${pomecActions}
+            ${wastageActions}
             ${hodReviewBox}
             ${gmApproveBox}
 
@@ -2555,8 +2591,10 @@ function initWorkspace() {
         return months.find((m) => m <= current) || months[0] || '';
     }
 
+    // Wastage meminjam fungsi grafik POMEC; pomecMonthsSource menggantikan daftar bulannya sementara.
+    let pomecMonthsSource = null;
     function pomecMonths() {
-        return [...new Set(POMEC_RECORDS.map(pomecMonthOf))].sort().reverse();
+        return [...new Set(pomecMonthsSource || POMEC_RECORDS.map(pomecMonthOf))].sort().reverse();
     }
 
     const pomecReportOf = (importId) => REPORTS_DATA.find((r) => r.pomec_import_id === importId);
@@ -2751,7 +2789,12 @@ function initWorkspace() {
         const grid = document.getElementById('dash-cal-grid');
         if (!grid) return;
         const today = formatWitaIsoDate(new Date());
-        const months = [...new Set([...POMEC_RECORDS.map(pomecMonthOf), today.slice(0, 7)])].sort();
+        const hasWastage = !!document.getElementById('wastage-root');
+        const sources = [
+            ...(hasPomec() ? Object.keys(POMEC_TYPES).map((t) => ({ key: t, label: pomecLabel(t), color: pomecColor(t), rows: POMEC_RECORDS.filter((r) => r.utility_type === t) })) : []),
+            ...(hasWastage ? [{ key: 'wastage', label: 'Wastage', color: '#E11D48', rows: WASTAGE_RECORDS }] : []),
+        ];
+        const months = [...new Set([...sources.flatMap((src) => src.rows.map(pomecMonthOf)), today.slice(0, 7)])].sort();
         if (!months.includes(dashCalMonth)) dashCalMonth = today.slice(0, 7);
         const idx = months.indexOf(dashCalMonth);
         document.querySelectorAll('[data-dash-cal]').forEach((btn) => {
@@ -2763,8 +2806,8 @@ function initWorkspace() {
 
         const [y, m] = dashCalMonth.split('-').map(Number);
         const days = new Date(y, m, 0).getDate();
-        const filled = new Set(POMEC_RECORDS.filter((r) => pomecMonthOf(r) === dashCalMonth)
-            .map((r) => `${r.utility_type}|${formatWitaIsoDate(r.reading_date)}`));
+        const filled = new Set(sources.flatMap((src) => src.rows.filter((r) => pomecMonthOf(r) === dashCalMonth)
+            .map((r) => `${src.key}|${formatWitaIsoDate(r.reading_date)}`)));
         const dateOf = (d) => `${dashCalMonth}-${String(d).padStart(2, '0')}`;
         const dayLabel = (iso) => formatWitaDateLabel(iso, IS_EN);
         const nums = Array.from({ length: days }, (_, i) => i + 1);
@@ -2773,7 +2816,7 @@ function initWorkspace() {
         grid.style.gridTemplateColumns = `5.75rem repeat(${days}, minmax(0, 1fr)) 2.75rem`;
         const header = '<span></span>' + nums.map((d) => `<span class="text-center font-mono-num text-[9px] ${dateOf(d) === today ? 'font-bold text-navy' : 'text-slate-400'}">${d}</span>`).join('')
             + `<span class="text-right text-slate-400">${IS_EN ? 'Days' : 'Hari'}</span>`;
-        const rows = Object.keys(POMEC_TYPES).map((t) => {
+        const rows = sources.map(({ key: t, label, color }) => {
             let done = 0;
             const cells = nums.map((d) => {
                 const iso = dateOf(d);
@@ -2782,10 +2825,10 @@ function initWorkspace() {
                 const state = has ? 'filled' : (iso <= today ? 'missing' : 'future');
                 const cls = { filled: 'bg-emerald-500 hover:bg-emerald-600', missing: 'border border-rose-300 bg-rose-50 hover:bg-rose-100', future: 'bg-slate-100' }[state];
                 const text = { filled: IS_EN ? 'filled' : 'terisi', missing: IS_EN ? 'not filled yet' : 'belum diisi', future: IS_EN ? 'upcoming' : 'belum waktunya' }[state];
-                return `<button type="button" data-cal-type="${t}" ${state === 'future' ? 'disabled' : ''} title="${escapeHtml(`${pomecLabel(t)} · ${dayLabel(iso)} · ${text}`)}" aria-label="${escapeHtml(`${pomecLabel(t)} ${dayLabel(iso)} ${text}`)}" class="h-6 rounded-[3px] transition ${cls} ${state === 'future' ? 'cursor-default' : 'cursor-pointer'} ${iso === today ? 'ring-2 ring-navy/40' : ''}"></button>`;
+                return `<button type="button" data-cal-type="${t}" ${state === 'future' ? 'disabled' : ''} title="${escapeHtml(`${label} · ${dayLabel(iso)} · ${text}`)}" aria-label="${escapeHtml(`${label} ${dayLabel(iso)} ${text}`)}" class="h-6 rounded-[3px] transition ${cls} ${state === 'future' ? 'cursor-default' : 'cursor-pointer'} ${iso === today ? 'ring-2 ring-navy/40' : ''}"></button>`;
             }).join('');
             const full = passed > 0 && done >= passed;
-            return `<span class="inline-flex items-center gap-1.5 min-w-0 text-xs text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${pomecColor(t)}" aria-hidden="true"></span><span class="truncate">${escapeHtml(pomecLabel(t))}</span></span>`
+            return `<span class="inline-flex items-center gap-1.5 min-w-0 text-xs text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${color}" aria-hidden="true"></span><span class="truncate">${escapeHtml(label)}</span></span>`
                 + cells
                 + `<span class="text-right font-mono-num text-[11px] font-semibold ${full ? 'text-emerald-700' : 'text-navy'}">${done}/${passed}</span>`;
         }).join('');
@@ -2794,15 +2837,22 @@ function initWorkspace() {
         // Ringkasan: tanggal yang terlewat sampai hari ini, per utilitas.
         const summary = document.getElementById('dash-cal-summary');
         if (summary) {
-            const gaps = Object.keys(POMEC_TYPES).map((t) => [t, nums.filter((d) => dateOf(d) <= today && !filled.has(`${t}|${dateOf(d)}`))]).filter(([, list]) => list.length);
+            const gaps = sources.map((src) => [src.label, nums.filter((d) => dateOf(d) <= today && !filled.has(`${src.key}|${dateOf(d)}`))]).filter(([, list]) => list.length);
             const short = (list) => (list.length > 8 ? `${list.slice(0, 8).join(', ')} +${list.length - 8}` : list.join(', '));
             summary.innerHTML = !passed
                 ? `<p class="text-slate-500">${IS_EN ? 'This month has not started yet.' : 'Bulan ini belum berjalan.'}</p>`
                 : (gaps.length
-                    ? `<p class="font-semibold text-navy">${IS_EN ? 'Dates not filled yet' : 'Tanggal yang belum diisi'}</p>` + gaps.map(([t, list]) => `<p class="flex items-baseline gap-2"><span class="w-24 shrink-0 text-slate-600">${escapeHtml(pomecLabel(t))}</span><span class="font-mono-num text-crimson-dark">${escapeHtml(short(list))}</span></p>`).join('')
-                    : `<p class="inline-flex items-center gap-2 font-semibold text-emerald-700"><span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>${IS_EN ? `All utilities are filled up to ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.` : `Semua utilitas sudah terisi sampai ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.`}</p>`);
+                    ? `<p class="font-semibold text-navy">${IS_EN ? 'Dates not filled yet' : 'Tanggal yang belum diisi'}</p>` + gaps.map(([label, list]) => `<p class="flex items-baseline gap-2"><span class="w-24 shrink-0 text-slate-600">${escapeHtml(label)}</span><span class="font-mono-num text-crimson-dark">${escapeHtml(short(list))}</span></p>`).join('')
+                    : `<p class="inline-flex items-center gap-2 font-semibold text-emerald-700"><span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>${IS_EN ? `Everything is filled up to ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.` : `Semua data sudah terisi sampai ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.`}</p>`);
         }
         grid.querySelectorAll('[data-cal-type]:not([disabled])').forEach((btn) => btn.addEventListener('click', () => {
+            if (btn.dataset.calType === 'wastage') {
+                wstMonth = dashCalMonth;
+                window.switchWorkspaceTab('wastage');
+                renderWastage();
+                window.scrollTo({ top: 0 });
+                return;
+            }
             pomecType = btn.dataset.calType;
             pomecMonth = dashCalMonth;
             window.switchWorkspaceTab('pomec');
@@ -2813,6 +2863,13 @@ function initWorkspace() {
 
     // Tahap di Alur Laporan: Engineering melapor lewat POMEC, departemen lain lewat daftar laporan.
     window.openStatusList = function (status) {
+        if (onlyModuleTab() === 'wastage') {
+            wstStatus = status;
+            window.switchWorkspaceTab('wastage');
+            renderWastageReports();
+            setTimeout(() => document.getElementById('wastage-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+            return;
+        }
         if (!engOnly()) return window.jumpToReportsPreset({ status });
         pomecReportStatus = status;
         window.switchWorkspaceTab('pomec');
@@ -4025,11 +4082,13 @@ function initWorkspace() {
         pomecChartType = btn.dataset.pomecChart;
         localStorage.setItem('pomec_chart_type', pomecChartType);
         renderPomec();
+        renderWastage();
     }));
     document.querySelectorAll('[data-pomec-stack]').forEach((btn) => btn.addEventListener('click', () => {
         pomecStacked = btn.dataset.pomecStack === 'stack';
         localStorage.setItem('pomec_chart_stack', btn.dataset.pomecStack);
         renderPomec();
+        renderWastage();
     }));
 
     // Menu Export (<details>) ditutup setelah formatnya dipilih.
@@ -6273,546 +6332,575 @@ function initWorkspace() {
         });
     })();
 
-    // [WASTAGE-REPORT] START: Grafik Food Waste Harian (weekend/event), Bulanan (komposisi + MoM), dan Tahunan (YTD + evaluasi)
-    const wastageChartData = boot.wastageCharts || {
-        daily: [],
-        monthly: [],
-        yearly: [],
-        years: [new Date().getFullYear()],
-        defaultMonth: '',
-        defaultYear: new Date().getFullYear(),
-        categoriesMeta: [],
+    // [WASTAGE-REPORT] START: Wastage Report dengan pola POMEC Control.
+    // Data harian (WASTAGE_RECORDS) dirender di browser; grafik memakai fungsi POMEC (pomecDrawChart, pomecDonut)
+    // dan Pengaturan grafik yang sama. Persetujuan lewat alur laporan bersama (detail laporan).
+    const wastageRoot = document.getElementById('wastage-root');
+    const WST_FIELDS = wastageRoot ? JSON.parse(wastageRoot.dataset.fields || '{}') : {};
+    const WST_GROUPS = wastageRoot ? JSON.parse(wastageRoot.dataset.groups || '{}') : {};
+    WASTAGE_RECORDS = (boot.wastageRecords || []).map(wstNormalize);
+    const WST_GROUP_KEYS = Object.keys(WST_GROUPS);
+    const WST_COLORS = { Buffet: '#D97706', Preparation: '#1E6B7B', Plate: '#E11D48', Breakfast: '#7C3AED' };
+    const WST_SHADES = {
+        Buffet: ['#92400E', '#D97706', '#FBBF24'],
+        Preparation: ['#134E5E', '#1E6B7B', '#0891B2', '#67E8F9'],
+        Plate: ['#E11D48'],
+        Breakfast: ['#7C3AED'],
     };
-
-    const wastageDefaultYear = Number(wastageChartData.defaultYear) || new Date().getFullYear();
-
-    function getPreviousPeriodMonth(ym) {
-        const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
-        if (!match) return '';
-        let y = Number(match[1]);
-        let m = Number(match[2]) - 1;
-        if (m < 1) {
-            m = 12;
-            y -= 1;
-        }
-        return `${y}-${String(m).padStart(2, '0')}`;
-    }
-
-    function resolveDefaultCompareYearB(yearA) {
-        const yearlyYears = (wastageChartData.yearly || [])
-            .map((y) => Number(y.year))
-            .filter((y) => y > 0)
-            .sort((a, b) => a - b);
-        if (yearlyYears.includes(yearA - 1)) return yearA - 1;
-        const others = yearlyYears.filter((y) => y !== yearA);
-        if (others.length > 0) {
-            return others.sort((a, b) => Math.abs(a - yearA) - Math.abs(b - yearA) || a - b)[0];
-        }
-        return yearA - 1;
-    }
-
-    const wastageDefaultCompareMonthA = wastageChartData.defaultMonth || `${wastageDefaultYear}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
-
-    const wastageChartState = {
-        view: wastageChartData.defaultView || 'day', // 'day' | 'month' | 'year'
-        date: wastageChartData.defaultDate || wastageChartData.defaultRange || 'month', // 'month', 'last30', 'last7', 'all', atau 'YYYY-MM-DD'
-        month: wastageChartData.defaultChartMonth || 'all', // 'all' (seluruh 12 bulan di year) atau 'YYYY-MM'
-        year: wastageDefaultYear,
-        yearlyFilter: `ytd:${wastageDefaultYear}`, // 'ytd:YYYY', 'all', atau 'cat:YYYY'
-        compareMonthA: wastageDefaultCompareMonthA,
-        compareMonthB: getPreviousPeriodMonth(wastageDefaultCompareMonthA) || wastageDefaultCompareMonthA,
-        compareYearA: wastageDefaultYear,
-        compareYearB: resolveDefaultCompareYearB(wastageDefaultYear),
+    const wstFieldsOf = (group) => Object.keys(WST_FIELDS).filter((k) => WST_FIELDS[k].category === group);
+    const wstGroupLabel = (group) => WST_GROUPS[group] || group;
+    const wstColorOf = (field) => {
+        const group = WST_FIELDS[field]?.category;
+        return (WST_SHADES[group] || [])[wstFieldsOf(group).indexOf(field)] || WST_COLORS[group] || '#64748B';
     };
+    const wstKg = (v) => `${pomecQty(v)} KG`;
+    const wstGram = (kg, covers) => (covers > 0 ? `${pomecQty(Math.round((kg / covers) * 10000) / 10)} g/cover` : '-');
+    let wstTab = 'all'; // 'all' | kelompok kategori | 'compare'
+    let wstMonth = '';
+    let wstView = 'day';
+    let wstMetric = 'kg'; // 'kg' | 'cover'
+    let wstCmpA = '';
+    let wstCmpB = '';
+    let wstCmpGroup = 'all';
+    let wstStatus = 'all';
+    let wstRecordsTable = null;
+    let wstReportsTable = null;
+    let wstRecordsKey = '';
 
-    function getWastageActiveDailyMonth() {
-        if (wastageChartState.month !== 'all') {
-            return wastageChartState.month;
-        }
-        return wastageChartData.defaultMonth || '';
+    // Baris dari server (boot atau respons simpan): tanggal sebagai reading_date (sama dengan POMEC), angka sebagai Number,
+    // ditambah jumlah per kelompok (g_Buffet, …) untuk grafik dan tabel.
+    function wstNormalize(r) {
+        const out = { ...r, reading_date: String(r.reading_date || r.record_date || '').slice(0, 10) };
+        Object.keys(WST_FIELDS).forEach((k) => { out[k] = Number(r[k] || 0); });
+        ['total_kg', 'kg_per_cover', 'ytd_kg'].forEach((k) => { out[k] = Number(r[k] || 0); });
+        ['covers', 'ytd_cover'].forEach((k) => { out[k] = Number(r[k] || 0); });
+        Object.entries(WST_FIELDS).forEach(([k, meta]) => { out[`g_${meta.category}`] = (out[`g_${meta.category}`] || 0) + out[k]; });
+        return out;
     }
 
-    function navigateWastageFilter(params) {
-        const query = new URLSearchParams({ tab: 'wastage', view: wastageChartState.view || 'day' });
-        Object.entries(params).forEach(([k, v]) => {
-            if (v !== null && v !== undefined && String(v) !== '') {
-                query.set(k, String(v));
-            }
+    const wstMonths = () => [...new Set(WASTAGE_RECORDS.map(pomecMonthOf))].sort().reverse();
+    const wstOfMonth = (month) => WASTAGE_RECORDS.filter((r) => pomecMonthOf(r) === month);
+    const wstSummaryOf = (id) => WASTAGE_REPORTS.find((w) => w.id === id);
+    const wstReportOf = (summary) => REPORTS_DATA.find((r) => r.id === summary?.department_report_id || (summary && r.wastage_report_id === summary.id));
+
+    // ponytail: fungsi grafik POMEC membaca bulan, tampilan, dan daftar bulan global; dipinjam sebentar (sinkron).
+    function withPomecState(month, view, fn) {
+        const saved = [pomecMonth, pomecView, pomecMonthsSource];
+        [pomecMonth, pomecView, pomecMonthsSource] = [month, view, WASTAGE_RECORDS.map(pomecMonthOf)];
+        try {
+            return fn();
+        } finally {
+            [pomecMonth, pomecView, pomecMonthsSource] = saved;
+        }
+    }
+
+    function renderWastage() {
+        if (!wastageRoot) return;
+        renderWastageFreshness();
+        renderWastageReports();
+        if (wastageRoot.dataset.inputOnly === '1') return;
+
+        const months = wstMonths();
+        if (!months.includes(wstMonth)) wstMonth = months[0] || '';
+        const monthSelect = document.getElementById('wastage-month-filter');
+        monthSelect.innerHTML = months.length
+            ? months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))} · ${wstOfMonth(m).length} ${IS_EN ? 'days' : 'hari'}</option>`).join('')
+            : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
+        monthSelect.value = wstMonth;
+
+        document.querySelectorAll('.wastage-tab').forEach((tab) => tab.setAttribute('aria-pressed', tab.dataset.wastageOpen === wstTab ? 'true' : 'false'));
+        document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === wstView ? 'true' : 'false'));
+        document.querySelectorAll('[data-wastage-metric]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageMetric === wstMetric ? 'true' : 'false'));
+        document.querySelectorAll('[data-wst-chart]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wstChart === pomecChartType ? 'true' : 'false'));
+        document.querySelectorAll('[data-wst-stack]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', (btn.dataset.wstStack === 'stack') === pomecStacked ? 'true' : 'false');
+            btn.disabled = ['line', 'pie', 'doughnut'].includes(pomecChartType);
         });
-        window.location.href = `${window.location.pathname}?${query.toString()}`;
-    }
-
-    function getWastageMonthLabels(short = true) {
-        if (IS_EN) {
-            return short
-                ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-                : ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+        const single = wstTab !== 'all' && wstTab !== 'compare' && wstFieldsOf(wstTab).length < 2;
+        const warnings = [];
+        if (['pie', 'doughnut'].includes(pomecChartType) && (single || wstMetric === 'cover')) {
+            warnings.push(IS_EN ? 'This chart has 1 series — shown as 3D Column.' : 'Grafik ini hanya 1 seri — ditampilkan sebagai Kolom 3D.');
         }
-        return short
-            ? ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
-            : ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    }
-
-    function getWastageDayShort(dayOfWeek) {
-        const names = IS_EN
-            ? ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-            : ['', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-        return names[Number(dayOfWeek) || 0] || '';
-    }
-
-    function formatWastageDate(isoDate, withYear = true) {
-        const opts = { timeZone: 'Asia/Makassar', day: '2-digit', month: 'short' };
-        if (withYear) opts.year = 'numeric';
-        return new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', opts).format(new Date(`${isoDate}T12:00:00+08:00`));
-    }
-
-    function formatWastageKg(val) {
-        return Number(val || 0).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-
-    function formatWastageInt(val) {
-        return Number(val || 0).toLocaleString('id-ID');
-    }
-
-    function formatWastageRatio(val) {
-        return Number(val || 0).toFixed(4);
-    }
-
-    function populateWastageMonthFilter() {
-        const monthSelect = document.getElementById('wastage-chart-month-filter');
-        if (!monthSelect) return;
-
-        const years = Array.isArray(wastageChartData.years) && wastageChartData.years.length > 0
-            ? wastageChartData.years
-            : [wastageChartState.year];
-        const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-        const fullNames = getWastageMonthLabels(false);
-
-        const buildYearOptions = (container, yr) => {
-            const allOpt = document.createElement('option');
-            allOpt.value = `all:${yr}`;
-            allOpt.textContent = IS_EN ? `All Months (${yr})` : `Semua Bulan (${yr})`;
-            container.appendChild(allOpt);
-
-            for (let m = 1; m <= 12; m++) {
-                const key = `${yr}-${String(m).padStart(2, '0')}`;
-                const rec = monthlyMap.get(key);
-                const opt = document.createElement('option');
-                opt.value = key;
-                const daysSuffix = rec && rec.days > 0
-                    ? ` • (${rec.days} ${IS_EN ? 'days' : 'hari'})`
-                    : '';
-                opt.textContent = `${fullNames[m - 1]} ${yr}${daysSuffix}`;
-                container.appendChild(opt);
-            }
-        };
-
-        monthSelect.innerHTML = '';
-        if (years.length === 1) {
-            buildYearOptions(monthSelect, years[0]);
-        } else {
-            years.forEach((yr) => {
-                const group = document.createElement('optgroup');
-                group.label = IS_EN ? `Year ${yr}` : `Tahun ${yr}`;
-                buildYearOptions(group, yr);
-                monthSelect.appendChild(group);
-            });
+        if (['line', 'area'].includes(pomecChartType) && wstTab !== 'compare') {
+            warnings.push(IS_EN ? 'Share charts (composition) are shown as 3D Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom 3D.');
         }
+        const warningBox = document.getElementById('wastage-chart-warning');
+        warningBox.textContent = warnings.join(' ');
+        warningBox.classList.toggle('hidden', !warnings.length);
 
-        monthSelect.value = wastageChartState.month === 'all'
-            ? `all:${wastageChartState.year}`
-            : wastageChartState.month;
-    }
+        const isCompare = wstTab === 'compare';
+        document.querySelectorAll('[data-wastage-period]').forEach((el) => el.classList.toggle('hidden', isCompare));
+        document.querySelectorAll('[data-wastage-compare]').forEach((el) => el.classList.toggle('hidden', !isCompare));
+        document.getElementById('wastage-main').classList.toggle('hidden', isCompare);
+        document.getElementById('wastage-compare-view').classList.toggle('hidden', !isCompare);
+        document.getElementById('wastage-kpis').classList.toggle('hidden', isCompare);
+        setWastageExport(isCompare ? (wstCmpA || wstMonth) : wstMonth);
 
-    function populateWastageYearlyFilter() {
-        const yearlySelect = document.getElementById('wastage-chart-yearly-filter');
-        if (!yearlySelect) return;
-
-        const years = Array.isArray(wastageChartData.years) && wastageChartData.years.length > 0
-            ? wastageChartData.years
-            : [wastageChartState.year];
-
-        yearlySelect.innerHTML = '';
-
-        years.forEach((yr) => {
-            const opt = document.createElement('option');
-            opt.value = `ytd:${yr}`;
-            opt.textContent = IS_EN ? `YTD Summary ${yr}` : `Ringkasan YTD ${yr}`;
-            yearlySelect.appendChild(opt);
-        });
-
-        const allOpt = document.createElement('option');
-        allOpt.value = 'all';
-        allOpt.textContent = IS_EN
-            ? `Multi-Year Comparison (${years.length} yrs)`
-            : `Perbandingan Multi-Tahun (${years.length} thn)`;
-        yearlySelect.appendChild(allOpt);
-
-        years.forEach((yr) => {
-            const opt = document.createElement('option');
-            opt.value = `cat:${yr}`;
-            opt.textContent = IS_EN ? `Category Composition ${yr}` : `Komposisi Kategori ${yr}`;
-            yearlySelect.appendChild(opt);
-        });
-
-        const validValues = new Set(Array.from(yearlySelect.options).map((o) => o.value));
-        if (!validValues.has(wastageChartState.yearlyFilter)) {
-            wastageChartState.yearlyFilter = `ytd:${years[0]}`;
+        if (isCompare) {
+            renderWastageCompare(months);
+            return;
         }
-        yearlySelect.value = wastageChartState.yearlyFilter;
+        renderWastageKpis();
+        renderWastageTrend();
+        renderWastageShares();
+        renderWastageRecords();
     }
 
-    function formatWastagePeriodName(ym, full = false) {
-        const parts = String(ym || '').split('-');
-        if (parts.length !== 2) return String(ym || '-');
-        const names = getWastageMonthLabels(!full);
-        const idx = Math.max(0, Number(parts[1]) - 1);
-        return `${names[idx] || parts[1]} ${parts[0]}`;
-    }
-
-    function populateWastageCompareFilters() {
-        const monthASel = document.getElementById('wastage-chart-compare-month-a');
-        const monthBSel = document.getElementById('wastage-chart-compare-month-b');
-        const yearASel = document.getElementById('wastage-chart-compare-year-a');
-        const yearBSel = document.getElementById('wastage-chart-compare-year-b');
-
-        const baseYears = Array.isArray(wastageChartData.years) && wastageChartData.years.length > 0
-            ? wastageChartData.years.map(Number)
-            : [wastageDefaultYear];
-        const minBaseYear = Math.min(...baseYears);
-        const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-        const yearlyMap = new Map((wastageChartData.yearly || []).map((y) => [String(y.year), y]));
-        const shortNames = getWastageMonthLabels(true);
-
-        if (monthASel || monthBSel) {
-            const monthYears = Array.from(new Set([
-                ...baseYears,
-                Number(String(wastageChartState.compareMonthA || '').slice(0, 4)) || wastageDefaultYear,
-                Number(String(wastageChartState.compareMonthB || '').slice(0, 4)) || wastageDefaultYear,
-            ])).filter((y) => y > 0).sort((a, b) => b - a);
-
-            const fillMonthSelect = (sel, selectedVal) => {
-                if (!sel) return;
-                sel.innerHTML = '';
-                const buildOptions = (container, yr) => {
-                    for (let m = 1; m <= 12; m++) {
-                        const key = `${yr}-${String(m).padStart(2, '0')}`;
-                        const rec = monthlyMap.get(key);
-                        const opt = document.createElement('option');
-                        opt.value = key;
-                        const suffix = rec && rec.days > 0 ? ` (${rec.days}${IS_EN ? 'd' : 'h'})` : '';
-                        opt.textContent = `${shortNames[m - 1]} ${yr}${suffix}`;
-                        container.appendChild(opt);
-                    }
-                };
-                if (monthYears.length === 1) {
-                    buildOptions(sel, monthYears[0]);
-                } else {
-                    monthYears.forEach((yr) => {
-                        const grp = document.createElement('optgroup');
-                        grp.label = IS_EN ? `Year ${yr}` : `Tahun ${yr}`;
-                        buildOptions(grp, yr);
-                        sel.appendChild(grp);
-                    });
-                }
-                if (selectedVal) sel.value = selectedVal;
-            };
-
-            fillMonthSelect(monthASel, wastageChartState.compareMonthA);
-            fillMonthSelect(monthBSel, wastageChartState.compareMonthB);
-        }
-
-        if (yearASel || yearBSel) {
-            const compareYears = Array.from(new Set([
-                ...baseYears,
-                minBaseYear - 1,
-                Number(wastageChartState.compareYearA) || wastageDefaultYear,
-                Number(wastageChartState.compareYearB) || (wastageDefaultYear - 1),
-            ])).filter((y) => y > 0).sort((a, b) => b - a);
-
-            const fillYearSelect = (sel, selectedYear) => {
-                if (!sel) return;
-                sel.innerHTML = '';
-                compareYears.forEach((yr) => {
-                    const rec = yearlyMap.get(String(yr));
-                    const opt = document.createElement('option');
-                    opt.value = String(yr);
-                    const suffix = rec && rec.days > 0
-                        ? ` (${rec.days} ${IS_EN ? 'd' : 'hr'})`
-                        : (IS_EN ? ' (0 d)' : ' (0 hr)');
-                    opt.textContent = `${yr}${suffix}`;
-                    sel.appendChild(opt);
-                });
-                sel.value = String(selectedYear);
-            };
-
-            fillYearSelect(yearASel, wastageChartState.compareYearA);
-            fillYearSelect(yearBSel, wastageChartState.compareYearB);
-        }
-    }
-
-    function wastagePalette() {
-        const dark = isDarkTheme();
-        return {
-            amber: '#D97706',
-            blue: dark ? '#3B82F6' : '#2563EB',
-            emerald: '#059669',
-            purple: dark ? '#C084FC' : '#A21CAF',
-            crimson: dark ? '#F87171' : '#DC2626',
-            muted: dark ? '#94A3B8' : '#475569',
-            teal: dark ? '#48B8C7' : '#1E6B7B',
+    function setWastageExport(month) {
+        const base = wastageRoot.dataset;
+        const year = (month || String(new Date().getFullYear())).slice(0, 4);
+        const excel = document.getElementById('wastage-export-excel');
+        const excelYear = document.getElementById('wastage-export-excel-year');
+        const pdf = document.getElementById('wastage-export-pdf');
+        excel.href = month ? `${base.exportExcel}?period=${month}` : '#';
+        excel.textContent = `Excel · ${month ? pomecMonthName(month) : '-'}`;
+        excelYear.href = `${base.exportExcel}?period=${year}`;
+        excelYear.textContent = `Excel · ${IS_EN ? 'Year' : 'Tahun'} ${year}`;
+        pdf.textContent = `PDF · ${month ? pomecMonthName(month) : '-'}`;
+        pdf.onclick = () => {
+            pdf.closest('details').open = false;
+            if (month) window.openWastagePdfPreview?.(`${base.exportPdf}?period=${month}&mode=preview`, `${base.exportPdf}?period=${month}`, pomecMonthName(month));
         };
     }
 
-    function wastageBarStyle(stacked = false) {
-        return {
-            borderRadius: 3,
-            maxBarThickness: 22,
-            borderColor: chartPointBorderColor(),
-            borderWidth: { top: stacked ? 2 : 0 },
+    // Kartu ringkas berwarna, sama dengan POMEC: total (putih), per cover (hijau), perlu tindakan (kuning), pembanding (biru muda).
+    function renderWastageKpis() {
+        const rows = wstOfMonth(wstMonth);
+        const prevMonth = pomecPrevMonth(wstMonth || '2000-02');
+        const prevRows = wstOfMonth(prevMonth);
+        const isAll = wstTab === 'all';
+        const key = isAll ? 'total_kg' : `g_${wstTab}`;
+        const kg = pomecSum(rows, key);
+        const covers = pomecSum(rows, 'covers');
+        const totalKg = pomecSum(rows, 'total_kg');
+        const days = rows.length;
+        const tile = (tone, label, value, sub, attrs = '') => {
+            const tones = {
+                white: ['border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]', 'text-slate-500', 'text-navy', 'text-slate-400'],
+                emerald: ['border-emerald-200/70 bg-emerald-50/50', 'text-emerald-800', 'text-emerald-700', 'text-emerald-700/80'],
+                amber: ['border-amber-200/70 bg-amber-50/50 hover:border-amber-300 cursor-pointer transition', 'text-amber-800', 'text-amber-700', 'text-amber-700/80'],
+                cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
+            }[tone];
+            return `<div class="rounded-xl border ${tones[0]} p-3.5 space-y-1" ${attrs}>
+                <dt class="text-[11px] font-medium ${tones[1]}">${label}</dt>
+                <dd class="text-xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
+                <dd class="text-[10px] font-mono-num ${tones[3]}">${sub}</dd>
+            </div>`;
         };
-    }
+        const awaiting = WASTAGE_REPORTS.filter((w) => ['submitted', 'in_review'].includes(w.status)).length;
+        const returned = WASTAGE_REPORTS.filter((w) => w.status === 'returned').length;
+        const action = tile('amber', `${IS_EN ? 'Needs Action' : 'Perlu Tindakan'} &rarr;`, awaiting,
+            `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
+            `role="button" tabindex="0" data-wastage-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`);
+        // Per cover dibandingkan per hari supaya bulan yang belum lengkap tidak terlihat turun.
+        const gramNow = covers ? (kg / covers) * 1000 : 0;
+        const prevCovers = pomecSum(prevRows, 'covers');
+        const gramPrev = prevCovers ? (pomecSum(prevRows, key) / prevCovers) * 1000 : 0;
+        const change = pomecChange(gramNow, gramPrev, prevMonth);
+        const month = pomecMonthName(wstMonth);
 
-    // Angka di atas batang yang perlu diperhatikan (konsisten dengan pomecMarker).
-    function wastageMarker(marks, format) {
-        return {
-            id: 'wastageMarker',
-            afterDatasetsDraw(chart) {
-                const { ctx, chartArea } = chart;
-                let lastRight = -Infinity;
-                ctx.save();
-                ctx.font = `700 10px ${Chart.defaults.font.family}`;
-                ctx.fillStyle = isDarkTheme() ? '#E2E8F0' : '#0F2942';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'bottom';
-                marks.forEach((marked, i) => {
-                    if (!marked) return;
-                    const bars = chart.data.datasets.flatMap((d, di) => (d.type !== 'line' && !d._isAvgLine && d.data[i] !== null && chart.isDatasetVisible(di)
-                        ? [{ value: Number(d.data[i] || 0), bar: chart.getDatasetMeta(di).data[i] }]
-                        : []));
-                    if (!bars.length) return;
-                    const text = format(bars.reduce((sum, b) => sum + b.value, 0));
-                    const half = ctx.measureText(text).width / 2;
-                    const x = Math.min(Math.max(bars[0].bar.x, chartArea.left + half), chartArea.right - half);
-                    if (x - half < lastRight + 4) return;
-                    lastRight = x + half;
-                    ctx.fillText(text, x, Math.min(...bars.map((b) => b.bar.y)) - 3);
-                });
-                ctx.restore();
-            },
-        };
-    }
-
-    function drawWastageChart(canvas, config, marks = null, markerFormat = null) {
-        Chart.getChart(canvas)?.destroy();
-        const plugins = [];
-        if (Array.isArray(marks) && marks.some(Boolean) && typeof markerFormat === 'function') {
-            if (config.options?.scales?.y) {
-                config.options.scales.y.grace = '12%';
-            }
-            plugins.push(wastageMarker(marks, markerFormat));
+        if (isAll) {
+            document.getElementById('wastage-kpis').innerHTML = [
+                tile('white', `Total Wastage · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${days} ${IS_EN ? 'days recorded' : 'hari tercatat'} · ${pomecQty(covers)} cover`),
+                tile('emerald', IS_EN ? 'Waste per cover' : 'Sisa per cover', rows.length ? wstGram(kg, covers) : '-', `${IS_EN ? 'avg' : 'rata-rata'} ${wstKg(days ? kg / days : 0)}/${IS_EN ? 'day' : 'hari'}`),
+                action,
+                tile('cyan', IS_EN ? `Per cover vs ${pomecMonthName(prevMonth)}` : `Per cover vs ${pomecMonthName(prevMonth)}`, escapeHtml(change.text.replace(/ vs .*/, '') || '-'), IS_EN ? 'grams per guest cover' : 'gram per cover tamu'),
+            ].join('');
+            return;
         }
-        new Chart(canvas, { ...config, plugins });
+        const peak = rows.reduce((best, r) => (r[key] > (best?.[key] ?? -1) ? r : best), null);
+        const share = totalKg ? Math.round((kg / totalKg) * 1000) / 10 : 0;
+        const perDay = pomecChange(days ? kg / days : 0, prevRows.length ? pomecSum(prevRows, key) / prevRows.length : 0, prevMonth);
+        document.getElementById('wastage-kpis').innerHTML = [
+            tile('white', `${escapeHtml(wstGroupLabel(wstTab))} · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${pomecQty(share)}% ${IS_EN ? 'of total waste' : 'dari total sisa'}`),
+            tile('emerald', IS_EN ? 'Per cover' : 'Per cover', rows.length ? wstGram(kg, covers) : '-', `${IS_EN ? 'avg' : 'rata-rata'} ${wstKg(days ? kg / days : 0)}/${IS_EN ? 'day' : 'hari'}`),
+            tile('white', IS_EN ? 'Highest day' : 'Hari tertinggi', peak ? wstKg(peak[key]) : '-', peak ? escapeHtml(formatWitaDateLabel(peak.reading_date, IS_EN)) : '-'),
+            tile('cyan', `${IS_EN ? 'Per day vs' : 'Per hari vs'} ${escapeHtml(pomecMonthName(prevMonth))}`, escapeHtml(perDay.text.replace(/ vs .*/, '') || '-'), IS_EN ? 'KG per recorded day' : 'KG per hari tercatat'),
+        ].join('');
     }
 
-    function buildWastageRatioDataset(data, yAxisID = 'y1', label = 'KG / Cover') {
-        const lineColor = wastagePalette().teal;
-        return {
-            type: 'line',
-            label,
-            data,
-            spanGaps: true,
-            borderColor: lineColor,
-            backgroundColor: lineColor,
-            fill: false,
-            borderWidth: 2,
-            pointRadius: 2.5,
-            pointBackgroundColor: lineColor,
-            pointBorderColor: chartPointBorderColor(),
-            pointBorderWidth: 1.5,
-            pointHoverRadius: 5,
-            pointHoverBorderWidth: 2,
-            tension: 0.25,
-            yAxisID,
-            order: 0,
+    // Grafik utama: Ringkasan = 4 kategori; tab kategori = sumber di kategori itu; atau jumlah cover tamu.
+    function renderWastageTrend() {
+        const rows = wstOfMonth(wstMonth);
+        const prevRows = wstOfMonth(pomecPrevMonth(wstMonth || '2000-02'));
+        const isAll = wstTab === 'all';
+        const isCover = wstMetric === 'cover';
+        const series = isCover
+            ? [{ label: IS_EN ? 'Guest covers' : 'Cover tamu', rows, key: 'covers', color: '#0891B2', prevRows }]
+            : (isAll
+                ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows, key: `g_${g}`, color: WST_COLORS[g], prevRows }))
+                : wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, rows, key: k, color: wstColorOf(k), prevRows })));
+        const scope = isAll ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstTab);
+        document.getElementById('wastage-chart-title').textContent = `${isCover ? (IS_EN ? 'Guest Covers' : 'Cover Tamu') : `Food Waste ${isAll ? '' : wstGroupLabel(wstTab)}`} · ${pomecPeriod(wstView)}`.replace('  ', ' ');
+        document.getElementById('wastage-chart-note').textContent = isCover
+            ? (IS_EN ? 'Number of guests served per day; used to calculate waste per cover.' : 'Jumlah tamu yang dilayani per hari; dipakai untuk menghitung sisa per cover.')
+            : `${scope} · KG ${IS_EN ? 'per' : 'per'} ${wstView === 'week' ? (IS_EN ? 'week' : 'minggu') : (IS_EN ? 'day' : 'hari')}`;
+        document.getElementById('wastage-chart-hint').textContent = rows.length
+            ? (IS_EN ? 'Click a bar to open the report for that date. The faint line is the previous month.' : 'Klik batang untuk membuka laporan tanggal itu. Garis tipis adalah bulan sebelumnya.')
+            : (IS_EN ? 'No data for this month yet.' : 'Belum ada data untuk bulan ini.');
+        const unit = isCover ? 'cover' : 'KG';
+        withPomecState(wstMonth, wstView, () => pomecDrawChart(document.getElementById('wastage-chart-trend'), series, {
+            name: `${scope} (${unit})`,
+            format: (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
+            legend: series.length > 1,
+            axis: unit,
+            onPick: (bucket) => wstOpenReportFor(bucket),
+        }));
+    }
+
+    // Klik grafik: buka laporan F&B yang memuat tanggal itu (minggu: tanggal pertama yang tercatat).
+    function wstOpenReportFor(bucket) {
+        if (!bucket) return;
+        const rec = wstView === 'day'
+            ? WASTAGE_RECORDS.find((r) => r.reading_date === bucket.key)
+            : wstOfMonth(wstMonth).find((r) => pomecBucketKey(r, 'week') === bucket.key);
+        const report = wstReportOf(wstSummaryOf(rec?.wastage_report_id));
+        if (report) window.openReportDetail(report.id);
+    }
+
+    function renderWastageShares() {
+        const rows = wstOfMonth(wstMonth);
+        const kgFormat = (v) => wstKg(v);
+        const set = (id, title, note) => {
+            document.getElementById(`${id}-title`).textContent = title;
+            document.getElementById(`${id}-note`).textContent = note;
         };
+        const month = pomecMonthName(wstMonth);
+        if (wstTab === 'all') {
+            set('wastage-share-group', IS_EN ? 'Waste by category' : 'Komposisi per kategori', `${IS_EN ? 'Share of the month\'s food waste' : 'Porsi dari sisa makanan bulan ini'} · ${month}`);
+            set('wastage-share-item', IS_EN ? 'Waste by source' : 'Sisa per sumber', IS_EN ? 'Which kitchen or outlet wastes the most' : 'Dapur atau outlet mana yang paling banyak sisa');
+            pomecDonut('wastage-share-group', WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), value: pomecSum(rows, `g_${g}`), color: WST_COLORS[g] })), kgFormat);
+            pomecDonut('wastage-share-item', Object.keys(WST_FIELDS).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) }))
+                .sort((a, b) => b.value - a.value), kgFormat);
+            return;
+        }
+        set('wastage-share-group', `${IS_EN ? 'Within' : 'Di dalam'} ${wstGroupLabel(wstTab)}`, `${IS_EN ? 'Share per source' : 'Porsi per sumber'} · ${month}`);
+        set('wastage-share-item', IS_EN ? 'Category vs the rest' : 'Kategori ini vs lainnya', IS_EN ? 'Share of the month\'s total food waste' : 'Porsi dari total sisa makanan bulan ini');
+        pomecDonut('wastage-share-group', wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) })), kgFormat);
+        const own = pomecSum(rows, `g_${wstTab}`);
+        pomecDonut('wastage-share-item', [
+            { label: wstGroupLabel(wstTab), value: own, color: WST_COLORS[wstTab] },
+            { label: IS_EN ? 'Other categories' : 'Kategori lain', value: pomecSum(rows, 'total_kg') - own, color: isDarkTheme() ? '#475569' : '#CBD5E1' },
+        ], kgFormat);
     }
 
-    function buildWastageComboOptions(rowsForTooltip, mode = 'daily', opts = {}) {
-        const stacked = !!opts.stacked;
-        const yearlyYtd = !!opts.yearlyYtd;
-        const yearlyClickable = !!opts.yearlyClickable;
-        const y1Unit = opts.y1Unit || 'ratio';
-        const hasY2 = !!opts.hasY2;
-        const dailyAvg = Number(opts.dailyAvg || 0);
-        const fullNames = getWastageMonthLabels(false);
-
-        const scales = {
-            x: {
-                stacked,
-                grid: { display: false },
-                border: { display: false },
-                ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 },
-            },
-            y: {
-                stacked,
-                position: 'left',
-                beginAtZero: true,
-                grid: { color: chartGridColor() },
-                border: { display: false },
-                ticks: { font: { size: 10 }, maxTicksLimit: 6, callback: (v) => `${Number(v).toLocaleString('id-ID')} KG` },
-            },
-            y1: {
-                position: 'right',
-                beginAtZero: true,
-                grid: { drawOnChartArea: false },
-                border: { display: false },
-                ticks: {
-                    font: { size: 10 },
-                    maxTicksLimit: 5,
-                    callback: (v) => (y1Unit === 'covers' ? Number(v).toLocaleString('id-ID') : Number(v).toFixed(3)),
+    // Rincian harian (TanStack): kolom kategori di Ringkasan, kolom sumber di tab kategori.
+    function renderWastageRecords() {
+        const pdfBase = '/wastage/records';
+        wstRecordsTable ??= createDataTable({
+            tableId: 'wastage-records-table',
+            pagerId: 'wastage-records-pagination',
+            sorting: [{ id: 'reading_date', desc: true }],
+            empty: () => (IS_EN ? 'No data for this month yet.' : 'Belum ada data untuk bulan ini.'),
+            columns: [
+                { id: 'reading_date', header: () => (IS_EN ? 'Date' : 'Tanggal'), accessor: (r) => r.reading_date, tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => escapeHtml(formatWitaDateLabel(r.reading_date, IS_EN)) },
+                ...WST_GROUP_KEYS.map((g) => ({
+                    id: `g_${g}`,
+                    header: () => `${wstGroupLabel(g)} (KG)`,
+                    accessor: (r) => r[`g_${g}`],
+                    align: 'right',
+                    visible: () => wstTab === 'all',
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (r) => pomecQty(r[`g_${g}`]),
+                })),
+                ...Object.keys(WST_FIELDS).map((k) => ({
+                    id: k,
+                    header: () => `${WST_FIELDS[k].label} (KG)`,
+                    accessor: (r) => r[k],
+                    align: 'right',
+                    // Kategori satu sumber (Plate, Breakfast) cukup kolom totalnya.
+                    visible: () => WST_FIELDS[k].category === wstTab && wstFieldsOf(wstTab).length > 1,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (r) => pomecQty(r[k]),
+                })),
+                { id: 'total_kg', header: () => (wstTab === 'all' ? 'Total (KG)' : `${wstGroupLabel(wstTab)} (KG)`), accessor: (r) => (wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`]), align: 'right', tdClass: 'font-mono-num whitespace-nowrap', cell: (r) => `<span class="font-semibold text-navy">${pomecQty(wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`])}</span>` },
+                { id: 'covers', header: 'Cover', accessor: (r) => r.covers, align: 'right', tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => pomecQty(r.covers) },
+                { id: 'gram', header: () => (IS_EN ? 'Grams / cover' : 'Gram / cover'), accessor: (r) => (r.covers ? (wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`]) / r.covers : 0), align: 'right', tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => wstGram(wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`], r.covers).replace(' g/cover', '') },
+                { id: 'record_code', header: () => (IS_EN ? 'Report ID' : 'ID Laporan'), accessor: (r) => r.record_code || '', tdClass: 'font-mono-num text-[11px] text-teal whitespace-nowrap', cell: (r) => escapeHtml(r.record_code || '-') },
+                {
+                    id: 'actions',
+                    header: '',
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (r) => `<button type="button" data-wastage-row-pdf="${Number(r.id)}" data-date="${escapeHtml(r.reading_date)}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy text-[11px] font-semibold transition cursor-pointer">PDF</button>`,
                 },
-            },
-        };
+            ],
+        });
+        if (!wstRecordsTable) return;
+        document.getElementById('wastage-records-title').textContent = `${IS_EN ? 'Daily Details' : 'Rincian Harian'} · ${wstTab === 'all' ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstTab)} · ${pomecMonthName(wstMonth)}`;
+        const key = `${wstTab}|${wstMonth}`;
+        wstRecordsTable.setData(wstOfMonth(wstMonth), { resetPage: key !== wstRecordsKey });
+        wstRecordsKey = key;
+        document.querySelectorAll('[data-wastage-row-pdf]').forEach((btn) => {
+            btn.onclick = () => window.openWastagePdfPreview?.(`${pdfBase}/${btn.dataset.wastageRowPdf}/pdf?mode=preview`, `${pdfBase}/${btn.dataset.wastageRowPdf}/pdf`, formatWitaDateLabel(btn.dataset.date, IS_EN));
+        });
+    }
 
-        if (hasY2) {
-            scales.y2 = {
-                position: 'right',
-                beginAtZero: true,
-                grid: { drawOnChartArea: false },
-                border: { display: false },
-                ticks: { font: { size: 10 }, maxTicksLimit: 5, callback: (v) => Number(v).toFixed(3) },
-            };
-        }
+    // Status pembaruan, seperti POMEC: data terakhir, berapa hari tertinggal, dan antrean laporan.
+    function renderWastageFreshness() {
+        const box = document.getElementById('wastage-freshness');
+        if (!box) return;
+        const last = WASTAGE_RECORDS.reduce((max, r) => (r.reading_date > max ? r.reading_date : max), '');
+        const today = formatWitaIsoDate(new Date());
+        const behind = last ? Math.max(0, Math.round((new Date(`${today}T12:00:00`) - new Date(`${last}T12:00:00`)) / 86400000) - 1) : null;
+        const queue = [
+            ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
+            ['reviewed', IS_EN ? 'awaiting GM' : 'menunggu GM', 'bg-cyan-50 text-teal border-cyan-200', ['reviewed']],
+            ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
+            ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
+        ].map(([filter, label, tone, statuses]) => {
+            const n = WASTAGE_REPORTS.filter((w) => statuses.includes(w.status)).length;
+            return n ? `<button type="button" data-wastage-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+        }).join('');
+        box.innerHTML = `<span>${IS_EN ? 'Latest daily record' : 'Data harian terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>`
+            + (behind ? `<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-semibold text-amber-700">${behind} ${IS_EN ? 'days behind' : 'hari tertinggal'}</span></span>` : '')
+            + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
+    }
 
-        return {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: chartStagger(10, 200),
-            interaction: { mode: 'index', intersect: false },
-            onHover(event, elements) {
-                const target = event?.native?.target;
-                if (!target) return;
-                const canClick = mode === 'daily' || mode === 'monthly' || (mode === 'yearly' && yearlyClickable);
-                target.style.cursor = canClick && elements.length ? 'pointer' : 'default';
-            },
-            onClick(_event, elements) {
-                if (!elements.length) return;
-                const idx = elements[0].index;
-                if (mode === 'monthly') {
-                    const targetMonth = `${wastageChartState.year}-${String(idx + 1).padStart(2, '0')}`;
-                    navigateWastageFilter({ period: targetMonth, chart_month: targetMonth, view: 'month' });
-                } else if (mode === 'daily') {
-                    const clickedRow = rowsForTooltip[idx];
-                    if (!clickedRow) return;
-                    navigateWastageFilter({ search_date: clickedRow.date, period: clickedRow.month, view: 'day' });
-                } else if (mode === 'yearly' && yearlyClickable) {
-                    const clickedYear = rowsForTooltip[idx];
-                    if (!clickedYear || !clickedYear.year) return;
-                    wastageChartState.yearlyFilter = `ytd:${clickedYear.year}`;
-                    const yearlySelect = document.getElementById('wastage-chart-yearly-filter');
-                    if (yearlySelect) yearlySelect.value = wastageChartState.yearlyFilter;
-                    renderWastageCharts();
-                }
-            },
-            plugins: {
-                legend: {
-                    position: 'top',
-                    align: 'end',
-                    labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } },
+    // Daftar laporan Wastage, kolom dan status sama dengan POMEC; periksa/setujui lewat detail laporan bersama.
+    function renderWastageReports() {
+        const canDelete = wastageRoot?.dataset.canDelete === '1';
+        wstReportsTable ??= createDataTable({
+            tableId: 'wastage-reports-table',
+            pagerId: 'wastage-reports-pagination',
+            pageSize: 6,
+            pageSizeOptions: [6, 12, 24],
+            sorting: [{ id: 'uploaded', desc: true }],
+            empty: () => (IS_EN ? 'No reports with this status.' : 'Belum ada laporan dengan status ini.'),
+            columns: [
+                {
+                    id: 'report',
+                    header: () => (IS_EN ? 'Report' : 'Laporan'),
+                    accessor: (w) => w.report_code,
+                    cell: (w) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(wstReportOf(w)?.report_code || w.report_code)}</div>
+                        <div class="text-[11px] text-slate-500 truncate max-w-[260px]">${escapeHtml(w.report_code)} · ${escapeHtml(w.source_type === 'manual' ? (IS_EN ? 'Manual entry' : 'Input manual') : (w.original_filename || '-'))}</div>`,
                 },
-                tooltip: {
-                    filter: (item) => !item.dataset._isAvgLine,
-                    footerColor: '#CBD5E1',
-                    callbacks: {
-                        title(items) {
-                            if (!items.length) return '';
-                            const row = rowsForTooltip[items[0].dataIndex];
-                            if (mode === 'daily' && row) {
-                                const dayShort = getWastageDayShort(row.day_of_week);
-                                return `${formatWastageDate(row.date, true)}${dayShort ? ` (${dayShort})` : ''}`;
-                            }
-                            if (mode === 'monthly' && row?.month) {
-                                const parts = row.month.split('-');
-                                const mIdx = Math.max(0, Number(parts[1]) - 1);
-                                return `${fullNames[mIdx] || parts[1]} ${parts[0]}`;
-                            }
-                            return items[0].label;
-                        },
-                        label(ctx) {
-                            const val = ctx.parsed.y;
-                            if (val === null || val === undefined) return `${ctx.dataset.label}: -`;
-                            if (ctx.dataset.yAxisID === 'y2' || (ctx.dataset.yAxisID === 'y1' && y1Unit !== 'covers')) {
-                                return `${ctx.dataset.label}: ${formatWastageRatio(val)} KG/Cov`;
-                            }
-                            if (ctx.dataset.yAxisID === 'y1' && y1Unit === 'covers') {
-                                return `${ctx.dataset.label}: ${formatWastageInt(val)} covers`;
-                            }
-                            return `${ctx.dataset.label}: ${formatWastageKg(val)} KG`;
-                        },
-                        footer(items) {
-                            if (!items.length) return [];
-                            const row = rowsForTooltip[items[0].dataIndex];
-                            if (!row) return [];
-
-                            const lines = [];
-                            if (mode === 'daily') {
-                                lines.push(`Cover: ${formatWastageInt(row.covers)}${row.covers > 0 ? ` · ${(Number(row.kg_per_cover || 0) * 1000).toFixed(1)} g/${IS_EN ? 'cover' : 'tamu'}` : ''}`);
-                                if (dailyAvg > 0) {
-                                    const diff = Math.round((Number(row.total_kg || 0) / dailyAvg - 1) * 100);
-                                    lines.push(diff === 0
-                                        ? (IS_EN ? 'Same as daily average' : 'Sama dengan rata-rata harian')
-                                        : `${Math.abs(diff)}% ${diff > 0 ? (IS_EN ? 'above' : 'di atas') : (IS_EN ? 'below' : 'di bawah')} ${IS_EN ? 'average' : 'rata-rata'} (${formatWastageKg(dailyAvg)} KG)`);
-                                }
-                                if (row.is_weekend) lines.push(IS_EN ? 'Marker: Weekend (Sat/Sun)' : 'Penanda: Akhir Pekan (Sabtu/Minggu)');
-                                if (row.is_high_cover) lines.push(IS_EN ? 'Marker: High Cover / Event Day' : 'Penanda: Cover Tinggi / Event');
-                                if (row.notes) lines.push(`${IS_EN ? 'Note' : 'Catatan'}: ${row.notes}`);
-                            } else if (mode === 'monthly') {
-                                lines.push(`Total: ${formatWastageKg(row.total_kg)} KG · ${formatWastageInt(row.covers)} cover (${row.days || 0} ${IS_EN ? 'days' : 'hari'})`);
-                                if (row.mom_ratio_pct !== null && row.mom_ratio_pct !== undefined) {
-                                    const signR = row.mom_ratio_pct > 0 ? '+' : '';
-                                    const signK = row.mom_kg_pct > 0 ? '+' : '';
-                                    lines.push(IS_EN
-                                        ? `MoM vs prev active month: KG ${signK}${row.mom_kg_pct.toFixed(1)}% · KG/Cov ${signR}${row.mom_ratio_pct.toFixed(1)}%`
-                                        : `MoM vs bulan aktif sblm: KG ${signK}${row.mom_kg_pct.toFixed(1)}% · KG/Cov ${signR}${row.mom_ratio_pct.toFixed(1)}%`);
-                                }
-                            } else if (mode === 'yearly') {
-                                if (yearlyYtd) {
-                                    lines.push(IS_EN
-                                        ? `Month: ${formatWastageKg(row.total_kg)} KG · ${formatWastageInt(row.covers)} cover (${row.days || 0} days)`
-                                        : `Bulan ini: ${formatWastageKg(row.total_kg)} KG · ${formatWastageInt(row.covers)} cover (${row.days || 0} hari)`);
-                                } else {
-                                    lines.push(IS_EN
-                                        ? `${row.months || 0}/12 months · ${row.days || 0} days · Target (-10%): ${formatWastageRatio(row.target_next_year_kg_per_cover)} KG/Cov`
-                                        : `${row.months || 0}/12 bulan · ${row.days || 0} hari · Target (-10%): ${formatWastageRatio(row.target_next_year_kg_per_cover)} KG/Cov`);
-                                }
-                            }
-                            return lines;
-                        },
+                {
+                    id: 'period',
+                    header: () => (IS_EN ? 'Period' : 'Periode'),
+                    accessor: (w) => w.first_date || w.period_month,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (w) => {
+                        if (!w.first_date) return escapeHtml(pomecMonthName(w.period_month));
+                        const range = w.first_date === w.last_date ? formatWitaDateLabel(w.last_date, IS_EN) : `${Number(w.first_date.slice(8))}–${formatWitaDateLabel(w.last_date, IS_EN)}`;
+                        return `${escapeHtml(range)}<div class="text-[10px] text-slate-400">${w.days_count} ${IS_EN ? 'days' : 'hari'}</div>`;
                     },
                 },
-            },
-            scales,
-        };
+                {
+                    id: 'total',
+                    header: () => 'Total',
+                    accessor: (w) => Number(w.total_wastage_kg || 0),
+                    align: 'right',
+                    tdClass: 'font-mono-num whitespace-nowrap',
+                    cell: (w) => `<span class="font-semibold text-navy">${wstKg(w.total_wastage_kg)}</span><div class="text-[10px] text-slate-500">${pomecQty(w.total_cover)} cover · ${wstGram(Number(w.total_wastage_kg), Number(w.total_cover))}</div>`,
+                },
+                {
+                    id: 'uploaded',
+                    header: () => (IS_EN ? 'Submitted by (WITA)' : 'Dikirim oleh (WITA)'),
+                    accessor: (w) => w.imported_at || w.created_at || '',
+                    cell: (w) => `<div class="text-navy">${escapeHtml(w.importer_name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${escapeHtml(formatWita(w.imported_at || w.created_at, true))}</div>`,
+                },
+                {
+                    id: 'status',
+                    header: 'Status',
+                    accessor: (w) => POMEC_STATUS_ORDER[w.status] ?? 9,
+                    tdClass: 'whitespace-nowrap',
+                    cell: (w) => pomecStatusBadge(w.status) + (w.status === 'returned' && w.review_note ? `<div class="mt-1 text-[10px] text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(w.review_note)}">${escapeHtml(w.review_note)}</div>` : ''),
+                },
+                {
+                    id: 'actions',
+                    header: () => (IS_EN ? 'Action' : 'Aksi'),
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (w) => {
+                        const report = wstReportOf(w);
+                        const open = report ? `<button type="button" data-wastage-open-report="${Number(report.id)}" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-navy hover:text-white text-navy text-xs font-semibold transition cursor-pointer">${canReviewReport(report) || canApproveReport(report) ? T.review : T.view}</button>` : '';
+                        const del = canDelete ? `<button type="button" data-wastage-delete="${Number(w.id)}" class="ml-1 px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-crimson-dark hover:bg-rose-50 text-xs font-semibold transition cursor-pointer disabled:opacity-50">${IS_EN ? 'Delete' : 'Hapus'}</button>` : '';
+                        return open + del;
+                    },
+                },
+            ],
+        });
+        if (!wstReportsTable) return;
+        document.querySelectorAll('[data-wastage-status]').forEach((btn) => {
+            const key = btn.dataset.wastageStatus;
+            btn.setAttribute('aria-pressed', key === wstStatus ? 'true' : 'false');
+            const count = key === 'all' ? WASTAGE_REPORTS.length : WASTAGE_REPORTS.filter((w) => w.status === key).length;
+            btn.querySelector('[data-count]').textContent = count || '';
+        });
+        document.getElementById('wastage-batch-count').textContent = WASTAGE_REPORTS.length;
+        wstReportsTable.setData(WASTAGE_REPORTS.filter((w) => wstStatus === 'all' || w.status === wstStatus));
     }
 
-    function renderWastageCategoryBreakdownChart(canvas, categoriesMap, barColor) {
-        const meta = wastageChartData.categoriesMeta || [];
-        const labels = meta.map((m) => m.label);
-        const values = meta.map((m) => Number(categoriesMap?.[m.key] || 0));
-        const marks = values.map((v) => v > 0);
+    // Perbandingan dua bulan (seperti POMEC): per hari supaya bulan yang belum lengkap tetap adil.
+    function renderWastageCompare(months) {
+        if (!months.includes(wstCmpA)) wstCmpA = wstMonth || months[0] || '';
+        if (!months.includes(wstCmpB) || wstCmpB === wstCmpA) {
+            const prev = pomecPrevMonth(wstCmpA || '2000-02');
+            wstCmpB = months.includes(prev) ? prev : (months.find((m) => m !== wstCmpA) || '');
+        }
+        const options = months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('');
+        [['a', wstCmpA], ['b', wstCmpB]].forEach(([side, value]) => {
+            const select = document.getElementById(`wastage-cmp-${side}`);
+            select.innerHTML = options;
+            select.value = value;
+        });
+        const nameA = pomecMonthName(wstCmpA);
+        const nameB = pomecMonthName(wstCmpB);
+        document.getElementById('wastage-cmp-head-a').textContent = nameA;
+        document.getElementById('wastage-cmp-head-b').textContent = nameB;
+        const a = wstOfMonth(wstCmpA);
+        const b = wstOfMonth(wstCmpB);
+        const perDay = (rows, key) => (rows.length ? pomecSum(rows, key) / rows.length : 0);
+        const gram = (rows, key) => {
+            const covers = pomecSum(rows, 'covers');
+            return covers ? (pomecSum(rows, key) / covers) * 1000 : 0;
+        };
+        const dayText = IS_EN ? 'day' : 'hari';
+        const kpi = (label, value, hint, tone = 'text-navy') => `<div>
+            <dt class="text-[11px] text-slate-500">${label}</dt>
+            <dd class="text-xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
+            <dd class="text-[11px] text-slate-500">${hint}</dd>
+        </div>`;
+        const hint = (rows) => (rows.length ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${wstKg(perDay(rows, 'total_kg'))}/${dayText} · ${wstGram(pomecSum(rows, 'total_kg'), pomecSum(rows, 'covers'))}` : (IS_EN ? 'No data' : 'Belum ada data'));
+        const change = pomecChange(perDay(a, 'total_kg'), perDay(b, 'total_kg'), wstCmpB);
+        document.getElementById('wastage-cmp-kpis').innerHTML = [
+            kpi(`Food waste · ${escapeHtml(nameA)}`, a.length ? wstKg(pomecSum(a, 'total_kg')) : '-', hint(a)),
+            kpi(`Food waste · ${escapeHtml(nameB)}`, b.length ? wstKg(pomecSum(b, 'total_kg')) : '-', hint(b)),
+            kpi(IS_EN ? 'Change per day' : 'Perubahan per hari', escapeHtml(change.text || '-'), IS_EN ? 'KG per recorded day' : 'KG per hari tercatat', change.tone || 'text-slate-400'),
+        ].join('');
 
-        drawWastageChart(canvas, {
+        const pct = (c) => escapeHtml(c.text.replace(/ vs .*/, '') || '-');
+        const cell = (rows, key) => (rows.length
+            ? `<div><span class="font-semibold text-navy">${pomecQty(pomecSum(rows, key))}</span> <span class="text-slate-400">KG</span></div><div class="text-[11px] text-slate-500">${pomecQty(perDay(rows, key))} KG/${dayText} · ${pomecQty(Math.round(gram(rows, key) * 10) / 10)} g/cover</div>`
+            : '<span class="text-slate-300">—</span>');
+        const row = (label, color, key, bold = false) => {
+            const kg = pomecChange(perDay(a, key), perDay(b, key), wstCmpB);
+            const g = pomecChange(gram(a, key), gram(b, key), wstCmpB);
+            return `<tr class="${bold ? 'bg-slate-50/70 dark:bg-white/[0.02]' : ''}">
+                <td class="py-3 px-5 ${bold ? 'font-bold' : 'font-semibold'} text-navy whitespace-nowrap"><span class="inline-flex items-center gap-2">${color ? `<span class="w-2 h-2 rounded-full" style="background-color:${color}" aria-hidden="true"></span>` : ''}${escapeHtml(label)}</span></td>
+                <td class="py-3 px-5 text-right font-mono-num">${cell(a, key)}</td>
+                <td class="py-3 px-5 text-right font-mono-num">${cell(b, key)}</td>
+                <td class="py-3 px-5 text-right font-mono-num"><div class="font-semibold ${kg.tone}">${pct(kg)} <span class="font-normal text-[11px] text-slate-500">KG/${dayText}</span></div><div class="font-semibold ${g.tone}">${pct(g)} <span class="font-normal text-[11px] text-slate-500">g/cover</span></div></td>
+            </tr>`;
+        };
+        document.getElementById('wastage-cmp-rows').innerHTML = WST_GROUP_KEYS.map((g) => row(wstGroupLabel(g), WST_COLORS[g], `g_${g}`)).join('')
+            + row('Total', null, 'total_kg', true);
+
+        // Rata-rata KG per hari per kategori: bulan A tegas, bulan B pudar.
+        const canvas = document.getElementById('wastage-cmp-chart');
+        Chart.getChart(canvas)?.destroy();
+        new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels: WST_GROUP_KEYS.map(wstGroupLabel),
+                datasets: [
+                    { label: nameA, data: WST_GROUP_KEYS.map((g) => (a.length ? Number(perDay(a, `g_${g}`).toFixed(2)) : null)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
+                    { label: nameB, data: WST_GROUP_KEYS.map((g) => (b.length ? Number(perDay(b, `g_${g}`).toFixed(2)) : null)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: chartStagger(10, 200),
+                layout: { padding: { top: 6, right: 10 } },
+                plugins: {
+                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
+                    tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${wstKg(item.raw)}/${dayText}` } },
+                },
+                scales: {
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+                    y: { beginAtZero: true, grace: '10%', grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 10, weight: '600' } }, ticks: { font: { size: 10 } } },
+                },
+            },
+        });
+
+        renderWastageCompareSummary(nameA, nameB, a, b);
+        renderWastageCompareTrends(nameA, nameB);
+    }
+
+    function renderWastageCompareSummary(nameA, nameB, a, b) {
+        const box = document.getElementById('wastage-cmp-summary');
+        if (!b.length) {
+            box.textContent = IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`;
+            return;
+        }
+        const perDay = (rows, key) => (rows.length ? pomecSum(rows, key) / rows.length : 0);
+        const sentences = [];
+        const diff = perDay(a, 'total_kg') - perDay(b, 'total_kg');
+        const base = perDay(b, 'total_kg');
+        if (a.length && base) {
+            sentences.push(IS_EN
+                ? `Compared with ${nameB}, food waste per day is ${diff > 0 ? 'up' : 'down'} ${wstKg(Math.abs(diff))} (${pomecQty(Math.round((Math.abs(diff) / base) * 1000) / 10)}%).`
+                : `Dibanding ${nameB}, sisa makanan per hari ${diff > 0 ? 'naik' : 'turun'} ${wstKg(Math.abs(diff))} (${pomecQty(Math.round((Math.abs(diff) / base) * 1000) / 10)}%).`);
+        }
+        const changes = WST_GROUP_KEYS.map((g) => {
+            const now = perDay(a, `g_${g}`);
+            const before = perDay(b, `g_${g}`);
+            return { g, pct: now && before ? Math.round(((now - before) / before) * 1000) / 10 : null };
+        }).filter((c) => c.pct !== null).sort((x, y) => y.pct - x.pct);
+        const up = changes.find((c) => c.pct > 0);
+        const down = [...changes].reverse().find((c) => c.pct < 0);
+        if (up) sentences.push(IS_EN ? `Largest increase: ${wstGroupLabel(up.g)} +${pomecQty(up.pct)}% per day.` : `Kenaikan terbesar: ${wstGroupLabel(up.g)} +${pomecQty(up.pct)}% per hari.`);
+        if (down) sentences.push(IS_EN ? `Largest decrease: ${wstGroupLabel(down.g)} ${pomecQty(down.pct)}% per day.` : `Penurunan terbesar: ${wstGroupLabel(down.g)} ${pomecQty(down.pct)}% per hari.`);
+        const byDay = (rows) => Object.fromEntries(rows.map((r) => [Number(r.reading_date.slice(8)), r.total_kg]));
+        const dayA = byDay(a);
+        const dayB = byDay(b);
+        const widest = Object.keys(dayA).filter((d) => d in dayB)
+            .reduce((best, d) => (Math.abs(dayA[d] - dayB[d]) > Math.abs(best ? dayA[best] - dayB[best] : -1) ? d : best), null);
+        if (widest) {
+            sentences.push(IS_EN
+                ? `Widest daily gap: day ${widest} (${wstKg(dayA[widest])} vs ${wstKg(dayB[widest])}).`
+                : `Selisih harian terbesar: tanggal ${widest} (${wstKg(dayA[widest])} vs ${wstKg(dayB[widest])}).`);
+        }
+        box.textContent = sentences.join(' ') || (IS_EN ? 'Not enough data to compare.' : 'Data belum cukup untuk dibandingkan.');
+    }
+
+    // Tren antarbulan (semua bulan, A/B ditandai; klik bulan = jadikan bulan pertama) dan per tanggal (A batang, B garis).
+    function renderWastageCompareTrends(nameA, nameB) {
+        document.querySelectorAll('[data-wst-cmp-group]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wstCmpGroup === wstCmpGroup ? 'true' : 'false'));
+        const isAll = wstCmpGroup === 'all';
+        const key = isAll ? 'total_kg' : `g_${wstCmpGroup}`;
+        const label = isAll ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstCmpGroup);
+        const series = isAll
+            ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows: WASTAGE_RECORDS, key: `g_${g}`, color: WST_COLORS[g] }))
+            : [{ label, rows: WASTAGE_RECORDS, key, color: WST_COLORS[wstCmpGroup] }];
+        document.getElementById('wastage-cmp-monthly-note').textContent = `${label} · KG · A = ${nameA}, B = ${nameB} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
+        withPomecState(wstCmpA, 'month', () => pomecDrawChart(document.getElementById('wastage-cmp-monthly'), series, {
+            name: `${pomecPeriod('month')}: ${label}`,
+            format: (v, short) => (short ? pomecQty(v) : wstKg(v)),
+            axis: 'KG',
+            legend: isAll,
+            free: false,
+            highlight: new Map([[wstCmpA, 'A'], [wstCmpB, 'B']]),
+            onPick: (bucket) => {
+                if (!bucket || bucket.key === wstCmpA) return;
+                if (bucket.key === wstCmpB) wstCmpB = wstCmpA;
+                wstCmpA = bucket.key;
+                renderWastage();
+            },
+        }));
+
+        const sums = (month) => Object.fromEntries(wstOfMonth(month).map((r) => [Number(r.reading_date.slice(8)), r[key]]));
+        const daysIn = (month) => {
+            const [y, m] = (month || '2000-01').split('-').map(Number);
+            return new Date(y, m, 0).getDate();
+        };
+        const sumA = sums(wstCmpA);
+        const sumB = sums(wstCmpB);
+        const labels = Array.from({ length: Math.max(daysIn(wstCmpA), daysIn(wstCmpB)) }, (_, i) => i + 1);
+        const data = (s) => labels.map((d) => (d in s ? Number(Number(s[d]).toFixed(2)) : null));
+        document.getElementById('wastage-cmp-daily-note').textContent = `${label} · KG · ${IS_EN ? 'bars' : 'batang'}: ${nameA}, ${IS_EN ? 'line' : 'garis'}: ${nameB}`;
+        const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
+        const canvas = document.getElementById('wastage-cmp-daily');
+        Chart.getChart(canvas)?.destroy();
+        new Chart(canvas, {
             type: 'bar',
             data: {
                 labels,
                 datasets: [
-                    {
-                        label: IS_EN ? 'Waste by Category (KG)' : 'Sampah per Kategori (KG)',
-                        data: values,
-                        backgroundColor: barColor,
-                        ...wastageBarStyle(false),
-                    },
+                    { label: nameA, data: data(sumA), backgroundColor: isAll ? '#1E6B7B' : WST_COLORS[wstCmpGroup], maxBarThickness: 22, borderWidth: 0 },
+                    { type: 'line', label: nameB, data: data(sumB), borderColor: muted, backgroundColor: muted, borderWidth: 2, pointRadius: 2, pointHoverRadius: 4, tension: 0.3, spanGaps: true, order: -1 },
                 ],
             },
             options: {
@@ -6820,1631 +6908,244 @@ function initWorkspace() {
                 maintainAspectRatio: false,
                 animation: chartStagger(10, 200),
                 interaction: { mode: 'index', intersect: false },
+                layout: { padding: { top: 6, right: 10 } },
                 plugins: {
-                    legend: { display: false },
+                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' }, sort: (x, y) => x.datasetIndex - y.datasetIndex } },
                     tooltip: {
                         callbacks: {
-                            title(items) {
-                                if (!items.length) return '';
-                                const m = meta[items[0].dataIndex];
-                                return m ? `${m.category} • ${m.label}` : items[0].label;
-                            },
-                            label(ctx) {
-                                return `${formatWastageKg(ctx.parsed.y)} KG`;
-                            },
+                            title: (items) => (items.length ? `${IS_EN ? 'Day' : 'Tanggal'} ${items[0].label}` : ''),
+                            label: (item) => `${item.dataset.label}: ${item.raw === null ? '-' : wstKg(item.raw)}`,
                         },
                     },
                 },
                 scales: {
-                    x: { stacked: false, grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 6 } },
-                    y: {
-                        stacked: false,
-                        beginAtZero: true,
-                        grid: { color: chartGridColor() },
-                        border: { display: false },
-                        ticks: { font: { size: 10 }, maxTicksLimit: 5, callback: (v) => `${Number(v).toLocaleString('id-ID')} KG` },
-                    },
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+                    y: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 10, weight: '600' } }, ticks: { font: { size: 10 } } },
                 },
             },
-        }, marks, (v) => `${Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 1 })}`);
-    }
-
-    function renderWastageDailyLegend(showLegend) {
-        const legendEl = document.getElementById('wastage-chart-daily-legend');
-        if (!legendEl) return;
-        if (!showLegend) {
-            legendEl.classList.add('hidden');
-            legendEl.innerHTML = '';
-            return;
-        }
-        const pal = wastagePalette();
-        const items = [
-            { color: pal.amber, label: IS_EN ? 'Weekday Normal' : 'Hari Kerja' },
-            { color: pal.crimson, label: IS_EN ? 'Weekend (Sat/Sun)' : 'Akhir Pekan (Sab/Min)' },
-            { color: pal.purple, label: IS_EN ? 'Event / High Cover' : 'Event / Cover Tinggi' },
-            { color: pal.muted, label: IS_EN ? 'Daily Avg' : 'Rata-rata', isDashed: true },
-            { color: pal.teal, label: 'KG / Cover', isLine: true },
-        ];
-        legendEl.classList.remove('hidden');
-        legendEl.innerHTML = items.map((item) => {
-            let swatch;
-            if (item.isDashed) {
-                swatch = `<span class="inline-block w-3.5 border-t-2 border-dashed" style="border-color:${item.color}"></span>`;
-            } else if (item.isLine) {
-                swatch = `<span class="inline-block w-3 h-0.5 rounded-full" style="background-color:${item.color}"></span>`;
-            } else {
-                swatch = `<span class="inline-block w-2.5 h-2.5 rounded-sm" style="background-color:${item.color}"></span>`;
-            }
-            return `<span class="inline-flex items-center gap-1.5">${swatch}<span>${escapeHtml(item.label)}</span></span>`;
-        }).join('');
-    }
-
-    function renderWastageMonthlyMom(selectedMonth, fullNames) {
-        const momEl = document.getElementById('wastage-chart-monthly-mom');
-        if (!momEl) return;
-
-        const activeMonths = (wastageChartData.monthly || [])
-            .filter((m) => Number(m.total_kg || 0) > 0 || Number(m.days || 0) > 0)
-            .sort((a, b) => a.month.localeCompare(b.month));
-
-        if (activeMonths.length < 2) {
-            momEl.classList.add('hidden');
-            momEl.innerHTML = '';
-            return;
-        }
-
-        let currRec = null;
-        let prevRec = null;
-        if (selectedMonth !== 'all') {
-            const idx = activeMonths.findIndex((m) => m.month === selectedMonth);
-            if (idx <= 0) {
-                momEl.classList.add('hidden');
-                momEl.innerHTML = '';
-                return;
-            }
-            currRec = activeMonths[idx];
-            prevRec = activeMonths[idx - 1];
-        } else {
-            const inYear = activeMonths.filter((m) => m.month.startsWith(`${wastageChartState.year}-`));
-            const pool = inYear.length >= 2 ? inYear : activeMonths;
-            currRec = pool[pool.length - 1];
-            prevRec = pool[pool.length - 2];
-        }
-
-        const formatMonthShort = (ym) => {
-            const [y, m] = ym.split('-');
-            return `${fullNames[Math.max(0, Number(m) - 1)] || m} ${y}`;
-        };
-
-        const kgDiffPct = Number(prevRec.total_kg || 0) > 0
-            ? ((Number(currRec.total_kg || 0) - Number(prevRec.total_kg || 0)) / Number(prevRec.total_kg)) * 100
-            : 0;
-        const ratioDiffPct = Number(prevRec.kg_per_cover || 0) > 0
-            ? ((Number(currRec.kg_per_cover || 0) - Number(prevRec.kg_per_cover || 0)) / Number(prevRec.kg_per_cover)) * 100
-            : 0;
-
-        const roundedRatioPct = Math.round(ratioDiffPct * 10) / 10;
-        let trendText;
-        let trendTone;
-        if (roundedRatioPct < 0) {
-            trendTone = 'text-emerald-700';
-            trendText = `▼ ${IS_EN ? 'down' : 'turun'} ${Math.abs(roundedRatioPct).toFixed(1)}% KG/Cov ${IS_EN ? 'vs' : 'dari'} ${formatMonthShort(prevRec.month)}`;
-        } else if (roundedRatioPct > 0) {
-            trendTone = 'text-crimson-dark';
-            trendText = `▲ ${IS_EN ? 'up' : 'naik'} ${Math.abs(roundedRatioPct).toFixed(1)}% KG/Cov ${IS_EN ? 'vs' : 'dari'} ${formatMonthShort(prevRec.month)}`;
-        } else {
-            trendTone = 'text-slate-500';
-            trendText = `${IS_EN ? 'Same KG/Cov as' : 'Sama KG/Cov dengan'} ${formatMonthShort(prevRec.month)}`;
-        }
-
-        const signKg = kgDiffPct > 0 ? '+' : '';
-        momEl.classList.remove('hidden');
-        momEl.innerHTML = `
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-slate-500">
-                    <span class="font-semibold text-navy">${escapeHtml(formatMonthShort(currRec.month))}</span>
-                    <span class="mx-1 text-slate-300">·</span>
-                    <span class="font-mono-num">Total KG ${signKg}${kgDiffPct.toFixed(1)}%</span>
-                </span>
-                <span class="font-semibold ${trendTone}">${escapeHtml(trendText)}</span>
-            </div>
-        `;
-    }
-
-    function renderWastageYearlyEval(yrRec) {
-        const evalEl = document.getElementById('wastage-chart-yearly-eval');
-        if (!evalEl) return;
-        if (!yrRec) {
-            evalEl.classList.add('hidden');
-            evalEl.innerHTML = '';
-            return;
-        }
-
-        const nextYear = Number(yrRec.year) + 1;
-        const avgGrams = (Number(yrRec.avg_kg_per_cover || 0) * 1000).toFixed(1);
-        const targetGrams = (Number(yrRec.target_next_year_kg_per_cover || 0) * 1000).toFixed(1);
-
-        evalEl.classList.remove('hidden');
-        evalEl.innerHTML = `
-            <div>
-                <dt class="text-[11px] text-slate-500">${IS_EN ? `Cumulative YTD (${escapeHtml(String(yrRec.year))})` : `Kumulatif YTD (${escapeHtml(String(yrRec.year))})`}</dt>
-                <dd class="text-base font-heading font-bold font-mono-num text-navy">${formatWastageKg(yrRec.ytd_kg)} KG <span class="text-xs font-normal text-slate-400">· ${formatWastageInt(yrRec.ytd_cover)} cover</span></dd>
-                <dd class="text-[11px] text-slate-400">${yrRec.months || 0}/12 ${IS_EN ? 'active months' : 'bulan aktif'} · ${yrRec.days || 0} ${IS_EN ? 'days' : 'hari'}</dd>
-            </div>
-            <div>
-                <dt class="text-[11px] text-slate-500">${IS_EN ? 'Annual Avg KG / Cover' : 'Rata-rata Tahunan KG / Cover'}</dt>
-                <dd class="text-base font-heading font-bold font-mono-num text-teal">${formatWastageRatio(yrRec.avg_kg_per_cover)} KG/Cov</dd>
-                <dd class="text-[11px] text-slate-400">≈ ${avgGrams} g / ${IS_EN ? 'cover' : 'tamu'}</dd>
-            </div>
-            <div>
-                <dt class="text-[11px] text-slate-500">${IS_EN ? `${nextYear} Efficiency Target (-10%)` : `Target Efisiensi ${nextYear} (-10%)`}</dt>
-                <dd class="text-base font-heading font-bold font-mono-num text-navy">≤ ${formatWastageRatio(yrRec.target_next_year_kg_per_cover)} KG/Cov</dd>
-                <dd class="text-[11px] text-emerald-700 font-semibold">≈ ${targetGrams} g / ${IS_EN ? 'cover' : 'tamu'}</dd>
-            </div>
-        `;
-    }
-
-    function renderWastageCharts() {
-        const dailyCanvas = document.getElementById('wastage-chart-daily');
-        const monthlyCanvas = document.getElementById('wastage-chart-monthly');
-        const yearlyCanvas = document.getElementById('wastage-chart-yearly');
-        if (!dailyCanvas && !monthlyCanvas && !yearlyCanvas) return;
-
-        const pal = wastagePalette();
-        const fullNames = getWastageMonthLabels(false);
-        const shortNames = getWastageMonthLabels(true);
-
-        // 1. Grafik Mode Harian
-        if (dailyCanvas) {
-            const allDailyRows = wastageChartData.daily || [];
-            const activeMonth = getWastageActiveDailyMonth();
-            const monthRows = activeMonth ? allDailyRows.filter((r) => r.month === activeMonth) : [];
-            const yearRows = allDailyRows.filter((r) => r.month.startsWith(`${wastageChartState.year}-`));
-            const dailyHero = document.getElementById('wastage-chart-daily-hero');
-            const dailyMeta = document.getElementById('wastage-chart-daily-meta');
-            const dailyEmpty = document.getElementById('wastage-chart-daily-empty');
-            const isPreset = wastageChartState.date === 'month' || wastageChartState.date === 'last30' || wastageChartState.date === 'last7' || wastageChartState.date === 'all';
-
-            if (!isPreset) {
-                const selectedRow = allDailyRows.find((r) => r.date === wastageChartState.date);
-                renderWastageDailyLegend(false);
-                if (!selectedRow) {
-                    Chart.getChart(dailyCanvas)?.destroy();
-                    if (dailyHero) dailyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (dailyMeta) dailyMeta.textContent = IS_EN ? 'No records' : 'Tidak ada data';
-                    if (dailyEmpty) {
-                        dailyEmpty.textContent = IS_EN ? 'No food waste data for the selected date.' : 'Tidak ada data food waste untuk tanggal ini.';
-                        dailyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (dailyEmpty) dailyEmpty.classList.add('hidden');
-                    const dayShort = getWastageDayShort(selectedRow.day_of_week);
-                    const dayBadge = dayShort ? ` (${dayShort})` : '';
-                    if (dailyHero) dailyHero.innerHTML = `${formatWastageKg(selectedRow.total_kg)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (dailyMeta) {
-                        dailyMeta.textContent = `${formatWastageDate(selectedRow.date, true)}${dayBadge} · ${formatWastageInt(selectedRow.covers)} cover · ${formatWastageRatio(selectedRow.kg_per_cover)} KG/Cov`;
-                    }
-                    const singleColor = selectedRow.is_weekend ? pal.crimson : (selectedRow.is_high_cover ? pal.purple : pal.amber);
-                    renderWastageCategoryBreakdownChart(dailyCanvas, selectedRow.categories, singleColor);
-                }
-            } else {
-                let dailyRows = monthRows;
-                if (wastageChartState.date === 'last30') {
-                    dailyRows = monthRows.slice(-30);
-                } else if (wastageChartState.date === 'last7') {
-                    dailyRows = monthRows.slice(-7);
-                } else if (wastageChartState.date === 'all') {
-                    dailyRows = yearRows;
-                }
-
-                if (dailyRows.length === 0) {
-                    Chart.getChart(dailyCanvas)?.destroy();
-                    renderWastageDailyLegend(false);
-                    if (dailyHero) dailyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (dailyMeta) dailyMeta.textContent = IS_EN ? '0 days' : '0 hari';
-                    if (dailyEmpty) {
-                        dailyEmpty.textContent = IS_EN
-                            ? 'No daily food waste records available.'
-                            : 'Belum ada data harian food waste untuk ditampilkan.';
-                        dailyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (dailyEmpty) dailyEmpty.classList.add('hidden');
-                    renderWastageDailyLegend(true);
-                    const sumKg = dailyRows.reduce((s, r) => s + Number(r.total_kg || 0), 0);
-                    const sumCovers = dailyRows.reduce((s, r) => s + Number(r.covers || 0), 0);
-                    const avgKg = sumKg / dailyRows.length;
-                    const weekendCount = dailyRows.filter((r) => r.is_weekend).length;
-                    const eventCount = dailyRows.filter((r) => r.is_high_cover).length;
-                    const singleMonthKey = dailyRows.every((d) => d.month === dailyRows[0].month) ? dailyRows[0].month : '';
-                    const monthPrefix = singleMonthKey
-                        ? `${fullNames[Math.max(0, Number(singleMonthKey.slice(5, 7)) - 1)]} ${singleMonthKey.slice(0, 4)} · `
-                        : '';
-
-                    if (dailyHero) dailyHero.innerHTML = `${formatWastageKg(sumKg)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (dailyMeta) {
-                        dailyMeta.textContent = `${monthPrefix}${dailyRows.length} ${IS_EN ? 'days' : 'hari'} · ${IS_EN ? 'Avg' : 'Rata-rata'} ${formatWastageKg(avgKg)} KG/${IS_EN ? 'day' : 'hari'} · ${formatWastageInt(sumCovers)} cover · ${weekendCount} weekend · ${eventCount} event`;
-                    }
-
-                    const dailyBarColors = dailyRows.map((r) => (r.is_weekend ? pal.crimson : (r.is_high_cover ? pal.purple : pal.amber)));
-                    const dailyLabels = dailyRows.map((d) => (singleMonthKey ? String(Number(d.date.slice(8, 10))) : formatWastageDate(d.date, false)));
-                    let marks = dailyRows.map((r) => (avgKg > 0 && Number(r.total_kg || 0) >= avgKg * 1.25) || !!r.notes);
-                    if (marks.filter(Boolean).length > Math.max(4, dailyRows.length / 3)) {
-                        marks = dailyRows.map((r) => avgKg > 0 && Number(r.total_kg || 0) >= avgKg * 1.25);
-                    }
-
-                    drawWastageChart(dailyCanvas, {
-                        type: 'bar',
-                        data: {
-                            labels: dailyLabels,
-                            datasets: [
-                                {
-                                    label: 'TOTAL KG/Day',
-                                    data: dailyRows.map((r) => Number(r.total_kg || 0)),
-                                    backgroundColor: dailyBarColors,
-                                    ...wastageBarStyle(false),
-                                    yAxisID: 'y',
-                                    order: 2,
-                                },
-                                {
-                                    type: 'line',
-                                    _isAvgLine: true,
-                                    label: IS_EN ? 'Average' : 'Rata-rata',
-                                    data: dailyRows.map(() => Number(avgKg.toFixed(2))),
-                                    borderColor: pal.muted,
-                                    backgroundColor: pal.muted,
-                                    borderWidth: 1.5,
-                                    borderDash: [5, 4],
-                                    pointRadius: 0,
-                                    pointHoverRadius: 0,
-                                    pointStyle: 'line',
-                                    yAxisID: 'y',
-                                    order: 1,
-                                },
-                                buildWastageRatioDataset(dailyRows.map((r) => (r.covers > 0 ? Number(r.kg_per_cover || 0) : null)), 'y1', 'KG / Cover'),
-                            ],
-                        },
-                        options: buildWastageComboOptions(dailyRows, 'daily', { stacked: false, y1Unit: 'ratio', dailyAvg: avgKg }),
-                    }, marks, (v) => `${Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 1 })}`);
-                }
-            }
-        }
-
-        // 2. Grafik Mode Bulanan (Stacked Bar 4 Kelompok Kategori ala POMEC + Rata-rata KG/COVER + MoM)
-        if (monthlyCanvas) {
-            const year = Number(wastageChartState.year);
-            const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-            const monthlyHero = document.getElementById('wastage-chart-monthly-hero');
-            const monthlyMeta = document.getElementById('wastage-chart-monthly-meta');
-            const monthlyEmpty = document.getElementById('wastage-chart-monthly-empty');
-
-            renderWastageMonthlyMom(wastageChartState.month, fullNames);
-
-            if (wastageChartState.month !== 'all') {
-                const rec = monthlyMap.get(wastageChartState.month);
-                const mParts = wastageChartState.month.split('-');
-                const mLabel = mParts.length === 2
-                    ? `${fullNames[Math.max(0, Number(mParts[1]) - 1)]} ${mParts[0]}`
-                    : wastageChartState.month;
-
-                if (!rec || (rec.days === 0 && Number(rec.total_kg || 0) === 0)) {
-                    Chart.getChart(monthlyCanvas)?.destroy();
-                    if (monthlyHero) monthlyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (monthlyMeta) monthlyMeta.textContent = `${mLabel} · 0 ${IS_EN ? 'days' : 'hari'}`;
-                    if (monthlyEmpty) {
-                        monthlyEmpty.textContent = IS_EN
-                            ? `No food waste data recorded for ${mLabel}.`
-                            : `Belum ada data food waste untuk ${mLabel}.`;
-                        monthlyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (monthlyEmpty) monthlyEmpty.classList.add('hidden');
-                    if (monthlyHero) monthlyHero.innerHTML = `${formatWastageKg(rec.total_kg)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (monthlyMeta) {
-                        monthlyMeta.textContent = `${mLabel} · ${formatWastageInt(rec.covers)} cover · ${formatWastageRatio(rec.kg_per_cover)} KG/Cov · ${rec.days} ${IS_EN ? 'days' : 'hari'}`;
-                    }
-                    renderWastageCategoryBreakdownChart(monthlyCanvas, rec.categories, pal.blue);
-                }
-            } else {
-                if (monthlyEmpty) monthlyEmpty.classList.add('hidden');
-                const slots = [];
-                let lastActiveSlot = null;
-                for (let m = 1; m <= 12; m++) {
-                    const key = `${year}-${String(m).padStart(2, '0')}`;
-                    const existing = monthlyMap.get(key);
-                    const slot = existing
-                        ? { ...existing, groups: existing.groups || { buffet: 0, preparation: 0, plate_waste: 0, breakfast_cafe: 0 } }
-                        : { month: key, total_kg: 0, covers: 0, days: 0, kg_per_cover: 0, groups: { buffet: 0, preparation: 0, plate_waste: 0, breakfast_cafe: 0 } };
-
-                    const isActive = Number(slot.total_kg || 0) > 0 || Number(slot.days || 0) > 0;
-                    if (isActive && lastActiveSlot) {
-                        slot.mom_kg_pct = Number(lastActiveSlot.total_kg || 0) > 0
-                            ? ((Number(slot.total_kg || 0) - Number(lastActiveSlot.total_kg || 0)) / Number(lastActiveSlot.total_kg)) * 100
-                            : null;
-                        slot.mom_ratio_pct = Number(lastActiveSlot.kg_per_cover || 0) > 0
-                            ? ((Number(slot.kg_per_cover || 0) - Number(lastActiveSlot.kg_per_cover || 0)) / Number(lastActiveSlot.kg_per_cover)) * 100
-                            : null;
-                    } else {
-                        slot.mom_kg_pct = null;
-                        slot.mom_ratio_pct = null;
-                    }
-                    if (isActive) lastActiveSlot = slot;
-                    slots.push(slot);
-                }
-
-                const totalYrKg = slots.reduce((s, r) => s + Number(r.total_kg || 0), 0);
-                const totalYrCovers = slots.reduce((s, r) => s + Number(r.covers || 0), 0);
-                const filledMonths = slots.filter((r) => r.days > 0 || r.total_kg > 0).length;
-                if (monthlyHero) monthlyHero.innerHTML = `${formatWastageKg(totalYrKg)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                if (monthlyMeta) {
-                    monthlyMeta.textContent = `${IS_EN ? 'Year' : 'Tahun'} ${year} · ${formatWastageInt(totalYrCovers)} cover · ${filledMonths}/12 ${IS_EN ? 'months' : 'bulan'}`;
-                }
-
-                const monthlyMarks = slots.map((r) => Number(r.total_kg || 0) > 0);
-                drawWastageChart(monthlyCanvas, {
-                    type: 'bar',
-                    data: {
-                        labels: shortNames,
-                        datasets: [
-                            {
-                                label: 'Buffet',
-                                data: slots.map((r) => (r.total_kg > 0 || r.days > 0 ? Number(r.groups?.buffet || 0) : null)),
-                                backgroundColor: pal.amber,
-                                stack: 'monthly-waste',
-                                ...wastageBarStyle(true),
-                                yAxisID: 'y',
-                                order: 4,
-                            },
-                            {
-                                label: 'Preparation',
-                                data: slots.map((r) => (r.total_kg > 0 || r.days > 0 ? Number(r.groups?.preparation || 0) : null)),
-                                backgroundColor: pal.blue,
-                                stack: 'monthly-waste',
-                                ...wastageBarStyle(true),
-                                yAxisID: 'y',
-                                order: 3,
-                            },
-                            {
-                                label: 'Plate Waste',
-                                data: slots.map((r) => (r.total_kg > 0 || r.days > 0 ? Number(r.groups?.plate_waste || 0) : null)),
-                                backgroundColor: pal.emerald,
-                                stack: 'monthly-waste',
-                                ...wastageBarStyle(true),
-                                yAxisID: 'y',
-                                order: 2,
-                            },
-                            {
-                                label: 'Breakfast Swiss',
-                                data: slots.map((r) => (r.total_kg > 0 || r.days > 0 ? Number(r.groups?.breakfast_cafe || 0) : null)),
-                                backgroundColor: pal.purple,
-                                stack: 'monthly-waste',
-                                ...wastageBarStyle(true),
-                                yAxisID: 'y',
-                                order: 1,
-                            },
-                            buildWastageRatioDataset(
-                                slots.map((r) => (r.covers > 0 ? Number(r.kg_per_cover || 0) : null)),
-                                'y1',
-                                IS_EN ? 'Monthly Avg KG/Cover' : 'Rata-rata KG/Cover'
-                            ),
-                        ],
-                    },
-                    options: buildWastageComboOptions(slots, 'monthly', { stacked: true, y1Unit: 'ratio' }),
-                }, monthlyMarks, (v) => `${Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`);
-            }
-        }
-
-        // 3. Grafik Mode Tahunan (Tren KG YTD, COVER YTD, & Rata-rata Tahunan KG/COVER)
-        if (yearlyCanvas) {
-            const yearlyHero = document.getElementById('wastage-chart-yearly-hero');
-            const yearlyMeta = document.getElementById('wastage-chart-yearly-meta');
-            const yearlyEmpty = document.getElementById('wastage-chart-yearly-empty');
-            const yearlyList = Array.isArray(wastageChartData.yearly) ? wastageChartData.yearly : [];
-            const yearlyMap = new Map(yearlyList.map((y) => [String(y.year), y]));
-            const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-            const modeVal = wastageChartState.yearlyFilter || `ytd:${wastageDefaultYear}`;
-
-            if (modeVal === 'all') {
-                const activeYears = yearlyList.filter((y) => Number(y.ytd_kg || 0) > 0 || Number(y.days || 0) > 0);
-                if (activeYears.length === 0) {
-                    Chart.getChart(yearlyCanvas)?.destroy();
-                    renderWastageYearlyEval(null);
-                    if (yearlyHero) yearlyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG YTD</span>`;
-                    if (yearlyMeta) yearlyMeta.textContent = IS_EN ? 'No annual data' : 'Belum ada data tahunan';
-                    if (yearlyEmpty) {
-                        yearlyEmpty.textContent = IS_EN ? 'No annual food waste records available.' : 'Belum ada data tahunan food waste untuk ditampilkan.';
-                        yearlyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (yearlyEmpty) yearlyEmpty.classList.add('hidden');
-                    const totalAllKg = activeYears.reduce((s, y) => s + Number(y.ytd_kg || 0), 0);
-                    const totalAllCov = activeYears.reduce((s, y) => s + Number(y.ytd_cover || 0), 0);
-                    if (yearlyHero) yearlyHero.innerHTML = `${formatWastageKg(totalAllKg)} <span class="text-xs font-normal text-slate-500">KG YTD</span>`;
-                    if (yearlyMeta) {
-                        yearlyMeta.textContent = `${activeYears.length} ${IS_EN ? 'years' : 'tahun'} · ${formatWastageInt(totalAllCov)} cover`;
-                    }
-                    const latestYrRec = yearlyMap.get(String(wastageChartState.year)) || activeYears[activeYears.length - 1];
-                    renderWastageYearlyEval(latestYrRec);
-
-                    const yearlyMarks = activeYears.map(() => true);
-                    drawWastageChart(yearlyCanvas, {
-                        type: 'bar',
-                        data: {
-                            labels: activeYears.map((y) => `${IS_EN ? 'Year' : 'Tahun'} ${y.year}`),
-                            datasets: [
-                                {
-                                    label: 'KG YTD',
-                                    data: activeYears.map((y) => Number(y.ytd_kg || 0)),
-                                    backgroundColor: pal.emerald,
-                                    ...wastageBarStyle(false),
-                                    yAxisID: 'y',
-                                    order: 3,
-                                },
-                                {
-                                    type: 'line',
-                                    label: 'COVER YTD',
-                                    data: activeYears.map((y) => Number(y.ytd_cover || 0)),
-                                    borderColor: pal.blue,
-                                    backgroundColor: pal.blue,
-                                    borderWidth: 2,
-                                    pointRadius: 3.5,
-                                    pointBackgroundColor: pal.blue,
-                                    pointBorderColor: chartPointBorderColor(),
-                                    pointBorderWidth: 1.5,
-                                    tension: 0.25,
-                                    yAxisID: 'y1',
-                                    order: 1,
-                                },
-                                {
-                                    type: 'line',
-                                    label: IS_EN ? 'Annual Avg KG/COVER' : 'Rata-rata Tahunan KG/COVER',
-                                    data: activeYears.map((y) => (y.ytd_cover > 0 ? Number(y.avg_kg_per_cover || 0) : null)),
-                                    spanGaps: true,
-                                    borderColor: pal.amber,
-                                    backgroundColor: pal.amber,
-                                    borderDash: [5, 4],
-                                    borderWidth: 2,
-                                    pointRadius: 3,
-                                    pointBackgroundColor: pal.amber,
-                                    pointBorderColor: chartPointBorderColor(),
-                                    pointBorderWidth: 1.5,
-                                    tension: 0.25,
-                                    yAxisID: 'y2',
-                                    order: 0,
-                                },
-                            ],
-                        },
-                        options: buildWastageComboOptions(activeYears, 'yearly', {
-                            stacked: false,
-                            yearlyClickable: true,
-                            y1Unit: 'covers',
-                            hasY2: true,
-                        }),
-                    }, yearlyMarks, (v) => `${Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`);
-                }
-            } else if (modeVal.startsWith('cat:')) {
-                const yrKey = modeVal.slice(4);
-                const yrRec = yearlyMap.get(yrKey);
-                if (!yrRec || (Number(yrRec.ytd_kg || 0) === 0 && Number(yrRec.days || 0) === 0)) {
-                    Chart.getChart(yearlyCanvas)?.destroy();
-                    renderWastageYearlyEval(null);
-                    if (yearlyHero) yearlyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (yearlyMeta) yearlyMeta.textContent = `${IS_EN ? 'Year' : 'Tahun'} ${yrKey} · 0 KG`;
-                    if (yearlyEmpty) {
-                        yearlyEmpty.textContent = IS_EN ? `No food waste data recorded for ${yrKey}.` : `Belum ada data food waste untuk tahun ${yrKey}.`;
-                        yearlyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (yearlyEmpty) yearlyEmpty.classList.add('hidden');
-                    renderWastageYearlyEval(yrRec);
-                    if (yearlyHero) yearlyHero.innerHTML = `${formatWastageKg(yrRec.ytd_kg)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                    if (yearlyMeta) {
-                        yearlyMeta.textContent = `${IS_EN ? 'Category Breakdown' : 'Komposisi Kategori'} ${yrKey} · ${formatWastageInt(yrRec.ytd_cover)} cover`;
-                    }
-                    renderWastageCategoryBreakdownChart(yearlyCanvas, yrRec.categories, pal.emerald);
-                }
-            } else {
-                const yrKey = modeVal.startsWith('ytd:') ? modeVal.slice(4) : String(wastageChartState.year);
-                const yrRec = yearlyMap.get(yrKey);
-                const slots = [];
-                let lastActiveIdx = -1;
-                let runningYtdKg = 0;
-                let runningYtdCover = 0;
-                for (let m = 1; m <= 12; m++) {
-                    const key = `${yrKey}-${String(m).padStart(2, '0')}`;
-                    const rec = monthlyMap.get(key);
-                    const hasData = !!(rec && (Number(rec.total_kg || 0) > 0 || Number(rec.days || 0) > 0));
-                    if (hasData) {
-                        lastActiveIdx = m - 1;
-                        runningYtdKg = Number(rec.ytd_kg || 0);
-                        runningYtdCover = Number(rec.ytd_cover || 0);
-                        slots.push(rec);
-                    } else {
-                        const carryRatio = runningYtdCover > 0 ? runningYtdKg / runningYtdCover : 0;
-                        slots.push({
-                            month: key,
-                            total_kg: 0,
-                            covers: 0,
-                            days: 0,
-                            ytd_kg: runningYtdKg,
-                            ytd_cover: runningYtdCover,
-                            ytd_kg_per_cover: carryRatio,
-                        });
-                    }
-                }
-
-                if (lastActiveIdx === -1) {
-                    Chart.getChart(yearlyCanvas)?.destroy();
-                    renderWastageYearlyEval(null);
-                    if (yearlyHero) yearlyHero.innerHTML = `0,00 <span class="text-xs font-normal text-slate-500">KG YTD</span>`;
-                    if (yearlyMeta) yearlyMeta.textContent = `${IS_EN ? 'YTD Summary' : 'Ringkasan YTD'} ${yrKey} · 0 KG`;
-                    if (yearlyEmpty) {
-                        yearlyEmpty.textContent = IS_EN ? `No YTD food waste records for ${yrKey}.` : `Belum ada data YTD food waste untuk tahun ${yrKey}.`;
-                        yearlyEmpty.classList.remove('hidden');
-                    }
-                } else {
-                    if (yearlyEmpty) yearlyEmpty.classList.add('hidden');
-                    const evalRec = yrRec || {
-                        year: yrKey,
-                        ytd_kg: slots[lastActiveIdx].ytd_kg,
-                        ytd_cover: slots[lastActiveIdx].ytd_cover,
-                        months: lastActiveIdx + 1,
-                        days: slots.reduce((s, r) => s + Number(r.days || 0), 0),
-                        avg_kg_per_cover: slots[lastActiveIdx].ytd_kg_per_cover,
-                        target_next_year_kg_per_cover: Number(slots[lastActiveIdx].ytd_kg_per_cover || 0) * 0.9,
-                    };
-                    renderWastageYearlyEval(evalRec);
-
-                    if (yearlyHero) yearlyHero.innerHTML = `${formatWastageKg(evalRec.ytd_kg)} <span class="text-xs font-normal text-slate-500">KG YTD</span>`;
-                    if (yearlyMeta) {
-                        yearlyMeta.textContent = `${IS_EN ? 'YTD Progress' : 'Progres YTD'} ${yrKey} · ${formatWastageInt(evalRec.ytd_cover)} COVER YTD · Avg ${formatWastageRatio(evalRec.avg_kg_per_cover)} KG/Cov`;
-                    }
-
-                    const ytdMarks = slots.map((_, i) => i <= lastActiveIdx);
-                    drawWastageChart(yearlyCanvas, {
-                        type: 'bar',
-                        data: {
-                            labels: shortNames,
-                            datasets: [
-                                {
-                                    label: 'KG YTD',
-                                    data: slots.map((r, i) => (i <= lastActiveIdx ? Number(r.ytd_kg || 0) : null)),
-                                    backgroundColor: pal.emerald,
-                                    ...wastageBarStyle(false),
-                                    yAxisID: 'y',
-                                    order: 3,
-                                },
-                                {
-                                    type: 'line',
-                                    label: 'COVER YTD',
-                                    data: slots.map((r, i) => (i <= lastActiveIdx ? Number(r.ytd_cover || 0) : null)),
-                                    spanGaps: false,
-                                    borderColor: pal.blue,
-                                    backgroundColor: pal.blue,
-                                    borderWidth: 2,
-                                    pointRadius: 3,
-                                    pointBackgroundColor: pal.blue,
-                                    pointBorderColor: chartPointBorderColor(),
-                                    pointBorderWidth: 1.5,
-                                    tension: 0.25,
-                                    yAxisID: 'y1',
-                                    order: 1,
-                                },
-                                {
-                                    type: 'line',
-                                    label: IS_EN ? 'YTD Avg KG/COVER' : 'Rata-rata KG/COVER YTD',
-                                    data: slots.map((r, i) => (i <= lastActiveIdx && r.ytd_cover > 0 ? Number(r.ytd_kg_per_cover || 0) : null)),
-                                    spanGaps: true,
-                                    borderColor: pal.amber,
-                                    backgroundColor: pal.amber,
-                                    borderDash: [5, 4],
-                                    borderWidth: 2,
-                                    pointRadius: 3,
-                                    pointBackgroundColor: pal.amber,
-                                    pointBorderColor: chartPointBorderColor(),
-                                    pointBorderWidth: 1.5,
-                                    tension: 0.25,
-                                    yAxisID: 'y2',
-                                    order: 0,
-                                },
-                            ],
-                        },
-                        options: buildWastageComboOptions(slots, 'yearly', {
-                            stacked: false,
-                            yearlyYtd: true,
-                            y1Unit: 'covers',
-                            hasY2: true,
-                        }),
-                    }, ytdMarks, (v) => `${Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 0 })}`);
-                }
-            }
-        }
-
-        renderWastageComparisonCharts(pal, fullNames, shortNames);
-        renderWastageSummaryTables(fullNames);
-    }
-
-    function renderWastageComparisonCharts(pal, fullNames, shortNames) {
-        const monthlyCmpCanvas = document.getElementById('wastage-chart-compare-monthly');
-        const yearlyCmpCanvas = document.getElementById('wastage-chart-compare-yearly');
-        if (!monthlyCmpCanvas && !yearlyCmpCanvas) return;
-
-        const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-        const yearlyMap = new Map((wastageChartData.yearly || []).map((y) => [String(y.year), y]));
-
-        // 4. Grafik Pembanding Bulan (Bulan A vs Bulan B berdasarkan 4 kelompok kategori)
-        if (monthlyCmpCanvas) {
-            const monthA = wastageChartState.compareMonthA || getWastageActiveDailyMonth();
-            const monthB = wastageChartState.compareMonthB || getPreviousPeriodMonth(monthA);
-            const recA = monthlyMap.get(monthA) || null;
-            const recB = monthlyMap.get(monthB) || null;
-            const labelA = formatWastagePeriodName(monthA, false);
-            const labelB = formatWastagePeriodName(monthB, false);
-
-            const heroEl = document.getElementById('wastage-chart-compare-monthly-hero');
-            const metaEl = document.getElementById('wastage-chart-compare-monthly-meta');
-            const emptyEl = document.getElementById('wastage-chart-compare-monthly-empty');
-            const sumEl = document.getElementById('wastage-chart-compare-monthly-summary');
-
-            const hasA = recA && (recA.days > 0 || Number(recA.total_kg || 0) > 0);
-            const hasB = recB && (recB.days > 0 || Number(recB.total_kg || 0) > 0);
-
-            if (!hasA && !hasB) {
-                Chart.getChart(monthlyCmpCanvas)?.destroy();
-                if (heroEl) heroEl.textContent = '-';
-                if (metaEl) metaEl.textContent = `${labelA} vs ${labelB}`;
-                if (sumEl) {
-                    sumEl.classList.add('hidden');
-                    sumEl.innerHTML = '';
-                }
-                if (emptyEl) {
-                    emptyEl.textContent = IS_EN
-                        ? 'No food waste records found for either selected month.'
-                        : 'Belum ada data food waste untuk kedua bulan yang dibandingkan.';
-                    emptyEl.classList.remove('hidden');
-                }
-            } else {
-                if (emptyEl) emptyEl.classList.add('hidden');
-                const kgA = Number(recA?.total_kg || 0);
-                const kgB = Number(recB?.total_kg || 0);
-                const covA = Number(recA?.covers || 0);
-                const covB = Number(recB?.covers || 0);
-                const ratioA = covA > 0 ? kgA / covA : 0;
-                const ratioB = covB > 0 ? kgB / covB : 0;
-
-                const diffKg = kgA - kgB;
-                const diffPct = kgB > 0 ? (diffKg / kgB) * 100 : null;
-                const diffSign = diffKg > 0 ? '+' : '';
-                const pctText = diffPct !== null ? ` (${diffPct > 0 ? '+' : ''}${diffPct.toFixed(1)}%)` : '';
-                const toneCls = diffKg <= 0 ? 'text-emerald-700' : 'text-crimson';
-
-                if (heroEl) {
-                    heroEl.innerHTML = hasB
-                        ? `<span class="${toneCls}">${diffSign}${formatWastageKg(diffKg)} KG</span><span class="text-xs font-semibold ${toneCls} ml-1.5">${pctText}</span>`
-                        : `${formatWastageKg(kgA)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                }
-                if (metaEl) {
-                    metaEl.textContent = `${labelA}: ${formatWastageKg(kgA)} KG (${recA?.days || 0} ${IS_EN ? 'd' : 'hr'}) · ${labelB}: ${formatWastageKg(kgB)} KG (${recB?.days || 0} ${IS_EN ? 'd' : 'hr'})`;
-                }
-
-                const groups = [
-                    { key: 'buffet', label: 'Buffet' },
-                    { key: 'preparation', label: 'Preparation' },
-                    { key: 'plate_waste', label: 'Plate Waste' },
-                    { key: 'breakfast_cafe', label: 'Breakfast Swiss' },
-                ];
-                const valsA = groups.map((g) => Number(recA?.groups?.[g.key] || 0));
-                const valsB = groups.map((g) => Number(recB?.groups?.[g.key] || 0));
-
-                drawWastageChart(monthlyCmpCanvas, {
-                    type: 'bar',
-                    data: {
-                        labels: groups.map((g) => g.label),
-                        datasets: [
-                            {
-                                label: labelA,
-                                data: valsA,
-                                backgroundColor: pal.amber,
-                                borderRadius: 3,
-                                maxBarThickness: 26,
-                            },
-                            {
-                                label: labelB,
-                                data: valsB,
-                                backgroundColor: pal.blue,
-                                borderRadius: 3,
-                                maxBarThickness: 26,
-                            },
-                        ],
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        animation: chartStagger(10, 200),
-                        interaction: { mode: 'index', intersect: false },
-                        plugins: {
-                            legend: {
-                                position: 'top',
-                                align: 'end',
-                                labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } },
-                            },
-                            tooltip: {
-                                footerColor: '#CBD5E1',
-                                callbacks: {
-                                    label: (ctx) => `${ctx.dataset.label}: ${formatWastageKg(ctx.parsed.y)} KG`,
-                                    footer: (items) => {
-                                        if (items.length < 2) return [];
-                                        const vA = Number(valsA[items[0].dataIndex] || 0);
-                                        const vB = Number(valsB[items[0].dataIndex] || 0);
-                                        const d = vA - vB;
-                                        const p = vB > 0 ? ` (${d > 0 ? '+' : ''}${((d / vB) * 100).toFixed(1)}%)` : '';
-                                        return [`${IS_EN ? 'Diff' : 'Selisih'}: ${d > 0 ? '+' : ''}${formatWastageKg(d)} KG${p}`];
-                                    },
-                                },
-                            },
-                        },
-                        scales: {
-                            x: { grid: { display: false }, ticks: { font: { size: 10.5 } } },
-                            y: {
-                                beginAtZero: true,
-                                grid: { color: chartGridColor() },
-                                ticks: { callback: (v) => `${Number(v).toLocaleString('id-ID')} kg`, font: { size: 10.5 } },
-                            },
-                        },
-                    },
-                });
-
-                if (sumEl) {
-                    const diffCov = covA - covB;
-                    const diffRatio = ratioA - ratioB;
-                    const ratioPct = ratioB > 0 ? ` (${diffRatio > 0 ? '+' : ''}${((diffRatio / ratioB) * 100).toFixed(1)}%)` : '';
-                    sumEl.innerHTML = `
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'Waste Diff' : 'Selisih Waste'}</dt>
-                            <dd class="text-xs font-mono-num font-bold ${toneCls} mt-0.5">${diffSign}${formatWastageKg(diffKg)} KG</dd>
-                        </div>
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'Cover Diff' : 'Selisih Cover'}</dt>
-                            <dd class="text-xs font-mono-num font-bold text-navy mt-0.5">${diffCov > 0 ? '+' : ''}${formatWastageInt(diffCov)} cov</dd>
-                        </div>
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'KG/Cover Diff' : 'Selisih KG/Cov'}</dt>
-                            <dd class="text-xs font-mono-num font-bold ${diffRatio <= 0 ? 'text-emerald-700' : 'text-crimson'} mt-0.5">${diffRatio > 0 ? '+' : ''}${formatWastageRatio(diffRatio)}${ratioPct}</dd>
-                        </div>
-                    `;
-                    sumEl.classList.remove('hidden');
-                }
-            }
-        }
-
-        // 5. Grafik Pembanding Tahun (Tahun A vs Tahun B per 12 bulan Jan - Des)
-        if (yearlyCmpCanvas) {
-            const yrA = String(wastageChartState.compareYearA || wastageDefaultYear);
-            const yrB = String(wastageChartState.compareYearB || (wastageDefaultYear - 1));
-            const recYrA = yearlyMap.get(yrA) || null;
-            const recYrB = yearlyMap.get(yrB) || null;
-
-            const heroEl = document.getElementById('wastage-chart-compare-yearly-hero');
-            const metaEl = document.getElementById('wastage-chart-compare-yearly-meta');
-            const emptyEl = document.getElementById('wastage-chart-compare-yearly-empty');
-            const sumEl = document.getElementById('wastage-chart-compare-yearly-summary');
-
-            const seriesA = Array.from({ length: 12 }, (_, idx) => {
-                const key = `${yrA}-${String(idx + 1).padStart(2, '0')}`;
-                return Number(monthlyMap.get(key)?.total_kg || 0);
-            });
-            const seriesB = Array.from({ length: 12 }, (_, idx) => {
-                const key = `${yrB}-${String(idx + 1).padStart(2, '0')}`;
-                return Number(monthlyMap.get(key)?.total_kg || 0);
-            });
-
-            const totalA = Number(recYrA?.total_kg || 0);
-            const totalB = Number(recYrB?.total_kg || 0);
-
-            if (totalA === 0 && totalB === 0) {
-                Chart.getChart(yearlyCmpCanvas)?.destroy();
-                if (heroEl) heroEl.textContent = '-';
-                if (metaEl) metaEl.textContent = `${yrA} vs ${yrB}`;
-                if (sumEl) {
-                    sumEl.classList.add('hidden');
-                    sumEl.innerHTML = '';
-                }
-                if (emptyEl) {
-                    emptyEl.textContent = IS_EN
-                        ? 'No food waste records found for either selected year.'
-                        : 'Belum ada data food waste untuk kedua tahun yang dibandingkan.';
-                    emptyEl.classList.remove('hidden');
-                }
-            } else {
-                if (emptyEl) emptyEl.classList.add('hidden');
-                const diffTotal = totalA - totalB;
-                const diffPct = totalB > 0 ? (diffTotal / totalB) * 100 : null;
-                const pctText = diffPct !== null ? ` (${diffPct > 0 ? '+' : ''}${diffPct.toFixed(1)}%)` : '';
-                const toneCls = diffTotal <= 0 ? 'text-emerald-700' : 'text-crimson';
-                const ratioA = Number(recYrA?.avg_kg_per_cover || 0);
-                const ratioB = Number(recYrB?.avg_kg_per_cover || 0);
-
-                if (heroEl) {
-                    heroEl.innerHTML = totalB > 0
-                        ? `<span class="${toneCls}">${diffTotal > 0 ? '+' : ''}${formatWastageKg(diffTotal)} KG</span><span class="text-xs font-semibold ${toneCls} ml-1.5">${pctText}</span>`
-                        : `${formatWastageKg(totalA)} <span class="text-xs font-normal text-slate-500">KG</span>`;
-                }
-                if (metaEl) {
-                    metaEl.textContent = `${yrA}: ${formatWastageKg(totalA)} KG (${recYrA?.months || 0} ${IS_EN ? 'mo' : 'bln'}) · ${yrB}: ${formatWastageKg(totalB)} KG (${recYrB?.months || 0} ${IS_EN ? 'mo' : 'bln'})`;
-                }
-
-                drawWastageChart(yearlyCmpCanvas, {
-                    type: 'bar',
-                    data: {
-                        labels: shortNames,
-                        datasets: [
-                            {
-                                label: yrA,
-                                data: seriesA,
-                                backgroundColor: pal.amber,
-                                borderRadius: 2,
-                                maxBarThickness: 14,
-                            },
-                            {
-                                label: yrB,
-                                data: seriesB,
-                                backgroundColor: pal.blue,
-                                borderRadius: 2,
-                                maxBarThickness: 14,
-                            },
-                        ],
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        animation: chartStagger(10, 200),
-                        interaction: { mode: 'index', intersect: false },
-                        plugins: {
-                            legend: {
-                                position: 'top',
-                                align: 'end',
-                                labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } },
-                            },
-                            tooltip: {
-                                footerColor: '#CBD5E1',
-                                callbacks: {
-                                    title: (items) => (items.length ? (fullNames[items[0].dataIndex] || items[0].label) : ''),
-                                    label: (ctx) => `${ctx.dataset.label}: ${formatWastageKg(ctx.parsed.y)} KG`,
-                                    footer: (items) => {
-                                        if (items.length < 2) return [];
-                                        const vA = Number(seriesA[items[0].dataIndex] || 0);
-                                        const vB = Number(seriesB[items[0].dataIndex] || 0);
-                                        if (vA === 0 && vB === 0) return [];
-                                        const d = vA - vB;
-                                        const p = vB > 0 ? ` (${d > 0 ? '+' : ''}${((d / vB) * 100).toFixed(1)}%)` : '';
-                                        return [`${IS_EN ? 'Diff' : 'Selisih'}: ${d > 0 ? '+' : ''}${formatWastageKg(d)} KG${p}`];
-                                    },
-                                },
-                            },
-                        },
-                        scales: {
-                            x: { grid: { display: false }, ticks: { font: { size: 10.5 } } },
-                            y: {
-                                beginAtZero: true,
-                                grid: { color: chartGridColor() },
-                                ticks: { callback: (v) => `${Number(v).toLocaleString('id-ID')} kg`, font: { size: 10.5 } },
-                            },
-                        },
-                    },
-                });
-
-                if (sumEl) {
-                    const diffRatio = ratioA - ratioB;
-                    sumEl.innerHTML = `
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'Total KG' : 'Total KG'} (${yrA})</dt>
-                            <dd class="text-xs font-mono-num font-bold text-navy mt-0.5">${formatWastageKg(totalA)} KG</dd>
-                        </div>
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'Total KG' : 'Total KG'} (${yrB})</dt>
-                            <dd class="text-xs font-mono-num font-bold text-navy mt-0.5">${formatWastageKg(totalB)} KG</dd>
-                        </div>
-                        <div>
-                            <dt class="text-[11px] font-medium text-slate-400">${IS_EN ? 'Avg KG/Cov Diff' : 'Selisih KG/Cov'}</dt>
-                            <dd class="text-xs font-mono-num font-bold ${diffRatio <= 0 ? 'text-emerald-700' : 'text-crimson'} mt-0.5">${diffRatio > 0 ? '+' : ''}${formatWastageRatio(diffRatio)}</dd>
-                        </div>
-                    `;
-                    sumEl.classList.remove('hidden');
-                }
-            }
-        }
-    }
-
-    function renderWastageSummaryTables(fullNames = getWastageMonthLabels(false)) {
-        const monthlyTbody = document.getElementById('wastage-monthly-table-tbody');
-        const monthlyTfoot = document.getElementById('wastage-monthly-table-tfoot');
-        const yearlyTbody = document.getElementById('wastage-yearly-table-tbody');
-        const yearlyTfoot = document.getElementById('wastage-yearly-table-tfoot');
-
-        const monthlyMap = new Map((wastageChartData.monthly || []).map((m) => [m.month, m]));
-        const fmtNum = (val, dec = 1) => Number(val || 0).toLocaleString('id-ID', {
-            minimumFractionDigits: dec,
-            maximumFractionDigits: dec,
-        });
-        const fmtKgShort = (val) => {
-            const num = Number(val || 0);
-            return Number.isInteger(num)
-                ? num.toLocaleString('id-ID')
-                : num.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-        };
-
-        if (monthlyTbody && monthlyTfoot) {
-            const year = Number(wastageChartState.year) || wastageDefaultYear;
-            const titleEl = document.getElementById('wastage-monthly-table-title');
-            if (titleEl) {
-                titleEl.textContent = IS_EN
-                    ? `FOOD WASTE MONTHLY SUMMARY — YEAR ${year}`
-                    : `REKAP FOOD WASTE BULANAN — TAHUN ${year}`;
-            }
-
-            const activeDailyMonth = getWastageActiveDailyMonth();
-            let sumDays = 0;
-            let sumBuffet = 0;
-            let sumPrep = 0;
-            let sumPlate = 0;
-            let sumBreakfast = 0;
-            let sumKg = 0;
-            let sumCov = 0;
-            let lastYtdKg = 0;
-            let lastYtdCov = 0;
-
-            const rowsHtml = Array.from({ length: 12 }, (_, idx) => {
-                const key = `${year}-${String(idx + 1).padStart(2, '0')}`;
-                const rec = monthlyMap.get(key);
-                const mLabel = `${fullNames[idx] || String(idx + 1)} ${year}`;
-                const isActive = key === activeDailyMonth;
-                const hasData = rec && (Number(rec.days || 0) > 0 || Number(rec.total_kg || 0) > 0);
-                const url = `${window.location.pathname}?tab=wastage&period=${encodeURIComponent(key)}&view=day`;
-
-                if (!hasData) {
-                    return `
-                        <tr class="hover:bg-slate-50 transition text-slate-400">
-                            <td class="px-2.5 py-2 border border-slate-200 font-semibold whitespace-nowrap">
-                                <a href="${url}" class="hover:text-teal hover:underline">${escapeHtml(mLabel)}</a>
-                            </td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">0</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">0</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">0</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                            <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">-</td>
-                        </tr>
-                    `;
-                }
-
-                const buffet = Number(rec.groups?.buffet || 0);
-                const prep = Number(rec.groups?.preparation || 0);
-                const plate = Number(rec.groups?.plate_waste || 0);
-                const breakfast = Number(rec.groups?.breakfast_cafe || 0);
-                const totalKg = Number(rec.total_kg || 0);
-                const covers = Number(rec.covers || 0);
-                const days = Number(rec.days || 0);
-                const ytdKg = Number(rec.ytd_kg || totalKg);
-                const ytdCov = Number(rec.ytd_cover || covers);
-                const ratio = covers > 0 ? totalKg / covers : 0;
-
-                sumDays += days;
-                sumBuffet += buffet;
-                sumPrep += prep;
-                sumPlate += plate;
-                sumBreakfast += breakfast;
-                sumKg += totalKg;
-                sumCov += covers;
-                lastYtdKg = ytdKg;
-                lastYtdCov = ytdCov;
-
-                return `
-                    <tr class="hover:bg-slate-50 transition ${isActive ? 'font-semibold' : ''}">
-                        <td class="px-2.5 py-2 border border-slate-200 font-semibold text-navy whitespace-nowrap">
-                            <a href="${url}" class="hover:text-teal hover:underline">${escapeHtml(mLabel)}</a>
-                        </td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(days)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(buffet)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(prep)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(plate)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(breakfast)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-bold text-navy">${fmtKgShort(totalKg)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-semibold">${formatWastageInt(covers)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtNum(ytdKg, 1)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(ytdCov)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-bold text-navy">${fmtNum(ratio, 3)}</td>
-                    </tr>
-                `;
-            }).join('');
-
-            monthlyTbody.innerHTML = rowsHtml;
-            const totalRatio = sumCov > 0 ? sumKg / sumCov : 0;
-            monthlyTfoot.innerHTML = `
-                <tr>
-                    <td class="px-2.5 py-2.5 border border-slate-200 uppercase text-[11px]">TOTAL / SUMMARY (${year})</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(sumDays)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumBuffet)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumPrep)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumPlate)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumBreakfast)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumKg)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(sumCov)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtNum(lastYtdKg || sumKg, 1)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(lastYtdCov || sumCov)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtNum(totalRatio, 3)}</td>
-                </tr>
-            `;
-        }
-
-        if (yearlyTbody && yearlyTfoot) {
-            const yearlyRows = [...(wastageChartData.yearly || [])].sort((a, b) => Number(b.year) - Number(a.year));
-            if (yearlyRows.length === 0) {
-                yearlyTbody.innerHTML = `
-                    <tr>
-                        <td colspan="11" class="py-10 text-center text-slate-400">
-                            ${IS_EN ? 'No yearly food waste records available.' : 'Belum ada data tahunan food waste.'}
-                        </td>
-                    </tr>
-                `;
-                yearlyTfoot.innerHTML = '';
-                return;
-            }
-
-            let sumMonths = 0;
-            let sumDays = 0;
-            let sumBuffet = 0;
-            let sumPrep = 0;
-            let sumPlate = 0;
-            let sumBreakfast = 0;
-            let sumKg = 0;
-            let sumCov = 0;
-
-            yearlyTbody.innerHTML = yearlyRows.map((rec) => {
-                const yr = String(rec.year);
-                const months = Number(rec.months || 0);
-                const days = Number(rec.days || 0);
-                const buffet = Number(rec.groups?.buffet || 0);
-                const prep = Number(rec.groups?.preparation || 0);
-                const plate = Number(rec.groups?.plate_waste || 0);
-                const breakfast = Number(rec.groups?.breakfast_cafe || 0);
-                const totalKg = Number(rec.total_kg || 0);
-                const covers = Number(rec.covers || 0);
-                const avgRatio = Number(rec.avg_kg_per_cover || (covers > 0 ? totalKg / covers : 0));
-                const targetRatio = Number(rec.target_next_year_kg_per_cover || (avgRatio * 0.9));
-
-                const monthsInYr = (wastageChartData.monthly || [])
-                    .filter((m) => m.month.startsWith(`${yr}-`) && (m.days > 0 || Number(m.total_kg || 0) > 0))
-                    .map((m) => m.month)
-                    .sort();
-                const targetPeriod = monthsInYr.length > 0 ? monthsInYr[monthsInYr.length - 1] : `${yr}-01`;
-                const url = `${window.location.pathname}?tab=wastage&period=${encodeURIComponent(targetPeriod)}&view=month`;
-
-                sumMonths += months;
-                sumDays += days;
-                sumBuffet += buffet;
-                sumPrep += prep;
-                sumPlate += plate;
-                sumBreakfast += breakfast;
-                sumKg += totalKg;
-                sumCov += covers;
-
-                return `
-                    <tr class="hover:bg-slate-50 transition">
-                        <td class="px-2.5 py-2 border border-slate-200 font-mono-num font-bold text-navy whitespace-nowrap">
-                            <a href="${url}" class="hover:text-teal hover:underline">${escapeHtml(yr)}</a>
-                        </td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(months)} / 12</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(days)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(buffet)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(prep)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(plate)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(breakfast)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-bold text-navy">${fmtKgShort(totalKg)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-semibold">${formatWastageInt(covers)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num font-bold text-navy">${fmtNum(avgRatio, 4)}</td>
-                        <td class="px-2 py-2 border border-slate-200 text-right font-mono-num text-emerald-700 font-semibold">${fmtNum(targetRatio, 4)}</td>
-                    </tr>
-                `;
-            }).join('');
-
-            const grandAvg = sumCov > 0 ? sumKg / sumCov : 0;
-            const grandTarget = grandAvg * 0.9;
-            yearlyTfoot.innerHTML = `
-                <tr>
-                    <td class="px-2.5 py-2.5 border border-slate-200 uppercase text-[11px]">TOTAL (${yearlyRows.length} ${IS_EN ? 'yrs' : 'thn'})</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(sumMonths)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(sumDays)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumBuffet)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumPrep)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumPlate)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumBreakfast)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtKgShort(sumKg)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${formatWastageInt(sumCov)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num">${fmtNum(grandAvg, 4)}</td>
-                    <td class="px-2 py-2 border border-slate-200 text-right font-mono-num text-emerald-700">${fmtNum(grandTarget, 4)}</td>
-                </tr>
-            `;
-        }
-    }
-
-    function applyWastageView(view, { pushUrl = false } = {}) {
-        const nextView = ['day', 'month', 'year'].includes(view) ? view : 'day';
-        wastageChartState.view = nextView;
-
-        document.querySelectorAll('[data-wastage-view]').forEach((btn) => {
-            btn.setAttribute('aria-pressed', btn.getAttribute('data-wastage-view') === nextView ? 'true' : 'false');
-        });
-
-        const viewInput = document.getElementById('wastage-period-view-input');
-        if (viewInput) viewInput.value = nextView;
-
-        document.querySelectorAll('[data-wastage-panel]').forEach((panel) => {
-            panel.classList.toggle('hidden', panel.getAttribute('data-wastage-panel') !== nextView);
-        });
-        document.querySelectorAll('[data-wastage-table]').forEach((wrap) => {
-            wrap.classList.toggle('hidden', wrap.getAttribute('data-wastage-table') !== nextView);
-        });
-
-        const titleEl = document.getElementById('wastage-table-card-title');
-        if (titleEl) {
-            const titleKey = nextView === 'month' ? 'titleMonth' : (nextView === 'year' ? 'titleYear' : 'titleDay');
-            if (titleEl.dataset[titleKey]) {
-                titleEl.textContent = titleEl.dataset[titleKey];
-            }
-        }
-
-        const subtitleEl = document.getElementById('wastage-view-subtitle');
-        if (subtitleEl) {
-            const yr = Number(wastageChartState.year) || wastageDefaultYear;
-            if (nextView === 'month') {
-                subtitleEl.textContent = IS_EN
-                    ? `Monthly analytics & summary — Year ${yr}`
-                    : `Grafik & rekap bulanan — Tahun ${yr}`;
-            } else if (nextView === 'year') {
-                subtitleEl.textContent = IS_EN
-                    ? 'Yearly analytics, YTD & multi-year comparison'
-                    : 'Grafik tahunan, evaluasi YTD & perbandingan antar tahun';
-            } else {
-                const activeLabel = formatWastagePeriodName(getWastageActiveDailyMonth(), true);
-                subtitleEl.textContent = IS_EN
-                    ? `Daily analytics & Excel table — ${activeLabel}`
-                    : `Grafik & tabel harian — ${activeLabel}`;
-            }
-        }
-
-        const badgeEl = document.getElementById('wastage-scope-badge');
-        if (badgeEl) {
-            if (nextView === 'month') {
-                const yr = Number(wastageChartState.year) || wastageDefaultYear;
-                const filledMonths = (wastageChartData.monthly || [])
-                    .filter((m) => String(m.month || '').startsWith(`${yr}-`) && (Number(m.days || 0) > 0 || Number(m.total_kg || 0) > 0))
-                    .length;
-                badgeEl.textContent = IS_EN
-                    ? `Total: ${filledMonths}/12 months`
-                    : `Total: ${filledMonths}/12 bulan`;
-            } else if (nextView === 'year') {
-                const filledYears = (wastageChartData.yearly || [])
-                    .filter((y) => Number(y.days || 0) > 0 || Number(y.total_kg || 0) > 0)
-                    .length;
-                badgeEl.textContent = IS_EN
-                    ? `Total: ${filledYears} years`
-                    : `Total: ${filledYears} tahun`;
-            } else if (badgeEl.dataset.dayLabel) {
-                badgeEl.textContent = badgeEl.dataset.dayLabel;
-            }
-        }
-
-        if (pushUrl && window.history?.replaceState) {
-            const url = new URL(window.location.href);
-            url.searchParams.set('tab', 'wastage');
-            url.searchParams.set('view', nextView);
-            window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
-        }
-
-        window.requestAnimationFrame(() => {
-            ['wastage-chart-daily', 'wastage-chart-monthly', 'wastage-chart-yearly', 'wastage-chart-compare-monthly', 'wastage-chart-compare-yearly'].forEach((id) => {
-                const c = document.getElementById(id);
-                const ch = c ? Chart.getChart(c) : null;
-                if (ch) {
-                    ch.resize();
-                    ch.update('none');
-                }
-            });
         });
     }
 
-    function initWastageCharts() {
-        const dailyCanvas = document.getElementById('wastage-chart-daily');
-        const monthlyCanvas = document.getElementById('wastage-chart-monthly');
-        const yearlyCanvas = document.getElementById('wastage-chart-yearly');
-        const compareMonthlyCanvas = document.getElementById('wastage-chart-compare-monthly');
-        const compareYearlyCanvas = document.getElementById('wastage-chart-compare-yearly');
-        if (!dailyCanvas && !monthlyCanvas && !yearlyCanvas && !compareMonthlyCanvas && !compareYearlyCanvas) return;
-
-        populateWastageMonthFilter();
-        populateWastageYearlyFilter();
-        populateWastageCompareFilters();
-
-        const monthSelect = document.getElementById('wastage-chart-month-filter');
-        const yearlySelect = document.getElementById('wastage-chart-yearly-filter');
-        const cmpMonthASel = document.getElementById('wastage-chart-compare-month-a');
-        const cmpMonthBSel = document.getElementById('wastage-chart-compare-month-b');
-        const cmpYearASel = document.getElementById('wastage-chart-compare-year-a');
-        const cmpYearBSel = document.getElementById('wastage-chart-compare-year-b');
-        const toggleBtn = document.getElementById('wastage-charts-toggle');
-        const chartsGrid = document.getElementById('wastage-charts-grid');
-
-        document.querySelectorAll('[data-wastage-view]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                applyWastageView(btn.getAttribute('data-wastage-view') || 'day', { pushUrl: true });
-            });
-        });
-
-        monthSelect?.addEventListener('change', () => {
-            const val = monthSelect.value;
-            if (val.startsWith('all:')) {
-                const targetYear = val.slice(4);
-                const monthlyInYear = (wastageChartData.monthly || [])
-                    .filter((m) => m.month.startsWith(`${targetYear}-`) && (Number(m.days || 0) > 0 || Number(m.total_kg || 0) > 0))
-                    .map((m) => m.month)
-                    .sort();
-                const curDefault = wastageChartData.defaultMonth || '';
-                const targetMonth = curDefault.startsWith(`${targetYear}-`)
-                    ? curDefault
-                    : (monthlyInYear.length > 0 ? monthlyInYear[monthlyInYear.length - 1] : `${targetYear}-01`);
-                navigateWastageFilter({ period: targetMonth });
-            } else {
-                navigateWastageFilter({ period: val, chart_month: val });
-            }
-        });
-
-        yearlySelect?.addEventListener('change', () => {
-            wastageChartState.yearlyFilter = yearlySelect.value;
-            renderWastageCharts();
-        });
-
-        cmpMonthASel?.addEventListener('change', () => {
-            wastageChartState.compareMonthA = cmpMonthASel.value;
-            renderWastageCharts();
-        });
-        cmpMonthBSel?.addEventListener('change', () => {
-            wastageChartState.compareMonthB = cmpMonthBSel.value;
-            renderWastageCharts();
-        });
-        cmpYearASel?.addEventListener('change', () => {
-            wastageChartState.compareYearA = Number(cmpYearASel.value);
-            renderWastageCharts();
-        });
-        cmpYearBSel?.addEventListener('change', () => {
-            wastageChartState.compareYearB = Number(cmpYearBSel.value);
-            renderWastageCharts();
-        });
-
-        toggleBtn?.addEventListener('click', () => {
-            if (!chartsGrid) return;
-            const hidden = chartsGrid.classList.toggle('hidden');
-            toggleBtn.textContent = hidden
-                ? (IS_EN ? 'Show Charts' : 'Tampilkan Grafik')
-                : (IS_EN ? 'Hide Charts' : 'Sembunyikan Grafik');
-            if (!hidden) {
-                window.requestAnimationFrame(() => {
-                    ['wastage-chart-daily', 'wastage-chart-monthly', 'wastage-chart-yearly', 'wastage-chart-compare-monthly', 'wastage-chart-compare-yearly'].forEach((id) => {
-                        const c = document.getElementById(id);
-                        const ch = c ? Chart.getChart(c) : null;
-                        if (ch) {
-                            ch.resize();
-                            ch.update('none');
-                        }
-                    });
-                });
-            }
-        });
-
-        renderWastageCharts();
-        applyWastageView(wastageChartState.view, { pushUrl: false });
-    }
-
-    const WASTAGE_STATUS_ORDER = { returned: 0, draft: 1, submitted: 2, in_review: 3, reviewed: 4 };
-    // [WASTAGE-REPORT] Pisahkan mapping badge Wastage agar tidak bentrok dengan status 3 tingkat POMEC (reviewed = Menunggu GM)
-    const WASTAGE_STATUS = {
-        draft: [IS_EN ? 'Draft' : 'Draft', 'bg-slate-100 text-slate-600 border-slate-200'],
-        submitted: [IS_EN ? 'Awaiting HOD' : 'Menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200'],
-        in_review: [IS_EN ? 'In review' : 'Diperiksa', 'bg-cyan-50 text-teal border-cyan-200'],
-        returned: [IS_EN ? 'Returned' : 'Dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200'],
-        reviewed: [IS_EN ? 'Approved' : 'Disetujui', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    // Setelah simpan (impor / input manual / perbaikan): data halaman diperbarui tanpa memuat ulang.
+    window.applyWastageCommit = function (data) {
+        window.showToast(data.message, 'success');
+        if (data.replaced_wastage_id) {
+            WASTAGE_RECORDS = WASTAGE_RECORDS.filter((r) => r.wastage_report_id !== data.replaced_wastage_id);
+            WASTAGE_REPORTS = WASTAGE_REPORTS.filter((w) => w.id !== data.replaced_wastage_id);
+        }
+        if (data.wastage) {
+            WASTAGE_REPORTS = [{ ...data.wastage, department_report_id: data.report?.id ?? data.wastage.department_report_id }, ...WASTAGE_REPORTS.filter((w) => w.id !== data.wastage.id)];
+            WASTAGE_RECORDS = [
+                ...WASTAGE_RECORDS.filter((r) => r.wastage_report_id !== data.wastage.id),
+                ...(data.records || []).map((r) => wstNormalize({ ...r, wastage_report_id: data.wastage.id })),
+            ].sort((x, y) => x.reading_date.localeCompare(y.reading_date));
+            wstMonth = data.period_month || wstMonth;
+        }
+        if (data.report) upsertReportInState(data.report);
+        renderWastage();
+        renderDashCalendar();
     };
-    const wastageStatusBadge = (status) => {
-        const [label, tone] = WASTAGE_STATUS[status] || [status || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
-    };
-    let wastageReportStatus = 'all';
-    let wastageReportsFilter = 'all';
-    let wastageReportsTable = null;
-    let activeWastageReviewReportId = null;
 
-    function canInspectWastage(rep) {
-        return CAN_REVIEW_WASTAGE && ['submitted', 'in_review'].includes(rep?.status);
+    // Status laporan F&B berubah di detail laporan: cerminkan ke daftar Wastage.
+    function syncWastageStatus(report) {
+        const summary = WASTAGE_REPORTS.find((w) => w.id === report.wastage_report_id);
+        if (!summary) return;
+        Object.assign(summary, { status: report.status, review_note: report.review_note, department_report_id: report.id });
+        renderWastage();
     }
 
-    function renderWastageFreshnessQueue() {
-        const box = document.getElementById('wastage-queue-pills');
-        if (!box) return;
-        const pills = [
-            ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
-            ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
-            ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
-        ].map(([filter, label, tone, statuses]) => {
-            const n = WASTAGE_REPORTS.filter((r) => statuses.includes(r.status)).length;
-            return n ? `<button type="button" data-wastage-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
-        }).join('');
-        box.innerHTML = pills;
-    }
-
-    function renderWastageReports() {
-        renderWastageFreshnessQueue();
-        if (!document.getElementById('wastage-reports-tbody')) return;
-        const countEl = document.getElementById('wastage-batch-count');
-        if (countEl) countEl.textContent = WASTAGE_REPORTS.length;
-
-        const rangeText = (rep) => {
-            const first = rep.first_date;
-            const last = rep.last_date;
-            if (!first) return formatWastagePeriodName(rep.period_month, false);
-            return first === last
-                ? formatWitaDateLabel(last, IS_EN)
-                : `${Number(first.slice(8))}–${formatWitaDateLabel(last, IS_EN)}`;
-        };
-
-        wastageReportsTable ??= createDataTable({
-            tableId: 'wastage-reports-table',
-            pagerId: 'wastage-reports-pagination',
-            pageSize: 6,
-            pageSizeOptions: [6, 10, 25, 50],
-            sorting: [{ id: 'uploaded', desc: true }],
-            empty: () => (WASTAGE_REPORTS.length
-                ? (IS_EN ? 'No reports with this status.' : 'Tidak ada laporan dengan status ini.')
-                : (IS_EN ? 'Nothing uploaded yet.' : 'Belum ada laporan yang tersimpan.')),
-            columns: [
-                {
-                    id: 'report',
-                    header: () => (IS_EN ? 'Report' : 'Laporan'),
-                    accessor: (r) => r.report_code || '',
-                    tdClass: 'min-w-[200px]',
-                    cell: (r) => `<div class="font-semibold text-navy">${escapeHtml(r.report_code || '-')}</div>
-                        <div class="text-[10px] text-slate-400" title="${escapeHtml(r.file_hash_sha256 ? `SHA-256: ${r.file_hash_sha256}` : (r.original_filename || 'Manual Input'))}">${escapeHtml(r.original_filename || 'Manual Input')}</div>`,
-                },
-                {
-                    id: 'source',
-                    header: () => (IS_EN ? 'Source' : 'Sumber'),
-                    accessor: (r) => (r.source_type === 'excel_import' ? 'Excel' : 'Manual'),
-                    tdClass: 'whitespace-nowrap',
-                    cell: (r) => {
-                        const isExcel = r.source_type === 'excel_import';
-                        const dotColor = isExcel ? '#059669' : '#1E6B7B';
-                        const label = isExcel ? (IS_EN ? 'Excel Import' : 'Unggah Excel') : (IS_EN ? 'Manual Entry' : 'Input Manual');
-                        return `<span class="inline-flex items-center gap-2 font-medium text-navy"><span class="w-2 h-2 rounded-full" style="background-color:${dotColor}" aria-hidden="true"></span>${escapeHtml(label)}</span>`;
-                    },
-                },
-                {
-                    id: 'period',
-                    header: () => (IS_EN ? 'Period' : 'Periode'),
-                    accessor: (r) => r.first_date || r.period_month || '',
-                    tdClass: 'whitespace-nowrap text-slate-600',
-                    cell: (r) => escapeHtml(rangeText(r)),
-                },
-                {
-                    id: 'wastage',
-                    header: () => (IS_EN ? 'Total Wastage' : 'Total Wastage'),
-                    accessor: (r) => Number(r.total_wastage_kg || 0),
-                    align: 'right',
-                    tdClass: 'font-mono-num whitespace-nowrap',
-                    cell: (r) => `<span class="font-semibold text-navy">${formatWastageKg(r.total_wastage_kg)}</span> <span class="text-slate-400 font-normal">KG</span>
-                        <div class="text-[10px] text-slate-500">${formatWastageInt(r.total_cover)} ${IS_EN ? 'cov' : 'tamu'} · ${Number(r.kg_per_cover || 0).toFixed(4)} KG/Cov</div>`,
-                },
-                {
-                    id: 'uploaded',
-                    header: () => (IS_EN ? 'Submitted by (WITA)' : 'Diunggah oleh (WITA)'),
-                    accessor: (r) => r.submitted_at || r.imported_at || r.created_at || '',
-                    tdClass: 'text-slate-600 whitespace-nowrap',
-                    cell: (r) => `<div>${escapeHtml(r.importer_name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${escapeHtml(formatWita(r.submitted_at || r.imported_at || r.created_at, true))}</div>`,
-                },
-                {
-                    id: 'status',
-                    header: 'Status',
-                    accessor: (r) => WASTAGE_STATUS_ORDER[r.status] ?? 9,
-                    tdClass: 'whitespace-nowrap',
-                    cell: (r) => wastageStatusBadge(r.status),
-                },
-                {
-                    id: 'actions',
-                    header: () => (IS_EN ? 'Action' : 'Aksi'),
-                    align: 'right',
-                    tdClass: 'whitespace-nowrap',
-                    cell: (r) => `<button type="button" data-wastage-inspect="${Number(r.id)}" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-navy hover:text-white text-navy text-xs font-semibold transition cursor-pointer">${canInspectWastage(r) ? T.review : T.view}</button>`,
-                },
-            ],
-        });
-        if (!wastageReportsTable) return;
-
-        document.querySelectorAll('[data-wastage-status]').forEach((btn) => {
-            const key = btn.dataset.wastageStatus;
-            btn.setAttribute('aria-pressed', key === wastageReportStatus ? 'true' : 'false');
-            const count = key === 'all'
-                ? WASTAGE_REPORTS.length
-                : WASTAGE_REPORTS.filter((r) => (r.status || 'submitted') === key).length;
-            const span = btn.querySelector('[data-count]');
-            if (span) span.textContent = count ? count : '';
-        });
-
-        const filtered = WASTAGE_REPORTS.filter((r) => wastageReportStatus === 'all' || (r.status || 'submitted') === wastageReportStatus);
-        wastageReportsTable.setData(filtered, { resetPage: wastageReportStatus !== wastageReportsFilter });
-        wastageReportsFilter = wastageReportStatus;
-    }
-
-    function openWastageReviewModal(reportId) {
-        const dialog = document.getElementById('wastage-review-modal');
-        const rep = WASTAGE_REPORTS.find((r) => Number(r.id) === Number(reportId));
-        if (!dialog || !rep) return;
-        activeWastageReviewReportId = Number(rep.id);
-
-        const setTxt = (id, txt) => {
-            const el = document.getElementById(id);
-            if (el) el.textContent = txt;
-        };
-        setTxt('wst-rev-code', rep.report_code || '-');
-        setTxt('wst-rev-file', `${rep.original_filename || 'Manual Input'} • ${rep.days_count || 0} ${IS_EN ? 'days' : 'hari'}`);
-        const badgeWrap = document.getElementById('wst-rev-status-badge');
-        if (badgeWrap) badgeWrap.innerHTML = wastageStatusBadge(rep.status);
-
-        setTxt('wst-rev-period', formatWastagePeriodName(rep.period_month, true));
-        setTxt('wst-rev-total', `${formatWastageKg(rep.total_wastage_kg)} KG • ${formatWastageInt(rep.total_cover)} ${IS_EN ? 'covers' : 'tamu'} (${Number(rep.kg_per_cover || 0).toFixed(4)} KG/Cov)`);
-        setTxt('wst-rev-uploader', `${rep.importer_name || '-'} • ${formatWita(rep.submitted_at || rep.imported_at || rep.created_at, true)}`);
-        setTxt('wst-rev-reviewer', rep.reviewer_name ? `${rep.reviewer_name} • ${formatWita(rep.reviewed_at, true)}` : (IS_EN ? 'Not reviewed yet' : 'Belum diperiksa'));
-
-        const noteBox = document.getElementById('wst-rev-existing-note-wrap');
-        const noteText = document.getElementById('wst-rev-existing-note');
-        if (noteBox && noteText) {
-            if (rep.review_note) {
-                noteText.textContent = rep.review_note;
-                noteBox.classList.remove('hidden');
-            } else {
-                noteBox.classList.add('hidden');
-            }
+    // Aksi di detail laporan F&B yang berasal dari Wastage.
+    window.wastageReportAction = async function (reportId, action) {
+        const rpt = REPORTS_DATA.find((r) => r.id === reportId);
+        if (!rpt) return;
+        if (['view', 'reupload', 'fix'].includes(action)) {
+            window.closeModal('modal-report-detail');
+            window.switchWorkspaceTab('wastage');
+            const rec = WASTAGE_RECORDS.find((r) => r.wastage_report_id === rpt.wastage_report_id);
+            if (rec) wstMonth = pomecMonthOf(rec);
+            if (wstTab === 'compare') wstTab = 'all';
+            renderWastage();
+            window.scrollTo({ top: 0 });
+            if (action === 'reupload') window.openWastageUpload?.(rpt);
+            if (action === 'fix') window.openWastageManualFix?.(rpt);
+            return;
         }
-
-        const openPeriodLink = document.getElementById('wst-rev-open-period');
-        if (openPeriodLink) {
-            openPeriodLink.href = `${window.location.pathname}?tab=wastage&view=day&period=${encodeURIComponent(rep.period_month || '')}&report_id=${rep.id}`;
-        }
-
-        const noteInputWrap = document.getElementById('wst-rev-note-wrap');
-        const noteInput = document.getElementById('wst-rev-note-input');
-        const errEl = document.getElementById('wst-rev-error');
-        if (noteInput) noteInput.value = '';
-        if (errEl) {
-            errEl.textContent = '';
-            errEl.classList.add('hidden');
-        }
-
-        const submitBtn = document.getElementById('wst-rev-submit-btn');
-        const inReviewBtn = document.getElementById('wst-rev-inreview-btn');
-        const returnBtn = document.getElementById('wst-rev-return-btn');
-        const approveBtn = document.getElementById('wst-rev-approve-btn');
-
-        const canSubmit = CAN_MODIFY_WASTAGE && ['draft', 'returned'].includes(rep.status);
-        const canInReview = CAN_REVIEW_WASTAGE && rep.status === 'submitted';
-        const canDecide = CAN_REVIEW_WASTAGE && ['submitted', 'in_review'].includes(rep.status);
-
-        submitBtn?.classList.toggle('hidden', !canSubmit);
-        inReviewBtn?.classList.toggle('hidden', !canInReview);
-        returnBtn?.classList.toggle('hidden', !canDecide);
-        approveBtn?.classList.toggle('hidden', !canDecide);
-        noteInputWrap?.classList.toggle('hidden', !canDecide);
-
-        if (typeof dialog.showModal === 'function') {
-            dialog.showModal();
-        } else {
-            dialog.setAttribute('open', 'open');
-        }
-    }
-
-    function bindWastageReportsEvents() {
-        document.querySelectorAll('[data-wastage-status]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                wastageReportStatus = btn.dataset.wastageStatus || 'all';
-                renderWastageReports();
+        if (action === 'delete' && !window.confirm(IS_EN ? `Delete draft ${rpt.report_code}? Its data is removed.` : `Hapus draft ${rpt.report_code}? Datanya ikut terhapus.`)) return;
+        try {
+            const res = await fetch(`/reports/${reportId}${action === 'submit' ? '/submit' : ''}`, {
+                method: action === 'submit' ? 'POST' : 'DELETE',
+                headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
             });
-        });
+            const data = await res.json();
+            if (!res.ok) return window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+            window.showToast(data.message, 'success');
+            if (action === 'submit') {
+                upsertReportInState(data.report);
+                window.openReportDetail(reportId);
+            } else {
+                removeWastageBatch(data.wastage_report_id, reportId);
+                window.closeModal('modal-report-detail');
+            }
+        } catch {
+            window.showToast(T.networkError, 'error');
+        }
+    };
 
-        document.getElementById('wastage-freshness')?.addEventListener('click', (e) => {
-            const btn = e.target.closest('[data-wastage-queue]');
-            if (!btn) return;
-            wastageReportStatus = btn.dataset.wastageQueue || 'all';
+    function removeWastageBatch(wastageId, reportId = null) {
+        WASTAGE_RECORDS = WASTAGE_RECORDS.filter((r) => r.wastage_report_id !== wastageId);
+        WASTAGE_REPORTS = WASTAGE_REPORTS.filter((w) => w.id !== wastageId);
+        if (reportId) REPORTS_DATA = REPORTS_DATA.filter((r) => r.id !== reportId);
+        renderReportsTable();
+        refreshKpis();
+        renderWastage();
+        renderDashCalendar();
+    }
+
+    function bindWastageEvents() {
+        if (!wastageRoot) return;
+        document.querySelectorAll('[data-wastage-open]').forEach((btn) => btn.addEventListener('click', () => {
+            wstTab = btn.dataset.wastageOpen;
+            renderWastage();
+        }));
+        document.getElementById('wastage-month-filter')?.addEventListener('change', (e) => {
+            wstMonth = e.target.value;
+            renderWastage();
+        });
+        document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.addEventListener('click', () => {
+            wstView = btn.dataset.wastageView;
+            renderWastage();
+        }));
+        document.querySelectorAll('[data-wastage-metric]').forEach((btn) => btn.addEventListener('click', () => {
+            wstMetric = btn.dataset.wastageMetric;
+            renderWastage();
+        }));
+        // Pengaturan grafik dibagi dengan POMEC: satu pilihan untuk kedua halaman.
+        document.querySelectorAll('[data-wst-chart]').forEach((btn) => btn.addEventListener('click', () => {
+            pomecChartType = btn.dataset.wstChart;
+            localStorage.setItem('pomec_chart_type', pomecChartType);
+            renderPomec();
+            renderWastage();
+        }));
+        document.querySelectorAll('[data-wst-stack]').forEach((btn) => btn.addEventListener('click', () => {
+            pomecStacked = btn.dataset.wstStack === 'stack';
+            localStorage.setItem('pomec_chart_stack', btn.dataset.wstStack);
+            renderPomec();
+            renderWastage();
+        }));
+        ['a', 'b'].forEach((side) => document.getElementById(`wastage-cmp-${side}`)?.addEventListener('change', (e) => {
+            if (side === 'a') wstCmpA = e.target.value;
+            else wstCmpB = e.target.value;
+            renderWastage();
+        }));
+        document.querySelectorAll('[data-wst-cmp-group]').forEach((btn) => btn.addEventListener('click', () => {
+            wstCmpGroup = btn.dataset.wstCmpGroup;
+            renderWastage();
+        }));
+        ['wastage-export-excel', 'wastage-export-excel-year'].forEach((id) => document.getElementById(id)?.addEventListener('click', (e) => {
+            e.currentTarget.closest('details').open = false;
+        }));
+        document.querySelectorAll('[data-wastage-status]').forEach((btn) => btn.addEventListener('click', () => {
+            wstStatus = btn.dataset.wastageStatus;
             renderWastageReports();
-            document.getElementById('wastage-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }));
+        // Antrean di status pembaruan dan kartu "Perlu Tindakan" membuka daftar laporan dengan status itu.
+        wastageRoot.addEventListener('click', (e) => {
+            const queue = e.target.closest('[data-wastage-queue]');
+            if (queue) {
+                wstStatus = queue.dataset.wastageQueue;
+                renderWastageReports();
+                document.getElementById('wastage-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return;
+            }
+            const open = e.target.closest('[data-wastage-open-report]');
+            if (open) window.openReportDetail(Number(open.dataset.wastageOpenReport));
+            const del = e.target.closest('[data-wastage-delete]');
+            if (del) deleteWastageBatch(Number(del.dataset.wastageDelete), del);
         });
 
-        document.getElementById('wastage-reports-tbody')?.addEventListener('click', (e) => {
-            const btn = e.target.closest('[data-wastage-inspect]');
-            if (!btn) return;
-            openWastageReviewModal(Number(btn.dataset.wastageInspect));
+        // Tambah Data manual (dialog seperti POMEC), juga dipakai untuk Perbaiki Data laporan yang dikembalikan.
+        const dialog = document.getElementById('wastage-manual-panel');
+        if (!dialog) return;
+        const form = document.getElementById('wastage-manual-form');
+        const errorBox = document.getElementById('wastage-manual-error');
+        const fixNote = document.getElementById('wastage-manual-fix-note');
+        const showError = (text) => {
+            errorBox.textContent = text || '';
+            errorBox.classList.toggle('hidden', !text);
+        };
+        const syncTotal = () => {
+            const total = [...form.querySelectorAll('[data-wastage-kg]')].reduce((s, input) => s + Number(input.value || 0), 0);
+            const covers = Number(form.elements.covers.value || 0);
+            document.getElementById('wastage-manual-total').textContent = wstKg(total);
+            document.getElementById('wastage-manual-ratio').textContent = wstGram(total, covers);
+        };
+        const setFix = (rpt) => {
+            form.elements.replace_report_id.value = rpt ? rpt.id : '';
+            fixNote.classList.toggle('hidden', !rpt);
+            fixNote.innerHTML = rpt ? `<strong>${IS_EN ? 'Fixing' : 'Memperbaiki'} ${escapeHtml(rpt.report_code)}.</strong> ${rpt.review_note ? `${IS_EN ? 'Note' : 'Catatan'}: ${escapeHtml(rpt.review_note)}` : ''}` : '';
+            form.querySelector('button[value="draft"]').classList.toggle('hidden', !!rpt);
+        };
+        form.addEventListener('input', syncTotal);
+        dialog.querySelectorAll('[data-wastage-manual-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+        document.getElementById('wastage-manual-toggle')?.addEventListener('click', () => {
+            form.reset();
+            setFix(null);
+            showError('');
+            syncTotal();
+            dialog.showModal();
         });
-
-        const modal = document.getElementById('wastage-review-modal');
-        modal?.querySelectorAll('[data-wastage-review-close]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                if (typeof modal.close === 'function') modal.close();
-                else modal.removeAttribute('open');
-            });
+        window.openWastageManualFix = function (rpt) {
+            const rec = WASTAGE_RECORDS.find((r) => r.wastage_report_id === rpt.wastage_report_id);
+            if (!rec) return window.showToast(IS_EN ? 'Data for this report was not found.' : 'Data laporan ini tidak ditemukan.', 'error');
+            form.reset();
+            form.elements.record_date.value = rec.reading_date;
+            form.elements.covers.value = rec.covers;
+            form.elements.record_code.value = rec.record_code || '';
+            form.elements.notes.value = rec.notes || '';
+            Object.keys(WST_FIELDS).forEach((k) => { form.elements[k].value = rec[k] || ''; });
+            setFix(rpt);
+            showError('');
+            syncTotal();
+            dialog.showModal();
+        };
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const buttons = form.querySelectorAll('button[type="submit"]');
+            const body = new FormData(form);
+            body.set('intent', e.submitter?.value || 'submit');
+            buttons.forEach((b) => { b.disabled = true; });
+            showError('');
+            try {
+                const res = await fetch('/wastage/daily', { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' }, body });
+                const data = await res.json();
+                if (!res.ok) return showError(extractErrorMessage(data, T.saveFailed));
+                dialog.close();
+                window.applyWastageCommit(data);
+            } catch {
+                showError(T.networkError);
+            } finally {
+                buttons.forEach((b) => { b.disabled = false; });
+            }
         });
+    }
 
-        modal?.querySelectorAll('[data-wastage-action]').forEach((btn) => {
-            btn.addEventListener('click', async () => {
-                if (!activeWastageReviewReportId) return;
-                const action = btn.getAttribute('data-wastage-action');
-                const note = (document.getElementById('wst-rev-note-input')?.value || '').trim();
-                const errEl = document.getElementById('wst-rev-error');
-                if (errEl) {
-                    errEl.textContent = '';
-                    errEl.classList.add('hidden');
-                }
-                if (action === 'returned' && !note) {
-                    if (errEl) {
-                        errEl.textContent = IS_EN ? 'Revision note is required when returning a report.' : 'Catatan revisi wajib diisi saat mengembalikan laporan.';
-                        errEl.classList.remove('hidden');
-                    }
-                    return;
-                }
-
-                btn.disabled = true;
-                try {
-                    const res = await fetch(`/wastage/${activeWastageReviewReportId}/status`, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-CSRF-TOKEN': CSRF_TOKEN,
-                            'Accept': 'application/json',
-                        },
-                        body: JSON.stringify({ action, review_note: note }),
-                    });
-                    const data = await res.json();
-                    if (!res.ok) {
-                        if (errEl) {
-                            errEl.textContent = extractErrorMessage(data, T.saveFailed);
-                            errEl.classList.remove('hidden');
-                        }
-                        return;
-                    }
-
-                    if (data.report) {
-                        const idx = WASTAGE_REPORTS.findIndex((r) => Number(r.id) === Number(data.report.id));
-                        if (idx >= 0) WASTAGE_REPORTS[idx] = data.report;
-                        else WASTAGE_REPORTS.unshift(data.report);
-                    }
-                    renderWastageReports();
-                    if (window.showToast) window.showToast(data.message, 'success');
-
-                    if (action === 'in_review') {
-                        openWastageReviewModal(activeWastageReviewReportId);
-                    } else if (typeof modal.close === 'function') {
-                        modal.close();
-                    } else {
-                        modal.removeAttribute('open');
-                    }
-                } catch {
-                    if (errEl) {
-                        errEl.textContent = T.networkError;
-                        errEl.classList.remove('hidden');
-                    }
-                } finally {
-                    btn.disabled = false;
-                }
-            });
-        });
+    async function deleteWastageBatch(id, btn) {
+        const summary = wstSummaryOf(id);
+        if (!summary || !window.confirm(IS_EN ? `Delete ${summary.report_code} and its ${summary.days_count} days of data?` : `Hapus ${summary.report_code} beserta ${summary.days_count} hari datanya?`)) return;
+        btn.disabled = true;
+        try {
+            const res = await fetch(`/wastage/${id}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' } });
+            const data = await res.json();
+            if (!res.ok) {
+                btn.disabled = false;
+                return window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+            }
+            window.showToast(data.message, 'success');
+            removeWastageBatch(id, wstReportOf(summary)?.id ?? null);
+        } catch {
+            btn.disabled = false;
+            window.showToast(T.networkError, 'error');
+        }
     }
     // [WASTAGE-REPORT] END
 
@@ -8457,9 +7158,8 @@ function initWorkspace() {
     renderReportHistories();
     renderPomec();
     renderPomecImports();
-    initWastageCharts(); // [WASTAGE-REPORT]
-    bindWastageReportsEvents(); // [WASTAGE-REPORT]
-    renderWastageReports(); // [WASTAGE-REPORT]
+    bindWastageEvents(); // [WASTAGE-REPORT]
+    renderWastage(); // [WASTAGE-REPORT]
     renderAdminUsers();
     renderAdminAuditLogs();
     renderAuditWorkflowLogs();
@@ -8484,7 +7184,7 @@ function initWorkspace() {
         }
         // [WASTAGE-REPORT]
         try {
-            renderWastageCharts();
+            renderWastage();
         } catch (err) {
             console.error('Failed to refresh Wastage charts on theme switch:', err);
         }

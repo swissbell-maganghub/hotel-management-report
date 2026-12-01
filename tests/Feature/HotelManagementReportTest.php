@@ -602,6 +602,28 @@ class HotelManagementReportTest extends TestCase
         $this->actingAs($staffFo)->postJson('/pomec/manual', ['reading_date' => '2026-10-08'] + $entry)->assertForbidden();
     }
 
+    public function test_department_modules_live_under_their_department_in_the_sidebar(): void
+    {
+        $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+        // POMEC di bawah Engineering, Wastage di bawah F&B; tidak lagi menjadi menu utama sendiri.
+        $this->actingAs($itAdmin)->get('/?tab=wastage')
+            ->assertOk()
+            ->assertSee('data-sidebar-module="pomec"', false)
+            ->assertSee('data-sidebar-module="wastage"', false)
+            ->assertDontSee('data-tab="wastage"', false)
+            ->assertDontSee('data-tab="pomec"', false);
+
+        // Staf F&B (satu departemen) tetap bisa membuka Wastage dari submenu F&B.
+        $this->actingAs($staffFnb)->get('/?tab=dashboard')
+            ->assertOk()
+            ->assertSee('id="sidebar-reports-submenu"', false)
+            ->assertSee('data-sidebar-module="wastage"', false)
+            ->assertDontSee('data-sidebar-module="pomec"', false)
+            ->assertDontSee('data-tab="wastage"', false);
+    }
+
     public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_approved(): void
     {
         Carbon::setTestNow('2026-10-10 09:00:00');
@@ -1046,9 +1068,15 @@ class HotelManagementReportTest extends TestCase
             ->get('/?tab=reports')
             ->assertOk()
             ->assertDontSee('id="reports-overview"', false)
-            ->assertDontSee('id="sidebar-reports-submenu"', false)
+            // Submenu hanya berisi Engineering → POMEC Control.
+            ->assertSee('data-sidebar-module="pomec"', false)
+            ->assertDontSee('data-sidebar-dept="FO"', false)
             ->assertSee('"activeTab":"pomec"', false);
         $this->actingAs($itAdmin)->get('/?tab=reports&dept=ENG')->assertOk()->assertSee('"activeTab":"pomec"', false);
+        // F&B melapor lewat Wastage dengan pola yang sama: halaman departemennya adalah halaman Wastage.
+        $this->actingAs($itAdmin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"wastage"', false);
+        $this->actingAs(User::where('email', 'staff.fnb@swissbel.local')->firstOrFail())
+            ->get('/?tab=reports')->assertOk()->assertSee('"activeTab":"wastage"', false);
         $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())
             ->get('/?tab=reports')
             ->assertOk()

@@ -1,14 +1,20 @@
 <?php
 
 // [WASTAGE-REPORT] Service for handling Excel import & preview for Wastage Reports
+
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\Department;
+use App\Models\DepartmentReport;
+use App\Models\ReportHistory;
+use App\Models\ReportTemplate;
 use App\Models\User;
 use App\Models\WastageRecord;
 use App\Models\WastageReport;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -16,6 +22,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -24,7 +31,7 @@ class WastageExcelService
     /**
      * [WASTAGE-REPORT] Baca nilai numerik dari sel Excel (termasuk rumus seperti =SUM(...)) dengan aman.
      */
-    private function readNumericCell(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, string $coordinate): float
+    private function readNumericCell(Worksheet $sheet, string $coordinate): float
     {
         $cell = $sheet->getCell($coordinate);
         $raw = $cell->getValue();
@@ -55,8 +62,10 @@ class WastageExcelService
      * Membaca dan mem-parsing file Excel Wastage harian untuk preview
      * [WASTAGE-REPORT] Mengadopsi pola POMEC: incremental daily upload (skip existing, warn changed, missing dates)
      */
-    public function parseForPreview(UploadedFile $file): array
+    public function parseForPreview(UploadedFile $file, ?int $replaceReportId = null): array
     {
+        // Revisi laporan yang dikembalikan: baris batch lama tidak dihitung "sudah tersimpan" karena akan diganti.
+        $notReplaced = fn ($q) => $q->when($replaceReportId, fn ($q, $id) => $q->where('wastage_report_id', '!=', $id));
         $realPath = $file->getRealPath();
         $fileHash = hash_file('sha256', $realPath);
         $duplicateReport = WastageReport::where('file_hash_sha256', $fileHash)->first();
@@ -193,6 +202,7 @@ class WastageExcelService
         $monthStart = "{$periodMonth}-01";
         $monthEnd = date('Y-m-t', strtotime($monthStart));
         $savedByDate = WastageRecord::with('report:id,report_code')
+            ->where($notReplaced)
             ->where(function ($q) use ($monthStart, $monthEnd, $parsedDates) {
                 $q->whereBetween('record_date', [$monthStart, $monthEnd]);
                 if (! empty($parsedDates)) {
@@ -205,7 +215,7 @@ class WastageExcelService
 
         $incomingCodes = collect($rawRows)->pluck('record_code')->filter()->unique()->values()->all();
         $savedByCode = ! empty($incomingCodes)
-            ? WastageRecord::whereIn('record_code', $incomingCodes)->pluck('record_date', 'record_code')
+            ? WastageRecord::where($notReplaced)->whereIn('record_code', $incomingCodes)->pluck('record_date', 'record_code')
             : collect();
 
         $today = now()->toDateString();
@@ -296,7 +306,7 @@ class WastageExcelService
             }
 
             $displayRecordCode = $item['record_code']
-                ?? ($existing?->record_code ?: ($parsedDate ? ('WST-' . str_replace('-', '', $parsedDate) . '-001') : '-'));
+                ?? ($existing?->record_code ?: ($parsedDate ? ('WST-'.str_replace('-', '', $parsedDate).'-001') : '-'));
 
             $rows[] = [
                 'row_number' => $item['row_number'],
@@ -371,8 +381,9 @@ class WastageExcelService
     /**
      * Menyimpan hasil preview Excel ke database (hanya tanggal baru yang berstatus valid)
      */
-    public function commitPreview(array $preview, User $user, ?string $notes = null, string $intent = 'submit'): WastageReport
+    public function commitPreview(array $preview, User $user, ?string $notes = null, string $intent = 'submit', ?DepartmentReport $replace = null): WastageReport
     {
+        $oldReport = $replace?->wastageReport;
         if (! empty($preview['is_duplicate_file'])) {
             throw new \RuntimeException('File dengan hash SHA-256 ini sudah pernah diimpor sebelumnya.');
         }
@@ -386,9 +397,10 @@ class WastageExcelService
             throw new \RuntimeException('Tidak ada tanggal baru yang valid untuk disimpan.');
         }
 
-        return DB::transaction(function () use ($preview, $validRows, $user, $notes, $intent) {
+        $report = DB::transaction(function () use ($preview, $validRows, $user, $notes, $intent, $replace, $oldReport) {
             $dates = array_column($validRows, 'date');
             $alreadySaved = WastageRecord::whereIn('record_date', $dates)
+                ->when($oldReport, fn ($q) => $q->where('wastage_report_id', '!=', $oldReport->id))
                 ->lockForUpdate()
                 ->pluck('record_date')
                 ->map(fn ($d) => Carbon::parse($d)->format('Y-m-d'))
@@ -425,7 +437,7 @@ class WastageExcelService
                 'ytd_cover' => $ytdCover,
                 'original_filename' => $preview['original_filename'] ?? 'uploaded_wastage.xlsx',
                 'file_hash_sha256' => $preview['file_hash'],
-                'source_type' => 'excel_import',
+                'source_type' => $preview['source_type'] ?? 'excel_import',
                 'status' => $isDraft ? WastageReport::STATUS_DRAFT : WastageReport::STATUS_SUBMITTED,
                 'imported_by' => $user->id,
                 'imported_at' => now(),
@@ -457,6 +469,13 @@ class WastageExcelService
                 ]);
             }
 
+            if ($oldReport) {
+                // Laporan departemen pindah ke batch baru dulu, lalu batch lama dibuang.
+                $replace->update(['wastage_report_id' => $report->id]);
+                $oldReport->records()->delete();
+                $oldReport->delete();
+            }
+
             WastageReport::recalculateYearYtd(substr($periodMonth, 0, 4));
             $report->refresh();
 
@@ -468,8 +487,12 @@ class WastageExcelService
                 ['report_code' => $report->report_code, 'sha256' => $preview['file_hash']]
             );
 
+            $this->attachReport($report, $user, $intent, $replace, $report->source_type === 'manual' ? 'input manual' : "file {$report->original_filename}");
+
             return $report->load(['importer:id,name', 'reviewer:id,name', 'records']);
         });
+
+        return $report;
     }
 
     /**
@@ -477,11 +500,22 @@ class WastageExcelService
      */
     public function downloadTemplate(): StreamedResponse
     {
-        $spreadsheet = new Spreadsheet();
+        return $this->streamWorkbook($this->workbook(), 'Template_Wastage_Report_Daily.xlsx');
+    }
+
+    /**
+     * Lembar Food Waste dengan tata letak template. Tanpa $records berisi satu baris contoh;
+     * dengan $records berisi data harian dan baris TOTAL (untuk ekspor Excel).
+     *
+     * @param  Collection<int, WastageRecord>|null  $records
+     */
+    private function workbook(?Collection $records = null, string $title = 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR'): Spreadsheet
+    {
+        $spreadsheet = new Spreadsheet;
         $ws = $spreadsheet->getActiveSheet();
         $ws->setTitle('Food Waste Daily');
 
-        $ws->setCellValue('A1', 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR');
+        $ws->setCellValue('A1', $title);
         $ws->mergeCells('A1:P1');
 
         $ws->setCellValue('A2', 'Date');
@@ -498,7 +532,7 @@ class WastageExcelService
 
         $subHeaders = [
             'B3' => 'Lunch', 'C3' => 'Dinner', 'D3' => 'Gravity',
-            'E3' => 'Butcher', 'F3' => 'Main Kitchen', 'G3' => 'Pastry', 'H3' => 'Cold Kitchen'
+            'E3' => 'Butcher', 'F3' => 'Main Kitchen', 'G3' => 'Pastry', 'H3' => 'Cold Kitchen',
         ];
         foreach ($subHeaders as $cell => $lbl) {
             $ws->setCellValue($cell, $lbl);
@@ -506,6 +540,10 @@ class WastageExcelService
 
         foreach (['A2:A3', 'B2:D2', 'E2:H2', 'I2:I3', 'J2:J3', 'K2:K3', 'L2:L3', 'M2:M3', 'N2:N3', 'O2:O3', 'P2:P3'] as $range) {
             $ws->mergeCells($range);
+        }
+
+        if ($records !== null) {
+            return $this->fillWorkbookRows($spreadsheet, $records);
         }
 
         // Contoh baris 4
@@ -538,10 +576,279 @@ class WastageExcelService
         }
         $ws->getColumnDimension('P')->setWidth(20);
 
+        return $spreadsheet;
+    }
+
+    /** @param  Collection<int, WastageRecord>  $records */
+    private function fillWorkbookRows(Spreadsheet $spreadsheet, Collection $records): Spreadsheet
+    {
+        $ws = $spreadsheet->getActiveSheet();
+        $fieldCols = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+        $fields = array_keys(WastageRecord::WASTE_FIELDS);
+        $row = 4;
+        foreach ($records as $rec) {
+            $ws->setCellValue("A{$row}", $rec->record_date->format('Y-m-d'));
+            foreach ($fields as $i => $field) {
+                $ws->setCellValue($fieldCols[$i].$row, (float) $rec->{$field});
+            }
+            $ws->setCellValue("K{$row}", (float) $rec->total_kg);
+            $ws->setCellValue("L{$row}", (int) $rec->covers);
+            $ws->setCellValue("M{$row}", (float) $rec->ytd_kg);
+            $ws->setCellValue("N{$row}", (int) $rec->ytd_cover);
+            $ws->setCellValue("O{$row}", (float) $rec->kg_per_cover);
+            $ws->setCellValue("P{$row}", $rec->record_code);
+            $row++;
+        }
+        $last = $row - 1;
+        $ws->setCellValue("A{$row}", 'TOTAL');
+        if ($records->isNotEmpty()) {
+            foreach ([...$fieldCols, 'K', 'L'] as $col) {
+                $ws->setCellValue("{$col}{$row}", "=SUM({$col}4:{$col}{$last})");
+            }
+            $ws->setCellValue("O{$row}", "=IF(L{$row}=0,0,K{$row}/L{$row})");
+        }
+        $ws->getStyle("A{$row}:P{$row}")->getFont()->setBold(true);
+        $ws->getStyle("A2:P{$row}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+        $ws->getStyle("O4:O{$row}")->getNumberFormat()->setFormatCode('0.0000');
+
+        return $spreadsheet;
+    }
+
+    private function streamWorkbook(Spreadsheet $spreadsheet, string $filename): StreamedResponse
+    {
         return response()->streamDownload(function () use ($spreadsheet) {
             (new Xlsx($spreadsheet))->save('php://output');
-        }, 'Template_Wastage_Report_Daily.xlsx', [
+        }, $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
+    }
+
+    /**
+     * Ekspor Excel data harian (bulan YYYY-MM atau tahun YYYY) dengan tata letak template.
+     * $finalOnly: GM / read-only hanya mendapat data laporan final, sama seperti di halaman.
+     */
+    public function exportExcel(string $period, bool $finalOnly): StreamedResponse
+    {
+        $isYear = strlen($period) === 4;
+        [$start, $end] = $isYear
+            ? ["{$period}-01-01", "{$period}-12-31"]
+            : ["{$period}-01", Carbon::parse("{$period}-01")->endOfMonth()->toDateString()];
+        $records = WastageRecord::whereBetween('record_date', [$start, $end])
+            ->when($finalOnly, fn ($q) => $q->whereHas('report', fn ($r) => $r->where('status', WastageReport::STATUS_APPROVED)))
+            ->orderBy('record_date')->orderBy('id')->get();
+        $label = $isYear ? $period : Carbon::parse("{$period}-01")->locale('id')->translatedFormat('F Y');
+
+        return $this->streamWorkbook(
+            $this->workbook($records, 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR — '.mb_strtoupper($label)),
+            "food_waste_{$period}.xlsx"
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // Alur laporan: tiap batch Wastage dibawa oleh satu Laporan Departemen F&B
+    // (Staf -> HOD -> GM), sama seperti batch POMEC.
+    // ---------------------------------------------------------------------
+
+    /** Template laporan F&B untuk Wastage (tidak muncul di form laporan manual). */
+    public function reportTemplate(): ReportTemplate
+    {
+        return ReportTemplate::updateOrCreate(['code' => 'FNB-WASTAGE'], [
+            'department_id' => Department::where('code', 'FNB')->value('id'),
+            'name' => 'Wastage Report (Food Waste)',
+            'name_en' => 'Wastage Report (Food Waste)',
+            'description' => 'Sisa makanan harian F&B per kategori dari file Excel atau input manual.',
+            'description_en' => 'Daily F&B food waste per category from the Excel file or manual entry.',
+            'columns_schema' => [
+                ['key' => 'record_date', 'label' => 'Tanggal', 'label_en' => 'Date', 'type' => 'date'],
+                ['key' => 'buffet', 'label' => 'Buffet (KG)', 'label_en' => 'Buffet (KG)', 'type' => 'number', 'sum' => true],
+                ['key' => 'preparation', 'label' => 'Preparation (KG)', 'label_en' => 'Preparation (KG)', 'type' => 'number', 'sum' => true],
+                ['key' => 'plate_waste', 'label' => 'Plate Waste (KG)', 'label_en' => 'Plate Waste (KG)', 'type' => 'number', 'sum' => true],
+                ['key' => 'breakfast_cafe', 'label' => 'Breakfast (KG)', 'label_en' => 'Breakfast (KG)', 'type' => 'number', 'sum' => true],
+                ['key' => 'total_kg', 'label' => 'Total (KG)', 'label_en' => 'Total (KG)', 'type' => 'number', 'sum' => true],
+                ['key' => 'covers', 'label' => 'Cover', 'label_en' => 'Covers', 'type' => 'number', 'sum' => true],
+                ['key' => 'kg_per_cover', 'label' => 'KG/Cover', 'label_en' => 'KG/Cover', 'type' => 'number'],
+            ],
+            'default_rows' => [],
+            'is_active' => false,
+        ]);
+    }
+
+    /** Laporan untuk batch Wastage yang belum punya (data lama / seeder); status mengikuti batch. */
+    public function syncReports(): int
+    {
+        $batches = WastageReport::doesntHave('departmentReport')->orderBy('id')->get();
+        foreach ($batches as $wastage) {
+            DB::transaction(function () use ($wastage): void {
+                $status = $wastage->status ?: DepartmentReport::STATUS_SUBMITTED;
+                $creator = $wastage->imported_by ?? User::where('role', User::ROLE_IT_ADMIN)->value('id');
+                $report = $this->newReport($wastage, $status, $creator);
+                $report->fill([
+                    'submitted_at' => $wastage->submitted_at ?? ($status === DepartmentReport::STATUS_DRAFT ? null : $wastage->imported_at),
+                    'reviewed_by' => $wastage->reviewed_by,
+                    'reviewed_at' => $wastage->reviewed_at,
+                    'review_note' => $wastage->review_note,
+                    'approved_by' => $wastage->approved_by,
+                    'approved_at' => $wastage->approved_at,
+                ])->save();
+                ReportHistory::create([
+                    'department_report_id' => $report->id,
+                    'user_id' => $creator,
+                    'from_status' => null,
+                    'to_status' => $status,
+                    'action' => $status === DepartmentReport::STATUS_DRAFT ? 'created' : 'submitted',
+                    'note' => 'Laporan dibuat dari Wastage Report yang sudah ada.',
+                    'created_at' => $wastage->imported_at ?? now(),
+                ]);
+            });
+        }
+
+        return $batches->count();
+    }
+
+    /** Laporan baru untuk batch, atau laporan yang dikembalikan diisi ulang dan dikirim lagi ke HOD. */
+    private function attachReport(WastageReport $wastage, User $user, string $intent, ?DepartmentReport $replace, string $source): DepartmentReport
+    {
+        if ($replace) {
+            $this->fillReport($replace, $wastage);
+            $replace->fill(['status' => DepartmentReport::STATUS_SUBMITTED, 'submitted_at' => now()])->save();
+            ReportHistory::create([
+                'department_report_id' => $replace->id,
+                'user_id' => $user->id,
+                'from_status' => DepartmentReport::STATUS_RETURNED,
+                'to_status' => DepartmentReport::STATUS_SUBMITTED,
+                'action' => 'submitted',
+                'note' => "Perbaikan dari {$source} disimpan dan dikirim ulang ke HOD.",
+                'created_at' => now(),
+            ]);
+            AuditLog::record($user, 'report.submitted', 'Reports', "Laporan {$replace->report_code} diperbaiki dari Wastage {$wastage->report_code}.");
+
+            return $replace;
+        }
+
+        $status = $intent === 'draft' ? DepartmentReport::STATUS_DRAFT : DepartmentReport::STATUS_SUBMITTED;
+        $report = $this->newReport($wastage, $status, $user->id);
+        $report->save();
+        ReportHistory::create([
+            'department_report_id' => $report->id,
+            'user_id' => $user->id,
+            'from_status' => null,
+            'to_status' => $status,
+            'action' => $status === DepartmentReport::STATUS_SUBMITTED ? 'submitted' : 'created',
+            'note' => "Wastage {$wastage->report_code} dari {$source} ".($status === DepartmentReport::STATUS_SUBMITTED ? 'dikirim ke HOD.' : 'disimpan sebagai draft.'),
+            'created_at' => now(),
+        ]);
+        AuditLog::record($user, 'report.'.$status, 'Reports', "Laporan {$report->report_code} (Wastage {$wastage->report_code}) disimpan dengan status {$status}.");
+
+        return $report;
+    }
+
+    private function newReport(WastageReport $wastage, string $status, ?int $creatorId): DepartmentReport
+    {
+        $fnbId = (int) Department::where('code', 'FNB')->value('id');
+        $last = $wastage->records()->max('record_date') ?? "{$wastage->period_month}-01";
+        $report = new DepartmentReport([
+            'report_code' => DepartmentReport::nextCode('FNB', $fnbId, (string) $last),
+            'department_id' => $fnbId,
+            'wastage_report_id' => $wastage->id,
+            'status' => $status,
+            'created_by' => $creatorId,
+            'submitted_at' => $status === DepartmentReport::STATUS_DRAFT ? null : now(),
+        ]);
+        $this->fillReport($report, $wastage);
+
+        return $report;
+    }
+
+    /** Isi laporan dari baris batch: judul, periode, tabel harian, dan ringkasan total. */
+    private function fillReport(DepartmentReport $report, WastageReport $wastage): void
+    {
+        $records = $wastage->records()->get();
+        $first = $records->first()?->record_date ?? Carbon::parse("{$wastage->period_month}-01");
+        $last = $records->last()?->record_date ?? $first;
+        $label = fn (Carbon $d, string $format) => $d->copy()->locale('id')->translatedFormat($format);
+        $range = $first->isSameDay($last) ? $label($last, 'j M Y') : $first->day.'–'.$label($last, 'j M Y');
+        $kg = (float) $records->sum('total_kg');
+        $covers = (int) $records->sum('covers');
+        $sum = fn (WastageRecord $r, array $keys) => round(array_sum(array_map(fn ($k) => (float) $r->{$k}, $keys)), 2);
+
+        $report->fill([
+            'report_template_id' => $this->reportTemplate()->id,
+            'title' => "Wastage F&B — {$range}",
+            'period_type' => $records->count() > 1 ? 'monthly' : 'daily',
+            'period_date' => $last->toDateString(),
+            'rows_data' => $records->map(fn (WastageRecord $r) => [
+                'record_date' => $r->record_date->toDateString(),
+                'buffet' => $sum($r, ['buffet_lunch', 'buffet_dinner', 'buffet_gravity']),
+                'preparation' => $sum($r, ['prep_butcher', 'prep_main_kitchen', 'prep_pastry', 'prep_cold_kitchen']),
+                'plate_waste' => (float) $r->plate_waste,
+                'breakfast_cafe' => (float) $r->breakfast_cafe,
+                'total_kg' => (float) $r->total_kg,
+                'covers' => (int) $r->covers,
+                'kg_per_cover' => (float) $r->kg_per_cover,
+            ])->values()->all(),
+            'summary_notes' => 'Total '.number_format($kg, 2, ',', '.').' KG · '.number_format($covers, 0, ',', '.').' cover · '
+                .number_format($covers > 0 ? $kg / $covers * 1000 : 0, 1, ',', '.')." gram/cover · {$records->count()} hari · batch {$wastage->report_code}.",
+        ]);
+    }
+
+    /**
+     * Input manual satu hari tanpa Excel, lewat jalur simpan yang sama dengan unggahan
+     * (batch, audit log, dan laporan untuk persetujuan HOD), seperti input manual POMEC.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function manualEntry(array $data, User $user, string $intent = 'submit', ?DepartmentReport $replace = null): WastageReport
+    {
+        $date = $data['record_date'];
+        $oldId = $replace?->wastage_report_id;
+        $existing = WastageRecord::with('report:id,report_code')
+            ->when($oldId, fn ($q) => $q->where('wastage_report_id', '!=', $oldId))
+            ->whereDate('record_date', $date)->first();
+        if ($existing) {
+            throw new \RuntimeException("Tanggal {$date} sudah tersimpan di batch {$existing->report?->report_code}. Untuk koreksi, minta HOD mengembalikan laporannya lalu gunakan Perbaiki Data.");
+        }
+        $code = trim((string) ($data['record_code'] ?? ''));
+        if ($code !== '' && WastageRecord::where('record_code', $code)->when($oldId, fn ($q) => $q->where('wastage_report_id', '!=', $oldId))->exists()) {
+            throw new \RuntimeException("ID Laporan {$code} sudah digunakan pada tanggal lain.");
+        }
+
+        $values = collect(array_keys(WastageRecord::WASTE_FIELDS))->mapWithKeys(fn ($k) => [$k => round((float) ($data[$k] ?? 0), 2)])->all();
+        $totalKg = round(array_sum($values), 2);
+        $covers = (int) $data['covers'];
+
+        return $this->commitPreview([
+            'is_duplicate_file' => false,
+            'period_month' => substr($date, 0, 7),
+            'original_filename' => 'Input manual',
+            'source_type' => 'manual',
+            'file_hash' => hash('sha256', "manual|{$date}|{$user->id}|".microtime(true)),
+            'rows' => [[
+                ...$values,
+                'status' => 'valid',
+                'date' => $date,
+                'record_code' => $code !== '' ? $code : null,
+                'total_kg' => $totalKg,
+                'covers' => $covers,
+                'ytd_kg' => $totalKg,
+                'ytd_cover' => $covers,
+                'kg_per_cover' => $covers > 0 ? round($totalKg / $covers, 4) : 0,
+            ]],
+        ], $user, $data['notes'] ?? null, $intent, $replace);
+    }
+
+    /** Hapus batch beserta barisnya dan laporannya; YTD tahun itu dihitung ulang. */
+    public function deleteReport(WastageReport $wastage, User $user): void
+    {
+        DB::transaction(function () use ($wastage, $user): void {
+            AuditLog::record($user, 'wastage_report.deleted', 'Wastage Report',
+                "Wastage {$wastage->report_code} ({$wastage->period_month}) dihapus ({$wastage->records()->count()} hari, {$wastage->total_wastage_kg} KG).",
+                ['report_code' => $wastage->report_code, 'sha256' => $wastage->file_hash_sha256]);
+            $year = substr((string) $wastage->period_month, 0, 4);
+            $wastage->departmentReport?->histories()->delete();
+            $wastage->departmentReport?->delete();
+            $wastage->records()->delete();
+            $wastage->delete();
+            WastageReport::recalculateYearYtd($year);
+        });
     }
 }
