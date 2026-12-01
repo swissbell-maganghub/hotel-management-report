@@ -13,6 +13,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class ChatbotService
@@ -536,7 +537,7 @@ class ChatbotService
             ."- small_talk: pure greetings, how are you, compliments, jokes\n"
             ."- out_of_scope: clearly unrelated to hotel operations, reports, utilities, or this application\n- unknown: unclear or ambiguous gibberish\n"
             ."department: one code of [{$deptList}] or null. status: submitted|in_review|reviewed|returned|draft|pending|null. "
-            ."period: today|yesterday|this_week|last_7_days|this_month|last_month|all|null. metric: electricity|water|null. report_code: e.g. RPT-ENG-202611-001 or null. date: YYYY-MM-DD when the user names one specific day, else null. "
+            .'period: today|yesterday|this_week|last_7_days|this_month|last_month|all|null. metric: electricity|water|null. report_code: e.g. RPT-ENG-202611-001 or null. date: YYYY-MM-DD when the user names one specific day, else null. '
             ."topic: for intent guide, ONLY pick a topic from [{$kbTopics}] if the user clearly mentions or describes that specific topic; if they ask generally how to start or for guides in general ('mulai darimana', 'panduan aja', 'bingung pakainya'), set topic to \"general\".\n"
             ."GM (General Manager) and HOD are ROLES, not departments: 'laporan di gm' means all departments → department null.\n"
             ."Today is {$today}. If only a day number is given ('tanggal 17'), use the current month and year. Use previous questions ONLY to resolve references like 'itu', 'tadi', 'yang sama', 'kalau bulan lalu'.\n"
@@ -687,7 +688,7 @@ class ChatbotService
             'intent' => $intent,
             'department' => null,
             'department_denied' => null,
-            'status' => $pick('status', ['submitted', 'in_review', 'reviewed', 'returned', 'draft', 'pending']),
+            'status' => $pick('status', ['submitted', 'in_review', 'reviewed', 'approved', 'returned', 'draft', 'pending']),
             'period' => $pick('period', ChatbotAnalytics::PERIODS),
             'date' => $date,
             'metric' => $pick('metric', ['electricity', 'water']),
@@ -1183,7 +1184,7 @@ class ChatbotService
         $raw = $this->callLlm([
             ['role' => 'system', 'content' => "You are 'Asisten Laporan', a formal executive hotel assistant for Swiss-Belhotel Waterfront Makassar. Reply ONLY in {$langName}, formal and polite executive tone.\n"
                 ."Address the user ONLY as 'Anda' — NEVER write their personal name, and NEVER use 'pak', 'bu', 'kak', 'sih', 'kayak', 'oke', 'gini', slang, or emojis.\n"
-                ."Rephrase the REFERENCE ARTICLE below more clearly in 2–3 concise sentences (without inventing facts outside it), and end with one polite follow-up question asking whether they would like to review related steps or data."],
+                .'Rephrase the REFERENCE ARTICLE below more clearly in 2–3 concise sentences (without inventing facts outside it), and end with one polite follow-up question asking whether they would like to review related steps or data.'],
             ['role' => 'user', 'content' => "User question: {$question}\nREFERENCE ARTICLE ({$title}):\n<<<\n{$body}\n>>>"],
         ], ['temperature' => 0.2, 'max_tokens' => 180, 'frequency_penalty' => 0.4], (int) config('hotel.chatbot.timeout_intent', 8));
 
@@ -1460,7 +1461,8 @@ class ChatbotService
             DepartmentReport::STATUS_IN_REVIEW => $isEn ? 'in review' : 'sedang direview',
             DepartmentReport::STATUS_RETURNED => $isEn ? 'returned for revision' : 'dikembalikan untuk revisi',
             DepartmentReport::STATUS_DRAFT => 'draft',
-            default => $isEn ? 'reviewed' : 'sudah direview',
+            DepartmentReport::STATUS_REVIEWED => $isEn ? 'approved by HOD, awaiting GM' : 'disetujui HOD, menunggu GM',
+            default => $isEn ? 'final (approved by GM)' : 'final (disetujui GM)',
         };
     }
 
@@ -1475,7 +1477,8 @@ class ChatbotService
             'title' => $rpt->report_code.' — '.Str::limit($rpt->title, 34),
             'badge' => strtoupper($rpt->status),
             'badge_tone' => match ($rpt->status) {
-                'reviewed' => 'emerald',
+                'approved' => 'emerald',
+                'reviewed' => 'teal',
                 'submitted' => 'amber',
                 'returned' => 'crimson',
                 default => 'slate',
@@ -2097,7 +2100,8 @@ class ChatbotService
         $counts = $reports->countBy('status')->map(fn (int $n, string $s): string => "{$n} ".$this->statusLabel($s, $isEn))->implode(', ');
         $returned = $reports->where('status', DepartmentReport::STATUS_RETURNED);
         $pending = $reports->whereIn('status', [DepartmentReport::STATUS_SUBMITTED, DepartmentReport::STATUS_IN_REVIEW]);
-        $reviewed = $reports->where('status', DepartmentReport::STATUS_REVIEWED);
+        $reviewed = $reports->where('status', DepartmentReport::STATUS_APPROVED);
+        $awaitingGm = $reports->where('status', DepartmentReport::STATUS_REVIEWED);
         $line = fn (DepartmentReport $r, ?string $note): string => '- **'.$this->deptName($r->department, $isEn).'** ('.$r->report_code.')'.($note ? ': '.Str::limit($note, 140) : '');
 
         $tableBlock = $this->formatTableMetrics($tableMetrics, $isEn);
@@ -2108,7 +2112,8 @@ class ChatbotService
             .($matchedBlock !== '' ? "\n\n".$matchedBlock : '')
             .($returned->isEmpty() ? '' : "\n\n".($isEn ? 'Returned for revision:' : 'Dikembalikan untuk revisi:')."\n".$returned->take(8)->map(fn ($r) => $line($r, $r->review_note ?: $r->summary_notes))->implode("\n"))
             .($pending->isEmpty() ? '' : "\n\n".($isEn ? 'Awaiting HOD review:' : 'Menunggu review HOD:')."\n".$pending->take(8)->map(fn ($r) => $line($r, $r->summary_notes))->implode("\n"))
-            .($reviewed->isEmpty() ? '' : "\n\n".($isEn ? 'Reviewed highlights:' : 'Sorotan laporan yang sudah direview:')."\n".$reviewed->take(8)->map(fn ($r) => $line($r, $r->summary_notes))->implode("\n"))
+            .($awaitingGm->isEmpty() ? '' : "\n\n".($isEn ? 'Approved by HOD, awaiting GM:' : 'Disetujui HOD, menunggu GM:')."\n".$awaitingGm->take(8)->map(fn ($r) => $line($r, $r->summary_notes))->implode("\n"))
+            .($reviewed->isEmpty() ? '' : "\n\n".($isEn ? 'Final reports (approved by GM):' : 'Laporan final (disetujui GM):')."\n".$reviewed->take(8)->map(fn ($r) => $line($r, $r->summary_notes))->implode("\n"))
             ."\n\n**".($isEn ? 'Suggested follow-up' : 'Saran tindak lanjut').':** '.($returned->isNotEmpty()
                 ? ($isEn ? 'Prioritise the returned report(s) so revisions are completed, then clear the pending reviews.' : 'Prioritaskan penyelesaian revisi laporan yang dikembalikan, lalu tuntaskan review yang masih tertunda.')
                 : ($pending->isNotEmpty()
@@ -2713,7 +2718,7 @@ class ChatbotService
 
                 $errMsg = (string) ($res->json('error.message') ?? $res->body());
                 $this->recordLlmError($provider, $model, $res->status(), $errMsg);
-                \Illuminate\Support\Facades\Log::warning('Chatbot LLM HTTP error', [
+                Log::warning('Chatbot LLM HTTP error', [
                     'provider' => $provider,
                     'model' => $model,
                     'status' => $res->status(),
@@ -2722,7 +2727,7 @@ class ChatbotService
             }
         } catch (\Throwable $e) {
             $this->recordLlmError($provider, (string) ($cfg['model'] ?? ''), null, $e->getMessage());
-            \Illuminate\Support\Facades\Log::warning('Chatbot LLM request exception', [
+            Log::warning('Chatbot LLM request exception', [
                 'provider' => $provider,
                 'model' => $cfg['model'] ?? null,
                 'message' => Str::limit($e->getMessage(), 220),
@@ -2919,7 +2924,7 @@ class ChatbotService
 
             $errMsg = (string) ($res->json('error.message') ?? $res->body());
             $this->recordLlmError('gemini', $safeModel, $res->status(), $errMsg);
-            \Illuminate\Support\Facades\Log::warning('Chatbot Gemini native error', [
+            Log::warning('Chatbot Gemini native error', [
                 'model' => $safeModel,
                 'host' => parse_url($url, PHP_URL_HOST),
                 'status' => $res->status(),

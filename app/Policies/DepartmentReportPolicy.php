@@ -27,6 +27,11 @@ class DepartmentReportPolicy
         return $report->isReviewableBy($user);
     }
 
+    public function approve(User $user, DepartmentReport $report): bool
+    {
+        return $report->isApprovableBy($user);
+    }
+
     public function delete(User $user, DepartmentReport $report): bool
     {
         return $report->status === DepartmentReport::STATUS_DRAFT

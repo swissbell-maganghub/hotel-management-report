@@ -9,13 +9,16 @@ use App\Models\PomecRecord;
 use App\Models\ReportTemplate;
 use App\Models\TopologyComponent;
 use App\Models\User;
+use App\Services\PomecExcelService;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\PomecNovemberSampleSeeder;
+use Database\Seeders\PomecYearSampleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -309,6 +312,25 @@ class HotelManagementReportTest extends TestCase
             $this->actingAs($staffEng)->get("/pomec/export/{$type}/pdf?period_month=2026-10")->assertOk()->assertDownload("pomec_{$type}_2026-10.pdf");
         }
 
+        // Listrik: biaya LWBP + WBP dari kolom Rp per tarif sama dengan total biaya (kolom J) di tiap baris.
+        // (Hanya baris dari file yang diunggah; data demo seeder tidak punya file sumber.)
+        $uploaded = fn () => PomecRecord::where('utility_type', 'electricity')->whereHas('import', fn ($q) => $q->whereNotNull('stored_path'));
+        $electricity = $uploaded()->get();
+        $this->assertTrue($electricity->isNotEmpty() && $electricity->every(fn ($r) => $r->lwbp_cost !== null
+            && abs((float) $r->lwbp_cost + (float) $r->wbp_cost - (float) $r->cost) < 1));
+        // Data lama tanpa biaya per tarif diisi ulang dari file tersimpan.
+        $uploaded()->update(['lwbp_cost' => null, 'wbp_cost' => null]);
+        $this->artisan('pomec:sync-reports')->assertSuccessful();
+        $this->assertSame(0, $uploaded()->whereNull('lwbp_cost')->count());
+
+        // Ekspor dari Ringkasan: semua utilitas, satu sheet per utilitas.
+        $xlsx = tempnam(sys_get_temp_dir(), 'pomec');
+        file_put_contents($xlsx, $this->actingAs($staffEng)->get('/pomec/export/all/excel?period_month=2026-10')->assertOk()->streamedContent());
+        $this->assertSame(['POMEC Electricity', 'POMEC Water', 'POMEC Gas', 'POMEC Solar'], IOFactory::load($xlsx)->getSheetNames());
+        unlink($xlsx);
+        $this->actingAs($staffEng)->get('/pomec/export/all/pdf?period_month=2026-10')->assertOk()->assertDownload('pomec_all_2026-10.pdf');
+        $this->actingAs($staffEng)->get('/pomec/export/bogus/pdf')->assertNotFound();
+
         $this->assertEquals(40, (float) PomecRecord::where('meter_name', 'PLN Laundry')->value('lwbp_value'));
 
         // Gas: stok dari shift terakhir, tabung datang dari catatan; data lama dilengkapi dari file tersimpan.
@@ -320,15 +342,16 @@ class HotelManagementReportTest extends TestCase
         $this->assertSame(17, (int) $gas->import->report->rows_data[0]['stock_full']);
         $this->actingAs($staffEng)->get('/?tab=pomec')->assertOk()->assertSee('PLN Laundry')->assertSee('Gas LPG');
 
-        // Tanggal gas yang lebih baru tidak boleh menggeser grafik Listrik/Air di dashboard GM.
+        // Dashboard GM memakai data POMEC yang sama dengan halaman POMEC (dihitung di browser), bukan seri terpisah.
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
-        PomecRecord::where('utility_type', 'gas')->firstOrFail()->replicate()
-            ->fill(['reading_date' => '2026-12-31', 'transaction_hash' => hash('sha256', 'gas-later')])
-            ->save();
-        $dashboard = $this->actingAs($gm)->get('/?tab=dashboard')->assertOk();
-        $this->assertNotContains('31 Dec', $dashboard->viewData('gmCharts')['pomec']['labels']);
-        $this->assertSame(['id', 'name'], array_keys($dashboard->viewData('pomecImports')->first()->uploader->toArray()));
-        $this->assertArrayNotHasKey('transaction_hash', $dashboard->viewData('pomecRecords')->first()->toArray());
+        $dashboard = $this->actingAs($gm)->get('/?tab=dashboard')->assertOk()->assertSee('gm-chart-pomec-trend');
+        $this->assertArrayNotHasKey('pomec', $dashboard->viewData('gmCharts'));
+        // Belum ada yang disetujui HOD, jadi GM belum menerima data apa pun.
+        $this->assertCount(0, $dashboard->viewData('pomecRecords'));
+        // Data akun dan hash tidak ikut ke halaman (dicek di HOD, yang menerima semua data).
+        $hodView = $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=dashboard')->assertOk();
+        $this->assertSame(['id', 'name'], array_keys($hodView->viewData('pomecImports')->first()->uploader->toArray()));
+        $this->assertArrayNotHasKey('transaction_hash', $hodView->viewData('pomecRecords')->first()->toArray());
 
         // Hapus batch: hanya HOD Engineering / IT Admin. $upload masih menunjuk file solar.
         $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
@@ -549,6 +572,116 @@ class HotelManagementReportTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_pomec_manual_entry_without_excel_becomes_hod_report(): void
+    {
+        Carbon::setTestNow('2026-10-10 09:00:00');
+        $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
+        $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+        PomecRecord::query()->delete();
+        $entry = ['utility_type' => 'electricity', 'reading_date' => '2026-10-09', 'meter_name' => 'PLN Gedung', 'lwbp_value' => 100, 'wbp_value' => 25.5, 'cost' => 250000];
+
+        // Listrik: total = LWBP + WBP, biaya wajib; tersimpan dan langsung jadi laporan ke HOD.
+        $response = $this->actingAs($staffEng)->postJson('/pomec/manual', $entry)->assertCreated();
+        $record = PomecRecord::where('meter_name', 'PLN Gedung')->firstOrFail();
+        $this->assertEquals(125.5, (float) $record->total_usage);
+        $this->assertSame('Input manual', $record->import->original_filename);
+        $this->assertSame(DepartmentReport::STATUS_SUBMITTED, $record->import->report->status);
+        $response->assertJsonPath('import.records.0.meter_name', 'PLN Gedung');
+
+        // Tanggal+meter yang sama tidak ditimpa; tanggal depan, meter salah, dan biaya kosong ditolak.
+        $this->actingAs($staffEng)->postJson('/pomec/manual', $entry)->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'sudah tersimpan'));
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['reading_date' => '2026-10-11'] + $entry)->assertJsonValidationErrors('reading_date');
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['meter_name' => 'PDAM Gedung'] + $entry)->assertJsonValidationErrors('meter_name');
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['cost' => null] + $entry)->assertJsonValidationErrors('cost');
+
+        // Solar: cukup pemakaian, tanpa biaya; bisa disimpan sebagai draft.
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['utility_type' => 'solar', 'reading_date' => '2026-10-09', 'meter_name' => 'Solar Genset', 'total_usage' => 40, 'intent' => 'draft'])->assertCreated();
+        $this->assertSame(DepartmentReport::STATUS_DRAFT, PomecRecord::where('utility_type', 'solar')->firstOrFail()->import->report->status);
+
+        // Departemen lain tidak boleh menambah data POMEC.
+        $this->actingAs($staffFo)->postJson('/pomec/manual', ['reading_date' => '2026-10-08'] + $entry)->assertForbidden();
+    }
+
+    public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_approved(): void
+    {
+        Carbon::setTestNow('2026-10-10 09:00:00');
+        $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
+        $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+        PomecRecord::query()->delete();
+        PomecImport::query()->delete();
+        $add = fn (string $date) => $this->actingAs($staffEng)->postJson('/pomec/manual', ['utility_type' => 'solar', 'reading_date' => $date, 'meter_name' => 'Solar Genset', 'total_usage' => 40])->assertCreated();
+        $add('2026-10-08');
+        $add('2026-10-09');
+        // HOD menyetujui laporan tanggal 8 (lalu menunggu GM); tanggal 9 masih menunggu HOD.
+        $report = PomecRecord::whereDate('reading_date', '2026-10-08')->firstOrFail()->import->report;
+        $this->actingAs($hodEng)->postJson("/reports/{$report->id}/review", ['decision' => 'reviewed'])->assertOk();
+
+        $records = fn (User $user) => $this->actingAs($user)->get('/?tab=pomec')->assertOk()->viewData('pomecRecords');
+        $this->assertCount(2, $records($hodEng));
+        // Disetujui HOD saja belum final: GM belum menghitungnya.
+        $this->assertCount(0, $records($gm));
+        $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertOk();
+        $this->assertSame(['2026-10-08'], $records($gm)->map(fn ($r) => $r->reading_date->format('Y-m-d'))->all());
+        $this->assertCount(1, $this->actingAs($gm)->get('/?tab=pomec')->viewData('pomecImports'));
+
+        // Ekspor GM juga hanya data yang disetujui.
+        $xlsx = tempnam(sys_get_temp_dir(), 'pomec');
+        file_put_contents($xlsx, $this->actingAs($gm)->get('/pomec/export/solar/excel')->assertOk()->streamedContent());
+        $this->assertSame(4, IOFactory::load($xlsx)->getActiveSheet()->getHighestDataRow());
+        unlink($xlsx);
+
+        // Staf: tampilan input saja (tanpa grafik biaya); HOD tetap melihat analisis.
+        $this->actingAs($staffEng)->get('/?tab=pomec')->assertOk()
+            ->assertSee('pomec-manual-toggle')->assertSee('pomec-reports-title')->assertDontSee('pomec-chart-cost');
+        $this->actingAs($hodEng)->get('/?tab=pomec')->assertOk()->assertSee('pomec-chart-cost');
+    }
+
+    public function test_three_level_approval_staff_hod_gm_with_gm_rejection_back_to_staff(): void
+    {
+        Carbon::setTestNow('2026-10-10 09:00:00');
+        $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
+        $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+        PomecRecord::query()->delete();
+        $entry = ['utility_type' => 'solar', 'reading_date' => '2026-10-08', 'meter_name' => 'Solar Genset', 'total_usage' => 40];
+
+        // 1. Staf menginput (manual) -> laporan langsung ke HOD.
+        $report = DepartmentReport::findOrFail($this->actingAs($staffEng)->postJson('/pomec/manual', $entry)->assertCreated()->json('report.id'));
+        $this->assertSame(DepartmentReport::STATUS_SUBMITTED, $report->status);
+        // GM tidak bisa melompati HOD; staf/HOD tidak bisa memberi persetujuan akhir.
+        $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertForbidden();
+
+        // 2. HOD menyetujui -> menunggu GM.
+        $this->actingAs($hodEng)->postJson("/reports/{$report->id}/review", ['decision' => 'reviewed'])->assertOk();
+        $this->assertSame(DepartmentReport::STATUS_REVIEWED, $report->fresh()->status);
+        $this->actingAs($hodEng)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertForbidden();
+        $this->actingAs($staffEng)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertForbidden();
+
+        // 3. GM menolak: catatan wajib, laporan langsung kembali ke staf.
+        $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'returned'])->assertJsonValidationErrors('note');
+        $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'returned', 'note' => 'Angka solar terlalu tinggi, cek ulang meter.'])->assertOk();
+        $report->refresh();
+        $this->assertSame(DepartmentReport::STATUS_RETURNED, $report->status);
+        $this->assertSame('Angka solar terlalu tinggi, cek ulang meter.', $report->review_note);
+        $this->assertTrue($report->histories()->where('action', 'returned_by_gm')->where('user_id', $gm->id)->exists());
+
+        // 4. Staf memperbaiki data manual -> dikirim ulang ke HOD (alur mulai lagi), data lama diganti.
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['total_usage' => 35, 'replace_report_id' => $report->id] + $entry)->assertCreated();
+        $report->refresh();
+        $this->assertSame(DepartmentReport::STATUS_SUBMITTED, $report->status);
+        $this->assertEquals(35, (float) PomecRecord::where('utility_type', 'solar')->sole()->total_usage);
+
+        // 5. HOD menyetujui lagi -> GM menyetujui -> final.
+        $this->actingAs($hodEng)->postJson("/reports/{$report->id}/review", ['decision' => 'reviewed'])->assertOk();
+        $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertOk();
+        $report->refresh();
+        $this->assertSame(DepartmentReport::STATUS_APPROVED, $report->status);
+        $this->assertSame($gm->id, $report->approved_by);
+        // Laporan final tidak bisa diubah lagi.
+        $this->actingAs($staffEng)->postJson('/pomec/manual', ['total_usage' => 30, 'replace_report_id' => $report->id] + $entry)->assertStatus(422);
+    }
+
     public function test_pomec_upload_is_an_engineering_report_with_draft_review_and_reupload(): void
     {
         Storage::fake('local');
@@ -681,6 +814,53 @@ class HotelManagementReportTest extends TestCase
         $this->assertSame(1, PomecImport::where('batch_code', 'POMEC-ELC-202611-CONTOH')->count());
     }
 
+    public function test_pomec_reads_ppj_rate_from_pln_file(): void
+    {
+        Storage::fake('local');
+        Carbon::setTestNow('2026-11-05 09:00:00');
+        $path = base_path('docs/pomec-samples/Pencatatan PLN.xlsx');
+        $file = new UploadedFile($path, 'Pencatatan PLN.xlsx', null, null, true);
+
+        // Baris "ppj 10%" (=D48*10%) di file PLN asli -> 0,10; disimpan per batch saat dikonfirmasi.
+        $preview = app(PomecExcelService::class)->parseForPreview($file, 'electricity', '2026-10');
+        $this->assertSame(0.1, $preview['ppj_rate']);
+        // File tanpa baris PPJ: tarif tidak diketahui.
+        $plain = new Spreadsheet;
+        $plain->getActiveSheet()->setTitle('Electric consumtion Gedung');
+        $plain->createSheet()->setTitle('Electric consumtion Laundry');
+        $plainPath = sys_get_temp_dir().'/pomec_no_ppj_'.uniqid().'.xlsx';
+        (new Xlsx($plain))->save($plainPath);
+        $this->assertNull(app(PomecExcelService::class)->parseForPreview(new UploadedFile($plainPath, 'tanpa-ppj.xlsx', null, null, true), 'electricity', '2026-10')['ppj_rate']);
+    }
+
+    public function test_pomec_year_sample_seeder_fills_the_year_and_approves_only_past_months(): void
+    {
+        Carbon::setTestNow('2026-11-30 09:00:00');
+        // Satu pembacaan Oktober dari file asli sebagai pola.
+        $source = PomecImport::firstOrFail();
+        $source->update(['file_hash_sha256' => hash('sha256', 'file-oktober'), 'original_filename' => 'Pencatatan PLN.xlsx']);
+        PomecRecord::query()->delete();
+        PomecRecord::create([
+            'pomec_import_id' => $source->id, 'utility_type' => 'electricity', 'reading_date' => '2026-10-31',
+            'meter_name' => 'PLN Gedung', 'lwbp_value' => 1000, 'wbp_value' => 200, 'total_usage' => 1200, 'cost' => 1500000,
+            'transaction_hash' => hash('sha256', 'electricity|2026-10-31|PLN Gedung'),
+        ]);
+
+        $this->seed(PomecYearSampleSeeder::class);
+        $this->seed(PomecYearSampleSeeder::class);
+
+        // Tanggal 31 hanya ada di bulan yang punya 31 hari (Jan, Mar, Mei, Jul, Agu, Des); Okt dari sumber, Nov tidak diisi seeder ini.
+        $dates = PomecRecord::where('notes', 'Data contoh (seeder)')->orderBy('reading_date')->pluck('reading_date')->map->format('Y-m-d')->all();
+        $this->assertSame(['2026-01-31', '2026-03-31', '2026-05-31', '2026-07-31', '2026-08-31', '2026-12-31'], $dates);
+        $imports = PomecImport::where('batch_code', 'like', 'POMEC-ELC-2026%-CONTOH')->with('report')->get()->keyBy('period_month');
+        $this->assertCount(6, $imports);
+        // Bulan yang sudah lewat disetujui; Desember (belum lewat) tetap menunggu HOD dan tidak tercatat diunggah di masa depan.
+        // Bulan lalu: final (disetujui HOD lalu GM).
+        $this->assertTrue($imports->toBase()->except('2026-12')->every(fn ($import) => $import->report?->status === DepartmentReport::STATUS_APPROVED && $import->report->approved_by));
+        $this->assertSame(DepartmentReport::STATUS_SUBMITTED, $imports['2026-12']->report->status);
+        $this->assertFalse($imports['2026-12']->committed_at->isFuture());
+    }
+
     public function test_admin_user_lifecycle(): void
     {
         Storage::fake('local');
@@ -780,7 +960,8 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('FO • OCCUPANCY', false)
             ->assertSee('F&amp;B • REVENUE', false)
             ->assertSee('Matriks Kepatuhan Laporan 7 Departemen')
-            ->assertSee('Ringkasan Eksekutif Energi &amp; Air (POMEC Control)', false)
+            ->assertSee('Biaya Utilitas')
+            ->assertSee('gm-chart-pomec-trend')
             ->assertSee('Ringkasan Hasil Bisnis &amp; SDM', false)
             ->assertSee('System Topology')
             ->assertDontSee('Admin &amp; General', false)
@@ -879,7 +1060,11 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('General Manager Executive View')
             ->assertDontSee('System Topology')
             ->assertDontSee('LAN / VPN HTTPS')
-            ->assertSee('Laporan Departemen Terbaru')
+            ->assertSee('Laporan Terbaru')
+            ->assertSee('Alur Laporan')
+            ->assertSee('id="dash-cal-grid"', false)
+            // Staf tidak melihat biaya.
+            ->assertDontSee('id="dash-pomec-trend-chart"', false)
             ->assertSee('WITA');
     }
 
