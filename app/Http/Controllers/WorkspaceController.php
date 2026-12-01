@@ -13,9 +13,12 @@ use App\Models\ReportHistory;
 use App\Models\ReportTemplate;
 use App\Models\TopologyComponent;
 use App\Models\User;
+use App\Models\WastageRecord; // [WASTAGE-REPORT]
+use App\Models\WastageReport; // [WASTAGE-REPORT]
 use App\Services\ChatbotService;
 use App\Services\DatabaseBackupService;
 use App\Services\SystemDiagnosticsService;
+use App\Services\WastageChartService; // [WASTAGE-REPORT]
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -82,6 +85,163 @@ class WorkspaceController extends Controller
                 // Hanya kolom yang dipakai grafik dan tabel; semuanya dikirim ke browser.
                 ->get(['id', 'pomec_import_id', 'utility_type', 'reading_date', 'meter_name', 'lwbp_value', 'wbp_value', 'water_m3', 'total_usage', 'cost', 'lwbp_cost', 'wbp_cost', 'notes', ...PomecRecord::GAS_STOCK])
             : collect();
+
+        // [WASTAGE-REPORT] START: Ambil data Wastage Reports & filter periode bulan Masehi asli
+        $canWastage = $user->canAccessWastage();
+        $canModifyWastage = $user->canModifyWastage();
+        $canReviewWastage = $user->canReviewWastage();
+        $wastageReports = $canWastage
+            ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'records'])->latest('period_month')->latest('id')->get()
+            : collect();
+        $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
+
+        $allWastageDailyRecords = $wastageReports
+            ->flatMap(function (WastageReport $rep) {
+                return $rep->records->map(function (WastageRecord $rec) use ($rep) {
+                    $rec->setRelation('report', $rep);
+
+                    return $rec;
+                });
+            })
+            ->sortBy(fn (WastageRecord $rec) => [$rec->record_date?->format('Y-m-d') ?? '', $rec->id])
+            ->values();
+
+        // Hitung daftar periode bulan Masehi (YYYY-MM) dari tanggal record asli + fallback period_month
+        $periodCounts = [];
+        foreach ($allWastageDailyRecords as $rec) {
+            if ($rec->record_date) {
+                $pKey = $rec->record_date->format('Y-m');
+                $periodCounts[$pKey] = ($periodCounts[$pKey] ?? 0) + 1;
+            }
+        }
+        foreach ($wastageReports as $rep) {
+            if (! array_key_exists($rep->period_month, $periodCounts) && preg_match('/^\d{4}-\d{2}$/', (string) $rep->period_month)) {
+                $periodCounts[$rep->period_month] = 0;
+            }
+        }
+        krsort($periodCounts);
+        $wastagePeriodsWithData = collect($periodCounts);
+
+        // Tentukan pencarian tanggal spesifik, periode bulan Masehi terpilih & laporan aktif
+        $requestedSearchDate = trim((string) $request->query('search_date', ''));
+        $wastageSearchDate = null;
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/', $requestedSearchDate)) {
+            $parsedSearchDate = Carbon::createFromFormat('Y-m-d', $requestedSearchDate);
+            if ($parsedSearchDate && $parsedSearchDate->format('Y-m-d') === $requestedSearchDate) {
+                $wastageSearchDate = $requestedSearchDate;
+            }
+        }
+
+        $requestedPeriod = trim((string) $request->query('period', ''));
+        $hasValidPeriod = (bool) preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requestedPeriod);
+        $requestedChartMonth = trim((string) $request->query('chart_month', ''));
+        $wastageChartMonth = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requestedChartMonth)
+            ? $requestedChartMonth
+            : null;
+        $requestedRange = trim((string) $request->query('range', 'month'));
+        $wastageRange = in_array($requestedRange, ['month', 'last7', 'last30', 'all'], true)
+            ? $requestedRange
+            : 'month';
+        $requestedView = trim((string) $request->query('view', 'day'));
+        $wastageView = in_array($requestedView, ['day', 'month', 'year'], true)
+            ? $requestedView
+            : 'day';
+        if ($wastageSearchDate !== null) {
+            $wastageRange = 'month';
+            $wastageView = 'day';
+        }
+        $selectedWastageId = $request->query('report_id');
+
+        $findReportForPeriod = function (string $period) use ($wastageReports): ?WastageReport {
+            return $wastageReports->first(function (WastageReport $r) use ($period): bool {
+                return $r->records->contains(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $period)
+                    || $r->period_month === $period;
+            });
+        };
+
+        if ($wastageSearchDate !== null) {
+            $wastageSelectedPeriod = substr($wastageSearchDate, 0, 7);
+            $matchedSearchRecord = $allWastageDailyRecords
+                ->first(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d') === $wastageSearchDate);
+            $activeWastageReport = $matchedSearchRecord?->report;
+        } elseif ($hasValidPeriod) {
+            $wastageSelectedPeriod = $requestedPeriod;
+            $candidate = $selectedWastageId ? $wastageReports->firstWhere('id', (int) $selectedWastageId) : null;
+            $candidateMatchesPeriod = $candidate && (
+                $candidate->records->contains(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $wastageSelectedPeriod)
+                || $candidate->period_month === $wastageSelectedPeriod
+            );
+            $activeWastageReport = $candidateMatchesPeriod ? $candidate : $findReportForPeriod($wastageSelectedPeriod);
+        } elseif ($wastageChartMonth !== null) {
+            $wastageSelectedPeriod = $wastageChartMonth;
+            $activeWastageReport = $findReportForPeriod($wastageSelectedPeriod);
+        } elseif ($selectedWastageId && ($foundReport = $wastageReports->firstWhere('id', (int) $selectedWastageId))) {
+            $activeWastageReport = $foundReport;
+            $wastageSelectedPeriod = $foundReport->records->first()?->record_date?->format('Y-m')
+                ?? $foundReport->period_month
+                ?? date('Y-m');
+        } else {
+            $wastageSelectedPeriod = $wastagePeriodsWithData->keys()->first() ?? date('Y-m');
+            $activeWastageReport = $findReportForPeriod($wastageSelectedPeriod) ?? $wastageReports->first();
+        }
+
+        $wastageSelectedYear = substr($wastageSelectedPeriod, 0, 4);
+
+        // Saring baris tabel agar selalu konsisten dengan filter tanggal/rentang/bulan di grafik
+        if ($wastageSearchDate !== null) {
+            $wastageDailyRecords = $allWastageDailyRecords
+                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d') === $wastageSearchDate)
+                ->values();
+        } elseif ($wastageRange === 'all') {
+            $wastageDailyRecords = $allWastageDailyRecords
+                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y') === $wastageSelectedYear)
+                ->values();
+        } else {
+            $monthRecords = $allWastageDailyRecords
+                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $wastageSelectedPeriod)
+                ->values();
+            if ($wastageRange === 'last7' || $wastageRange === 'last30') {
+                $limitDays = $wastageRange === 'last7' ? 7 : 30;
+                $allowedDates = $monthRecords
+                    ->map(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d'))
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->slice(-$limitDays)
+                    ->flip();
+                $wastageDailyRecords = $monthRecords
+                    ->filter(fn (WastageRecord $rec) => $allowedDates->has($rec->record_date?->format('Y-m-d')))
+                    ->values();
+            } else {
+                $wastageDailyRecords = $monthRecords;
+            }
+        }
+
+        $wastageAvailableYears = $wastagePeriodsWithData->keys()
+            ->map(fn (string $p) => (int) substr($p, 0, 4))
+            ->push((int) $wastageSelectedYear)
+            ->push((int) date('Y'))
+            ->unique()
+            ->sortDesc()
+            ->values();
+
+        // Data KPI Keseluruhan Wastage atau sesuai filter
+        $totalAllWastageKg = (float) $wastageReports->sum('total_wastage_kg');
+        $totalAllWastageCover = (int) $wastageReports->sum('total_cover');
+        $overallKgPerCover = $totalAllWastageCover > 0 ? round($totalAllWastageKg / $totalAllWastageCover, 4) : 0;
+
+        // Data Grafik Wastage (harian dengan penanda weekend/event, bulanan + MoM, dan tahunan + YTD)
+        $wastageCharts = $canWastage
+            ? app(WastageChartService::class)->buildPayload(
+                $wastageReports,
+                $wastageSelectedPeriod,
+                $wastageSearchDate,
+                $wastageRange,
+                $wastageChartMonth,
+                $wastageView
+            )
+            : null;
+        // [WASTAGE-REPORT] END
 
         // Topology (IT Admin full control & GM Read-Only)
         $topologyComponents = $user->canViewTopology()
@@ -165,6 +325,11 @@ class WorkspaceController extends Controller
             $allowedTabs[] = 'chatbot';
         }
 
+        // [WASTAGE-REPORT] Menu Wastage Report dibawah Chatbot AI
+        if ($canWastage) {
+            $allowedTabs[] = 'wastage';
+        }
+
         $activeTab = $request->query('tab', 'dashboard');
         if (! in_array($activeTab, $allowedTabs, true)) {
             $activeTab = 'dashboard';
@@ -216,6 +381,25 @@ class WorkspaceController extends Controller
             'systemDiagnostics' => $systemDiagnostics,
             'managedUsers' => $managedUsers,
             'auditLogs' => $auditLogs,
+            // [WASTAGE-REPORT] START
+            'canWastage' => $canWastage,
+            'canModifyWastage' => $canModifyWastage,
+            'canReviewWastage' => $canReviewWastage,
+            'wastageReports' => $wastageReports,
+            'wastageReportSummaries' => $wastageReportSummaries,
+            'activeWastageReport' => $activeWastageReport,
+            'wastageDailyRecords' => $wastageDailyRecords,
+            'wastageSelectedPeriod' => $wastageSelectedPeriod,
+            'wastageSearchDate' => $wastageSearchDate,
+            'wastageRange' => $wastageRange,
+            'wastageView' => $wastageView,
+            'wastagePeriodsWithData' => $wastagePeriodsWithData,
+            'wastageAvailableYears' => $wastageAvailableYears,
+            'totalAllWastageKg' => $totalAllWastageKg,
+            'totalAllWastageCover' => $totalAllWastageCover,
+            'overallKgPerCover' => $overallKgPerCover,
+            'wastageCharts' => $wastageCharts,
+            // [WASTAGE-REPORT] END
             // Chatbot knowledge base + usage insights (IT Admin): the loop that makes the assistant better over time.
             'chatbotAdmin' => $user->canManageUsers() ? [
                 'knowledge' => ChatbotKnowledge::orderBy('type')->orderByDesc('priority')->orderBy('title')->get(),

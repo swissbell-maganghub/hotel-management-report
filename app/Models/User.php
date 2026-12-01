@@ -235,6 +235,47 @@ class User extends Authenticatable
         return $engId ? $this->canInputDepartment((int) $engId) : false;
     }
 
+    // [WASTAGE-REPORT] Akses ke Wastage Report (Executive & staff F&B)
+    public static function fnbDepartmentId(): ?int
+    {
+        return Department::where('code', 'FNB')->value('id');
+    }
+
+    public function canAccessWastage(): bool
+    {
+        if ($this->canAccessAllDepartments()) {
+            return true;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+        return $fnbId ? $this->canViewDepartment((int) $fnbId) : false;
+    }
+
+    public function canModifyWastage(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        if ($this->isGm()) {
+            return false;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+        return $fnbId ? $this->canInputDepartment((int) $fnbId) : false;
+    }
+
+    public function canReviewWastage(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+
+        return $fnbId ? $this->canReviewDepartment((int) $fnbId) : false;
+    }
+
     /**
      * Hapus batch impor POMEC: level review di Engineering (HOD Engineering dan IT Admin).
      */
