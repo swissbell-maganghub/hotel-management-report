@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
  * Data CONTOH POMEC Januari–September dan Desember 2026, supaya grafik bulanan dan tab Perbandingan punya setahun penuh
  * (Oktober dari file asli, November dari PomecNovemberSampleSeeder).
  * Pola harian ditiru dari data Oktober (hasil impor file asli), lalu diberi faktor musim per bulan dan variasi harian.
- * Bulan yang sudah lewat dianggap sudah disetujui HOD (Reviewed), jadi ikut tampil di dashboard GM.
+ * Bulan yang sudah lewat (termasuk impor asli yang masih menunggu) disetujui HOD lalu GM, jadi ikut tampil di dashboard GM.
  * Bulan yang belum lewat (Desember, untuk demo) tetap Menunggu HOD.
  * Tidak dipanggil DatabaseSeeder. Jalankan: php artisan db:seed --class=PomecYearSampleSeeder
  * Utilitas yang sudah punya data asli di suatu bulan dilewati, dan seeder ini aman dijalankan berulang.
@@ -115,7 +115,12 @@ class PomecYearSampleSeeder extends Seeder
         // Laporan HOD untuk tiap batch baru, lalu ditandai sudah disetujui (bulan-bulan ini sudah lewat).
         app(PomecExcelService::class)->syncReports();
         // Hanya bulan yang sudah lewat yang disetujui; bulan berjalan/masa depan tetap Menunggu HOD.
-        DepartmentReport::whereIn('pomec_import_id', $created)->with('pomecImport')->get()
+        // Termasuk laporan POMEC lain dari bulan lalu yang masih menunggu (mis. impor Oktober asli,
+        // contoh November), supaya dashboard GM (hanya data final) punya data sampai bulan lalu.
+        DepartmentReport::whereNotNull('pomec_import_id')
+            ->where(fn ($q) => $q->whereIn('pomec_import_id', $created)
+                ->orWhereIn('status', [DepartmentReport::STATUS_SUBMITTED, DepartmentReport::STATUS_IN_REVIEW]))
+            ->with('pomecImport')->get()
             ->filter(fn (DepartmentReport $report) => Carbon::parse("{$report->pomecImport->period_month}-01")->endOfMonth()->isPast())
             ->each(function (DepartmentReport $report) use ($hod, $gm): void {
                 // Alur lengkap: disetujui HOD sehari setelah dikirim, lalu disetujui GM (final) sehari kemudian.
