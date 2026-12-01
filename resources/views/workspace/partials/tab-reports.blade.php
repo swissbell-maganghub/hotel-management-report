@@ -1,7 +1,8 @@
 @php
     $isEn = $locale === 'en';
     $statusBadgeMap = [
-        'reviewed' => ['bg-emerald-50 text-emerald-700 border-emerald-200', 'REVIEWED'],
+        'approved' => ['bg-emerald-50 text-emerald-700 border-emerald-200', $isEn ? 'FINAL · GM APPROVED' : 'FINAL · DISETUJUI GM'],
+        'reviewed' => ['bg-cyan-50 text-teal border-cyan-200', $isEn ? 'HOD APPROVED · AWAITING GM' : 'DISETUJUI HOD · MENUNGGU GM'],
         'in_review' => ['bg-cyan-50 text-teal border-cyan-200', 'REVIEW'],
         'submitted' => ['bg-amber-50 text-amber-700 border-amber-200', 'SUBMITTED'],
         'returned' => ['bg-rose-50 text-crimson-dark border-rose-200', 'RETURNED / REVISION'],
@@ -26,18 +27,16 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="space-y-1 min-w-0">
                 @if ($multiDept)
-                    <button type="button" id="reports-back-btn" onclick="selectReportDepartment('')" class="{{ $showOverview ? 'hidden' : '' }} text-xs font-semibold text-teal hover:underline cursor-pointer">
-                        &larr; {{ $isEn ? 'All departments' : 'Semua departemen' }}
-                    </button>
+                    {{-- Breadcrumb: posisi + jalan kembali ke ringkasan; disembunyikan di ringkasan itu sendiri. --}}
+                    <nav id="reports-back-btn" aria-label="Breadcrumb" class="{{ $showOverview ? 'hidden' : '' }} flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                        <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
+                        <span aria-hidden="true">&rsaquo;</span>
+                        <span id="reports-crumb-dept" aria-current="page" class="font-semibold text-navy">{{ $currentDeptObj?->localizedName($locale) }}</span>
+                    </nav>
                 @endif
-                <div class="flex flex-wrap items-center gap-2">
-                    <span id="reports-active-dept-badge" class="px-2 py-0.5 rounded-md bg-navy/8 text-navy font-mono-num text-[10px] font-bold uppercase tracking-wider">
-                        {{ $currentDeptObj ? $currentDeptObj->code : ($showDeptFilter ? ($isEn ? 'ALL DEPTS' : 'SEMUA DEPT') : ($submenuDepts->first()?->code ?? 'DEPT')) }}
-                    </span>
-                    <h2 id="reports-active-dept-title" class="text-base font-heading font-extrabold text-navy truncate">
-                        {{ $currentDeptObj ? $currentDeptObj->localizedName($locale) : ($showDeptFilter ? ($isEn ? 'Department Overview' : 'Ringkasan Departemen') : ($submenuDepts->first()?->localizedName($locale) ?? ($isEn ? 'Department Reports' : 'Laporan Departemen'))) }}
-                    </h2>
-                </div>
+                <h2 id="reports-active-dept-title" class="text-base font-heading font-extrabold text-navy truncate">
+                    {{ $currentDeptObj ? $currentDeptObj->localizedName($locale) : ($showDeptFilter ? ($isEn ? 'Department Overview' : 'Ringkasan Departemen') : ($submenuDepts->first()?->localizedName($locale) ?? ($isEn ? 'Department Reports' : 'Laporan Departemen'))) }}
+                </h2>
                 <p id="reports-active-dept-subtitle" class="text-xs text-slate-500 truncate">
                     {{ $currentDeptObj
                         ? ($currentDeptObj->description ?: ($isEn ? 'Focused report workspace & approval queue for this department.' : 'Ruang laporan, analitik, dan histori khusus departemen ini.'))
@@ -113,7 +112,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-slate-100">
             <div class="flex flex-wrap items-center gap-1.5" id="report-status-pills">
                 <span class="text-[11px] font-semibold text-slate-400 mr-1">Status:</span>
-                @foreach (['all' => ($isEn ? 'All' : 'Semua'), 'draft' => 'Draft', 'submitted' => 'Submitted', 'in_review' => 'Review', 'returned' => 'Returned', 'reviewed' => 'Reviewed'] as $stKey => $stLabel)
+                @foreach (['all' => ($isEn ? 'All' : 'Semua'), 'draft' => 'Draft', 'submitted' => 'Submitted', 'in_review' => 'Review', 'returned' => 'Returned', 'reviewed' => ($isEn ? 'Awaiting GM' : 'Menunggu GM'), 'approved' => 'Final'] as $stKey => $stLabel)
                     <button type="button" data-status="{{ $stKey }}"
                         class="report-status-btn px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer {{ $stKey === 'all' ? 'bg-navy text-white border-navy' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100' }}">
                         {{ $stLabel }}
@@ -292,8 +291,8 @@
                                 <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border {{ $badgeCls }}">
                                     {{ $badgeLabel }}
                                 </span>
-                                @if ($rpt->status === 'reviewed')
-                                    <div class="text-[10px] text-emerald-700 font-medium mt-0.5">Available for monitoring</div>
+                                @if ($rpt->status === 'approved')
+                                    <div class="text-[10px] text-emerald-700 font-medium mt-0.5">{{ $isEn ? 'Stored as final report' : 'Tersimpan sebagai laporan final' }}</div>
                                 @endif
                             </td>
                             <td class="py-4 px-5 align-middle text-right whitespace-nowrap">
@@ -365,7 +364,9 @@
                     <option value="submitted">Submitted</option>
                     <option value="in_review">Review</option>
                     <option value="returned">Returned / Revision</option>
-                    <option value="reviewed">Reviewed</option>
+                    <option value="reviewed">{{ $isEn ? 'Approved by HOD' : 'Disetujui HOD' }}</option>
+                    <option value="approved">{{ $isEn ? 'Approved by GM (final)' : 'Disetujui GM (final)' }}</option>
+                    <option value="returned_by_gm">{{ $isEn ? 'Rejected by GM' : 'Ditolak GM' }}</option>
                     <option value="updated">Updated</option>
                 </select>
                 <span class="font-mono-num text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-navy" id="report-history-count">
@@ -389,8 +390,9 @@
                     @forelse ($reportHistories ?? [] as $hist)
                         @php
                             $actionCls = match($hist->action) {
-                                'reviewed' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
-                                'returned' => 'bg-rose-50 text-crimson-dark border-rose-200',
+                                'approved' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                                'reviewed' => 'bg-cyan-50 text-teal border-cyan-200',
+                                'returned', 'returned_by_gm' => 'bg-rose-50 text-crimson-dark border-rose-200',
                                 'submitted' => 'bg-amber-50 text-amber-800 border-amber-200',
                                 default => 'bg-slate-100 text-slate-700 border-slate-200',
                             };

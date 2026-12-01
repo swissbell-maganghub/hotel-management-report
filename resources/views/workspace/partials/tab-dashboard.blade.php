@@ -3,10 +3,11 @@
     $witaNow = now()->timezone('Asia/Makassar');
     $statusBadgeMap = [
         'draft' => ['bg-slate-100 text-slate-700 border-slate-200', 'Draft'],
-        'submitted' => ['bg-amber-50 text-amber-800 border-amber-200', 'Submitted'],
-        'in_review' => ['bg-cyan-50 text-teal border-cyan-200', 'Review HOD'],
-        'returned' => ['bg-rose-50 text-crimson-dark border-rose-200', 'Returned / Revision'],
-        'reviewed' => ['bg-emerald-50 text-emerald-700 border-emerald-200', 'Reviewed'],
+        'submitted' => ['bg-amber-50 text-amber-800 border-amber-200', $isEn ? 'Awaiting HOD' : 'Menunggu HOD'],
+        'in_review' => ['bg-cyan-50 text-teal border-cyan-200', $isEn ? 'HOD reviewing' : 'Diperiksa HOD'],
+        'returned' => ['bg-rose-50 text-crimson-dark border-rose-200', $isEn ? 'Returned' : 'Dikembalikan'],
+        'reviewed' => ['bg-cyan-50 text-teal border-cyan-200', $isEn ? 'Awaiting GM' : 'Menunggu GM'],
+        'approved' => ['bg-emerald-50 text-emerald-700 border-emerald-200', 'Final'],
     ];
 @endphp
 
@@ -228,191 +229,170 @@
     @include('workspace.partials.executive-view')
 @else
     @php
-        $dailyCount = $reports->where('period_type', 'daily')->count();
-        $weeklyCount = $reports->where('period_type', 'weekly')->count();
-        $monthlyCount = $reports->where('period_type', 'monthly')->count();
-        $latestExportable = $reports->first();
+        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+        $isStaff = ! $user->canReviewReports();
+        $countOf = fn (array $statuses) => $reports->whereIn('status', $statuses)->count();
+        // Alur laporan: tahap, status yang dihitung, siapa yang bertindak, warna, dan apakah ini giliran pengguna ini.
+        $flow = [
+            ['draft', ['draft'], 'Draft', $isEn ? 'Staff' : 'Staf', 'slate', $isStaff],
+            ['submitted', ['submitted', 'in_review'], $isEn ? 'Awaiting HOD' : 'Menunggu HOD', 'HOD', 'amber', ! $isStaff],
+            ['reviewed', ['reviewed'], $isEn ? 'Awaiting GM' : 'Menunggu GM', 'GM', 'cyan', false],
+            ['approved', ['approved'], 'Final', $isEn ? 'Stored' : 'Tersimpan', 'emerald', false],
+        ];
+        $returnedTotal = $countOf(['returned']);
+        $tone = [
+            'slate' => ['bg-slate-50 border-slate-200', 'text-slate-700', 'ring-slate-400'],
+            'amber' => ['bg-amber-50/70 border-amber-200', 'text-amber-700', 'ring-amber-400'],
+            'cyan' => ['bg-cyan-50/70 border-cyan-200', 'text-teal', 'ring-cyan-400'],
+            'emerald' => ['bg-emerald-50/70 border-emerald-200', 'text-emerald-700', 'ring-emerald-400'],
+        ];
     @endphp
     <!-- Operational Dashboard (HOD & Staff) -->
     <div class="space-y-5">
-        <!-- Quick Workspace Bar: Period Summary & Shortcuts (Input, Review, History, Export) -->
-        <section class="bg-white border border-slate-200/80 rounded-2xl px-5 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div class="space-y-2">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-2.5 py-0.5 rounded-full {{ $user->isHod() ? 'bg-navy text-white' : 'bg-teal text-white' }} text-[10px] font-mono-num font-bold tracking-wider uppercase">
-                        {{ $user->roleLabel($locale) }}
-                    </span>
-                    <span class="text-xs font-medium text-slate-500">{{ $user->scopeLabel($locale) }}</span>
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span class="text-slate-400 mr-0.5">{{ $isEn ? 'By period:' : 'Ringkasan periode:' }}</span>
-                    <button type="button" onclick="jumpToReportsPreset({ period: 'daily' })" class="px-2.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-teal text-slate-700 font-mono-num font-semibold transition cursor-pointer">
-                        {{ $isEn ? 'Daily' : 'Harian' }}: {{ $dailyCount }}
-                    </button>
-                    <button type="button" onclick="jumpToReportsPreset({ period: 'weekly' })" class="px-2.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-teal text-slate-700 font-mono-num font-semibold transition cursor-pointer">
-                        {{ $isEn ? 'Weekly' : 'Mingguan' }}: {{ $weeklyCount }}
-                    </button>
-                    <button type="button" onclick="jumpToReportsPreset({ period: 'monthly' })" class="px-2.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-teal text-slate-700 font-mono-num font-semibold transition cursor-pointer">
-                        {{ $isEn ? 'Monthly' : 'Bulanan' }}: {{ $monthlyCount }}
-                    </button>
-                </div>
+        <!-- Header: peran dan tindakan utama -->
+        <section class="{{ $card }} px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full {{ $user->isHod() ? 'bg-navy text-white' : 'bg-teal text-white' }} text-[10px] font-mono-num font-bold tracking-wider uppercase">
+                    {{ $user->roleLabel($locale) }}
+                </span>
+                <span class="text-sm font-heading font-bold text-navy">{{ $user->scopeLabel($locale) }}</span>
             </div>
-
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-                @if ($user->canCreateReports())
+                @if ($user->canCreateReports() && config('hotel.manual_reports'))
                     <button type="button" onclick="openReportEditor()" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
                         + {{ $isEn ? 'Create Report' : 'Input Laporan' }}
                     </button>
                 @endif
+                @if ($canPomec && $pomecInputOnly)
+                    <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                        + {{ $isEn ? 'Input Data' : 'Input Data' }}
+                    </button>
+                @endif
                 @if ($user->canReviewReports())
-                    <button type="button" onclick="jumpToReportsPreset({ status: 'submitted' })" class="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
-                        {{ $isEn ? 'Review Queue' : 'Antrian Review' }} ({{ $pendingReviewCount }})
+                    <button type="button" onclick="openStatusList('submitted')" class="px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
+                        {{ $isEn ? 'Review Queue' : 'Antrean Review' }} ({{ $pendingReviewCount }})
                     </button>
                 @endif
                 <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     {{ $isEn ? 'History' : 'Histori' }}
                 </button>
-                @if ($latestExportable)
-                    <a href="/reports/{{ $latestExportable->id }}/export/pdf" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 text-crimson-dark text-xs font-semibold transition">
-                        {{ $isEn ? 'Export PDF' : 'Ekspor PDF' }}
-                    </a>
-                @endif
+            </div>
+        </section>
+
+        <!-- Alur laporan: Draft → HOD → GM → Final -->
+        <section class="{{ $card }} p-5 space-y-3">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Report Flow' : 'Alur Laporan' }}</h2>
+                <p class="text-[11px] text-slate-500">{{ $isEn ? 'Click a stage to open its reports.' : 'Klik tahap untuk membuka daftar laporannya.' }}</p>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-[repeat(4,minmax(0,1fr))_auto_minmax(0,1fr)] items-stretch gap-2">
+                @foreach ($flow as $i => [$key, $statuses, $label, $actor, $color, $mine])
+                    @php [$bg, $text, $ring] = $tone[$color]; $n = $countOf($statuses); @endphp
+                    <button type="button" onclick="openStatusList('{{ $key }}')"
+                        class="relative text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer {{ $bg }} {{ $mine && $n > 0 ? 'ring-2 '.$ring : '' }}">
+                        <span class="block text-2xl font-heading font-extrabold font-mono-num {{ $text }}">{{ $n }}</span>
+                        <span class="block text-xs font-semibold text-navy">{{ $label }}</span>
+                        <span class="block text-[10px] text-slate-500">{{ $actor }}</span>
+                        @if ($i < count($flow) - 1)
+                            <span class="hidden md:block absolute -right-2 top-1/2 -translate-y-1/2 z-10 text-slate-300 text-base leading-none" aria-hidden="true">&rsaquo;</span>
+                        @endif
+                    </button>
+                @endforeach
+                <span class="hidden md:block w-px bg-slate-200 mx-1" aria-hidden="true"></span>
+                <button type="button" onclick="openStatusList('returned')"
+                    class="col-span-2 md:col-span-1 text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer bg-rose-50/70 border-rose-200 {{ $isStaff && $returnedTotal > 0 ? 'ring-2 ring-rose-400' : '' }}">
+                    <span class="block text-2xl font-heading font-extrabold font-mono-num text-crimson">{{ $returnedTotal }}</span>
+                    <span class="block text-xs font-semibold text-navy">{{ $isEn ? 'Returned' : 'Dikembalikan' }}</span>
+                    <span class="block text-[10px] text-slate-500">{{ $isEn ? 'Staff revises' : 'Staf merevisi' }}</span>
+                </button>
             </div>
         </section>
 
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <!-- Recent Reports Snapshot -->
-        <div class="lg:col-span-8 bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
-            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-                <div>
-                    <h2 class="text-sm font-heading font-bold text-navy">
-                        {{ $isEn ? 'Recent Departmental Reports' : 'Laporan Departemen Terbaru' }}
-                    </h2>
-                    <p class="text-xs text-slate-500">
-                        {{ $isEn ? 'Department operational reports • Timezone: Makassar (WITA)' : 'Laporan operasional departemen • Zona Waktu Makassar (WITA)' }}
-                    </p>
-                </div>
-                <button type="button" onclick="switchWorkspaceTab('reports')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">
-                    {{ $isEn ? 'View All' : 'Lihat Semua' }} &rarr;
-                </button>
-            </div>
-
-            <div class="overflow-x-auto">
-                <table class="w-full min-w-[720px] text-left border-collapse text-xs sm:text-sm">
-                    <thead class="bg-slate-50/80 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
-                        <tr>
-                            <th class="py-3.5 px-5 font-semibold">{{ $isEn ? 'Report & Template' : 'Laporan & Template' }}</th>
-                            <th class="py-3.5 px-5 font-semibold">{{ $isEn ? 'Dept' : 'Dept.' }}</th>
-                            <th class="py-3.5 px-5 font-semibold">{{ $isEn ? 'Period & Time (WITA)' : 'Periode & Waktu (WITA)' }}</th>
-                            <th class="py-3.5 px-5 font-semibold">Status</th>
-                            <th class="py-3.5 px-5 font-semibold text-right">{{ $isEn ? 'Action' : 'Aksi' }}</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        @forelse ($reports->take(6) as $rpt)
-                            @php
-                                [$cls, $lbl] = $statusBadgeMap[$rpt->status] ?? ['bg-slate-100 text-slate-700 border-slate-200', $rpt->status];
-                                $rptTs = ($rpt->reviewed_at ?? $rpt->submitted_at ?? $rpt->updated_at)?->copy()->timezone('Asia/Makassar');
-                            @endphp
-                            <tr class="hover:bg-slate-50/70 transition">
-                                <td class="py-3.5 px-5">
-                                    <div class="font-semibold text-navy">{{ $rpt->title }}</div>
-                                    <div class="text-xs font-mono-num text-slate-500 mt-0.5">{{ $rpt->report_code }} &bull; {{ $rpt->template?->code }}</div>
-                                </td>
-                                <td class="py-3.5 px-5 whitespace-nowrap">
-                                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono-num text-xs font-semibold">
-                                        {{ $rpt->department?->code }}
-                                    </span>
-                                </td>
-                                <td class="py-3.5 px-5 whitespace-nowrap text-xs font-mono-num text-slate-600">
-                                    <div>{{ $rpt->period_date->format('d M Y') }}</div>
-                                    <div class="text-[10px] text-slate-400 mt-0.5">
-                                        {{ $rptTs ? $rptTs->format('H:i:s').' WITA' : '-' }}
-                                    </div>
-                                </td>
-                                <td class="py-3.5 px-5 whitespace-nowrap">
-                                    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border {{ $cls }}">
-                                        {{ $lbl }}
-                                    </span>
-                                </td>
-                                <td class="py-3.5 px-5 text-right whitespace-nowrap">
-                                    <button type="button" onclick="openReportDetail({{ $rpt->id }})" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-navy hover:text-white text-navy transition cursor-pointer">
-                                        {{ $user->canReviewReports() && in_array($rpt->status, ['submitted', 'in_review'], true) ? ($isEn ? 'Review' : 'Periksa') : ($isEn ? 'Detail' : 'Detail') }}
-                                    </button>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="5" class="py-10 text-center text-slate-400 text-xs">
-                                    {{ $isEn ? 'No departmental reports recorded yet.' : 'Belum ada laporan departemen tercatat.' }}
-                                </td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- Department Templates & Operational Snapshot -->
-        <div class="lg:col-span-4 space-y-5">
-            @if (config('hotel.manual_reports') && $templates->isNotEmpty())
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
-                <div class="flex items-center justify-between">
-                    <h3 class="text-sm font-heading font-bold text-navy">
-                        {{ $isEn ? 'Department Table Templates' : 'Template Tabel Departemen' }}
-                    </h3>
-                    <span class="font-mono-num text-xs font-semibold text-teal">{{ $templates->count() }}</span>
-                </div>
-                <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
-                    @foreach ($templates as $tpl)
-                        @if ($user->canCreateReports())
-                            <button type="button" onclick="openReportEditor(null, {{ $tpl->id }})" class="w-full text-left p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-white hover:border-teal/40 transition cursor-pointer group">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="text-xs font-bold text-navy group-hover:text-teal transition">{{ $tpl->localizedName($locale) }}</span>
-                                    <span class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-navy/10 text-navy font-semibold">{{ $tpl->department?->code }}</span>
-                                </div>
-                                <p class="text-[11px] text-slate-500 mt-1 line-clamp-2">{{ $tpl->localizedDescription($locale) }}</p>
-                            </button>
-                        @else
-                            <div class="p-3 rounded-xl border border-slate-100 bg-slate-50/70">
-                                <div class="flex items-center justify-between gap-2">
-                                    <span class="text-xs font-bold text-navy">{{ $tpl->localizedName($locale) }}</span>
-                                    <span class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-navy/10 text-navy font-semibold">{{ $tpl->department?->code }}</span>
-                                </div>
-                                <p class="text-[11px] text-slate-500 mt-1 line-clamp-2">{{ $tpl->localizedDescription($locale) }}</p>
-                            </div>
-                        @endif
-                    @endforeach
-                </div>
-            </div>
-            @endif
-
             @if ($canPomec)
-                <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
-                    <div class="flex items-center justify-between">
-                        <h3 class="text-sm font-heading font-bold text-navy">
-                            {{ $isEn ? 'POMEC Control Summary' : 'Ringkasan POMEC Control' }}
-                        </h3>
-                        <button type="button" onclick="switchWorkspaceTab('pomec')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">
-                            {{ $isEn ? 'Open' : 'Buka' }} &rarr;
-                        </button>
-                    </div>
-                    <div class="grid grid-cols-2 gap-2.5 text-xs">
-                        <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200/70">
-                            <div class="text-slate-500 text-[11px]">LWBP</div>
-                            <div class="font-heading font-bold font-mono-num text-navy text-sm mt-0.5">{{ number_format($electricityLwbp, 0, ',', '.') }} kWh</div>
+                <!-- Kalender kelengkapan input POMEC (diisi workspace.js) -->
+                <section id="dash-calendar" class="lg:col-span-7 {{ $card }} p-5 space-y-3 min-w-0">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Input Completeness' : 'Kelengkapan Input' }}</h2>
+                            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Daily readings per utility. Click a day to open it in POMEC.' : 'Pembacaan harian per utilitas. Klik tanggal untuk membukanya di POMEC.' }}</p>
                         </div>
-                        <div class="p-3 rounded-xl bg-rose-50/70 border border-rose-200/70">
-                            <div class="text-slate-500 text-[11px]">WBP</div>
-                            <div class="font-heading font-bold font-mono-num text-crimson-dark text-sm mt-0.5">{{ number_format($electricityWbp, 0, ',', '.') }} kWh</div>
+                        <div class="inline-flex items-center gap-1">
+                            <button type="button" data-dash-cal="-1" aria-label="{{ $isEn ? 'Previous month' : 'Bulan sebelumnya' }}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 text-navy cursor-pointer disabled:opacity-30 disabled:cursor-default">&lsaquo;</button>
+                            <span id="dash-cal-month" class="min-w-28 text-center text-xs font-semibold text-navy"></span>
+                            <button type="button" data-dash-cal="1" aria-label="{{ $isEn ? 'Next month' : 'Bulan berikutnya' }}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 text-navy cursor-pointer disabled:opacity-30 disabled:cursor-default">&rsaquo;</button>
                         </div>
                     </div>
-                    <div class="text-[11px] text-slate-500 font-mono-num">
-                        {{ $isEn ? 'Committed batches:' : 'Batch terimpor:' }} {{ $pomecImports->count() }} &bull; SHA-256 Protected
+                    <div class="overflow-x-auto">
+                        <div id="dash-cal-grid" class="min-w-[520px] grid gap-[2px] text-[10px]"></div>
                     </div>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] bg-emerald-500"></span>{{ $isEn ? 'Filled' : 'Terisi' }}</span>
+                        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] border border-rose-300 bg-rose-50"></span>{{ $isEn ? 'Not filled yet' : 'Belum diisi' }}</span>
+                        <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] bg-slate-100"></span>{{ $isEn ? 'Upcoming' : 'Belum waktunya' }}</span>
+                    </div>
+                    <div id="dash-cal-summary" class="pt-3 border-t border-slate-100 space-y-1.5 text-xs"></div>
+                </section>
+            @endif
+
+            <!-- Laporan terbaru: daftar ringkas -->
+            <section class="{{ $canPomec ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
+                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+                    <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Recent Reports' : 'Laporan Terbaru' }}</h2>
+                    <button type="button" onclick="switchWorkspaceTab('reports')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">
+                        {{ $isEn ? 'View All' : 'Lihat Semua' }} &rarr;
+                    </button>
                 </div>
+                <ul class="divide-y divide-slate-100">
+                    @forelse ($reports->take(6) as $rpt)
+                        @php [$cls, $lbl] = $statusBadgeMap[$rpt->status] ?? ['bg-slate-100 text-slate-700 border-slate-200', $rpt->status]; @endphp
+                        <li>
+                            <button type="button" onclick="openReportDetail({{ $rpt->id }})" class="w-full flex items-center gap-3 px-5 py-3 text-left hover:bg-slate-50/70 transition cursor-pointer">
+                                <span class="min-w-0 grow">
+                                    <span class="block text-xs font-semibold text-navy truncate" title="{{ $rpt->title }}">{{ $rpt->title }}</span>
+                                    <span class="block text-[11px] font-mono-num text-slate-500 truncate">{{ $rpt->report_code }} · {{ $rpt->period_date->locale($locale)->translatedFormat('d M Y') }}</span>
+                                </span>
+                                <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap {{ $cls }}">{{ $lbl }}</span>
+                            </button>
+                        </li>
+                    @empty
+                        <li class="py-10 text-center text-slate-400 text-xs">{{ $isEn ? 'No departmental reports recorded yet.' : 'Belum ada laporan departemen tercatat.' }}</li>
+                    @endforelse
+                </ul>
+            </section>
+
+            @if ($canPomec && ! $pomecInputOnly)
+                <!-- Tren biaya utilitas harian (HOD; staf tidak melihat biaya) -->
+                <section class="lg:col-span-7 {{ $card }} p-5 space-y-3 min-w-0">
+                    <div class="flex flex-wrap items-baseline justify-between gap-2">
+                        <div>
+                            <h2 id="dash-trend-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Utility Cost' : 'Biaya Utilitas' }}</h2>
+                            <p id="dash-trend-note" class="text-[11px] text-slate-500"></p>
+                        </div>
+                        <button type="button" onclick="switchWorkspaceTab('pomec')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">POMEC &rarr;</button>
+                    </div>
+                    <div class="relative h-64 w-full">
+                        <canvas id="dash-pomec-trend-chart" role="img"></canvas>
+                    </div>
+                </section>
+
+                <section class="lg:col-span-5 {{ $card }} p-5 space-y-3">
+                    <h2 id="dash-pomec-title" class="text-sm font-heading font-bold text-navy">POMEC Control</h2>
+                    {{-- Diisi workspace.js: biaya utilitas lalu pemakaian per utilitas, sama seperti ringkasan POMEC. --}}
+                    <div>
+                        <div class="text-[11px] text-slate-500">{{ $isEn ? 'Utility cost' : 'Biaya utilitas' }}</div>
+                        <div id="dash-pomec-cost" class="text-lg font-heading font-extrabold font-mono-num text-navy">-</div>
+                        <div class="flex flex-wrap gap-x-2 text-[11px]">
+                            <span id="dash-pomec-note" class="text-slate-500"></span>
+                            <span id="dash-pomec-trend"></span>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="text-[11px] text-slate-500 pb-1">{{ $isEn ? 'Consumption' : 'Pemakaian' }}</div>
+                        <ul id="dash-pomec-usage" class="divide-y divide-slate-100 text-xs"></ul>
+                    </div>
+                </section>
             @endif
         </div>
-    </div>
     </div>
 @endif

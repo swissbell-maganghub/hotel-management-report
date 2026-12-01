@@ -12,6 +12,7 @@ use App\Models\ReportTemplate;
 use App\Models\User;
 use App\Support\ExcelCell;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -39,7 +40,7 @@ class PomecExcelService
     private const REPORT_COLUMNS = [
         'electricity' => ['date', 'meter', 'lwbp', 'wbp', 'usage', 'cost'],
         'water' => ['date', 'meter', 'usage', 'cost'],
-        'gas' => ['date', 'usage', 'notes'],
+        'gas' => ['date', 'usage', 'received', 'full', 'empty', 'notes'],
         'solar' => ['date', 'usage', 'notes'],
     ];
 
@@ -52,9 +53,11 @@ class PomecExcelService
 
         $rawRows = [];
         $errors = [];
+        $ppjRate = null;
 
         try {
             $workbook = IOFactory::load($realPath);
+            $ppjRate = $utilityType === 'electricity' ? $this->readPpjRate($workbook) : null;
             $rawRows = match ($utilityType) {
                 'electricity' => $this->readElectricity($workbook, $periodMonth),
                 'water' => $this->readWater($workbook, $periodMonth),
@@ -96,10 +99,14 @@ class PomecExcelService
                 // Tanggal lama dilewati. Kalau angkanya berubah, hanya diberi peringatan: data tersimpan tidak ditimpa.
                 $same = $row['usage'] !== null && abs((float) $existing->total_usage - $row['usage']) < 0.01
                     && (! $hasCost || ($row['cost'] !== null && abs((float) $existing->cost - $row['cost']) < 0.01));
-                $status = $same ? 'existing' : 'changed';
-                if (! $same) {
-                    $rowErrors[] = 'Berbeda dengan yang tersimpan ('.$this->qty($existing->total_usage).' di batch '.$existing->import?->batch_code
-                        .'); tidak ditimpa. Untuk koreksi, minta HOD mengembalikan (Return) laporannya lalu unggah ulang dari laporan itu';
+                // Stok yang belum pernah tersimpan (data lama) tidak dihitung berbeda.
+                $sameStock = collect(PomecRecord::GAS_STOCK)
+                    ->every(fn (string $key) => $existing->{$key} === null || $existing->{$key} === ($row[$key] ?? null));
+                $status = $same && $sameStock ? 'existing' : 'changed';
+                if ($status === 'changed') {
+                    $differs = $same ? 'stok atau gas masuk' : $this->qty($existing->total_usage);
+                    $rowErrors[] = "Berbeda dengan yang tersimpan ({$differs} di batch {$existing->import?->batch_code})"
+                        .'; tidak ditimpa. Untuk koreksi, minta HOD mengembalikan (Return) laporannya lalu unggah ulang dari laporan itu';
                 }
             } else {
                 if ($row['usage'] === null) {
@@ -136,8 +143,11 @@ class PomecExcelService
                 'water_m3' => $utilityType === 'water' ? $row['usage'] : null,
                 'total_usage' => $row['usage'] ?? 0,
                 'cost' => $row['cost'] ?? null,
+                'lwbp_cost' => $row['lwbp_cost'] ?? null,
+                'wbp_cost' => $row['wbp_cost'] ?? null,
                 'transaction_hash' => $txHash,
                 'notes' => mb_substr($row['notes'] ?? '', 0, 255),
+                ...collect(PomecRecord::GAS_STOCK)->mapWithKeys(fn (string $key) => [$key => $row[$key] ?? null])->all(),
                 'status' => $status,
                 'errors' => $rowErrors,
             ];
@@ -162,6 +172,7 @@ class PomecExcelService
         return [
             'original_filename' => $file->getClientOriginalName(),
             'temp_path' => $tempPath,
+            'ppj_rate' => $ppjRate,
             'file_hash' => $fileHash,
             'utility_type' => $utilityType,
             'period_month' => $periodMonth,
@@ -179,6 +190,40 @@ class PomecExcelService
             'total_cost' => $hasCost ? round($totalCost, 2) : null,
             'errors' => $errors,
         ];
+    }
+
+    /**
+     * Tarif PPJ dari blok ringkasan file PLN: baris berlabel "ppj 10%" dengan rumus "=D48*10%".
+     * Angka di rumus dipakai lebih dulu (itu yang benar-benar dihitung Excel); kalau tidak ada, dari labelnya.
+     * Null kalau file tidak memuat baris PPJ.
+     */
+    private function readPpjRate(Spreadsheet $workbook): ?float
+    {
+        foreach (['Electric consumtion Gedung', 'Electric consumtion Laundry'] as $sheetName) {
+            $sheet = $workbook->getSheetByName($sheetName);
+            if (! $sheet) {
+                continue;
+            }
+            for ($r = 1; $r <= $sheet->getHighestDataRow(); $r++) {
+                foreach (range('A', 'F') as $col) {
+                    $label = (string) $sheet->getCell($col.$r)->getValue();
+                    if (! preg_match('/^\s*ppj\b/i', $label)) {
+                        continue;
+                    }
+                    foreach (range('A', 'K') as $valueCol) {
+                        $formula = (string) $sheet->getCell($valueCol.$r)->getValue();
+                        if (preg_match('/\*\s*([\d.,]+)\s*%/', $formula, $m)) {
+                            return round((float) str_replace(',', '.', $m[1]) / 100, 4);
+                        }
+                    }
+                    if (preg_match('/([\d.,]+)\s*%/', $label, $m)) {
+                        return round((float) str_replace(',', '.', $m[1]) / 100, 4);
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     private function readElectricity(Spreadsheet $workbook, string $period): array
@@ -205,6 +250,9 @@ class PomecExcelService
                     'wbp' => $wbp,
                     'usage' => $lwbp === null || $wbp === null ? null : round($lwbp + $wbp, 2),
                     'cost' => $this->number($sheet, "J{$r}"),
+                    // Biaya per tarif: kolom Rp tepat di kanan kolom kWh-nya (D->E, H->I).
+                    'lwbp_cost' => $this->number($sheet, chr(ord($lwbpCol) + 1).$r),
+                    'wbp_cost' => $this->number($sheet, chr(ord($wbpCol) + 1).$r),
                 ];
             }
         }
@@ -253,8 +301,9 @@ class PomecExcelService
         }
 
         $days = [];
-        // Dua blok berdampingan: kolom hari, jam, jumlah tabung terpasang, pemakaian, catatan.
-        foreach ([['A', 'B', 'F', 'J', 'K'], ['M', 'N', 'R', 'V', 'W']] as [$dayCol, $timeCol, $installedCol, $usageCol, $noteCol]) {
+        // Dua blok berdampingan: hari, jam, tabung terpasang, penuh, kosong, pemakaian, catatan.
+        $blocks = [['A', 'B', 'F', 'G', 'H', 'J', 'K'], ['M', 'N', 'R', 'S', 'T', 'V', 'W']];
+        foreach ($blocks as [$dayCol, $timeCol, $installedCol, $fullCol, $emptyCol, $usageCol, $noteCol]) {
             $day = null;
             for ($r = 6; $r <= $sheet->getHighestDataRow(); $r++) {
                 $day = $this->number($sheet, $dayCol.$r) ?? $day;
@@ -267,7 +316,16 @@ class PomecExcelService
                 }
 
                 $date = sprintf('%s-%02d', $period, $day);
-                $days[$date] ??= ['date' => $date, 'meter' => 'Gas LPG Dapur', 'usage' => 0.0, 'notes' => ''];
+                $days[$date] ??= ['date' => $date, 'meter' => 'Gas LPG Dapur', 'usage' => 0.0, 'notes' => '',
+                    'qty_received' => 0, 'stock_full' => null, 'stock_empty' => null, 'stock_installed' => null];
+
+                // Stok akhir hari = isian shift terakhir yang terisi.
+                foreach (['stock_installed' => $installedCol, 'stock_full' => $fullCol, 'stock_empty' => $emptyCol] as $key => $col) {
+                    $stock = $this->number($sheet, $col.$r);
+                    if ($stock !== null) {
+                        $days[$date][$key] = (int) $stock;
+                    }
+                }
 
                 if (! $this->isEmpty($usage)) {
                     $days[$date]['usage'] = is_numeric($usage) && $days[$date]['usage'] !== null
@@ -277,6 +335,10 @@ class PomecExcelService
                 $note = trim((string) $this->value($sheet, $noteCol.$r));
                 if ($note !== '') {
                     $days[$date]['notes'] = ltrim($days[$date]['notes'].'; '.$note, '; ');
+                }
+                // Jumlah tabung yang datang hanya tertulis di catatan, mis. "Gas Masuk 16 Tbg".
+                if (preg_match('/masuk\s+(\d+)/i', $note, $in)) {
+                    $days[$date]['qty_received'] += (int) $in[1];
                 }
             }
         }
@@ -425,6 +487,7 @@ class PomecExcelService
                 'total_rows' => count($validRows),
                 'total_usage' => $preview['total_usage'],
                 'total_cost' => $preview['total_cost'],
+                'ppj_rate' => $preview['ppj_rate'] ?? null,
                 'status' => 'committed',
                 'uploaded_by' => $user->id,
                 'committed_at' => now(),
@@ -447,8 +510,11 @@ class PomecExcelService
                     'water_m3' => $row['water_m3'],
                     'total_usage' => $row['total_usage'],
                     'cost' => $row['cost'],
+                    'lwbp_cost' => $row['lwbp_cost'] ?? null,
+                    'wbp_cost' => $row['wbp_cost'] ?? null,
                     'transaction_hash' => $row['transaction_hash'],
                     'notes' => $row['notes'],
+                    ...Arr::only($row, PomecRecord::GAS_STOCK),
                 ]);
             }
 
@@ -490,6 +556,53 @@ class PomecExcelService
         return $import;
     }
 
+    /**
+     * Input manual satu baris tanpa Excel. Lewat jalur simpan yang sama dengan unggahan,
+     * jadi tetap dapat kode batch, audit log, dan laporan untuk persetujuan HOD.
+     */
+    public function manualEntry(array $data, User $user, string $intent = 'submit', ?DepartmentReport $replace = null): PomecImport
+    {
+        $type = $data['utility_type'];
+        // Revisi laporan yang dikembalikan: data batch lama boleh "bentrok" karena akan diganti.
+        $existing = PomecRecord::with('import:id,batch_code')
+            ->where('utility_type', $type)
+            ->when($replace?->pomec_import_id, fn ($q, $oldImportId) => $q->where('pomec_import_id', '!=', $oldImportId))
+            ->whereDate('reading_date', $data['reading_date'])
+            ->where('meter_name', $data['meter_name'])
+            ->first();
+        if ($existing) {
+            throw new \RuntimeException("{$data['meter_name']} tanggal {$data['reading_date']} sudah tersimpan di batch {$existing->import?->batch_code}. Untuk koreksi, minta HOD mengembalikan laporannya.");
+        }
+
+        $isElec = $type === 'electricity';
+        $usage = $isElec ? round((float) $data['lwbp_value'] + (float) $data['wbp_value'], 2) : (float) $data['total_usage'];
+        $cost = PomecRecord::TYPES[$type]['cost'] ? (float) $data['cost'] : null;
+
+        return $this->commitPreview([
+            'is_duplicate_file' => false,
+            'utility_type' => $type,
+            'period_month' => substr($data['reading_date'], 0, 7),
+            'original_filename' => 'Input manual',
+            // Tidak ada file: hash unik dari isi dan waktu input supaya kolom unik tetap terisi.
+            'file_hash' => hash('sha256', 'manual|'.json_encode($data).'|'.$user->id.'|'.microtime()),
+            'temp_path' => null,
+            'total_usage' => $usage,
+            'total_cost' => $cost,
+            'rows' => [[
+                'status' => 'valid',
+                'reading_date' => $data['reading_date'],
+                'meter_name' => $data['meter_name'],
+                'lwbp_value' => $isElec ? (float) $data['lwbp_value'] : null,
+                'wbp_value' => $isElec ? (float) $data['wbp_value'] : null,
+                'water_m3' => $type === 'water' ? $usage : null,
+                'total_usage' => $usage,
+                'cost' => $cost,
+                'transaction_hash' => hash('sha256', "{$type}|{$data['reading_date']}|{$data['meter_name']}"),
+                'notes' => mb_substr((string) ($data['notes'] ?? ''), 0, 255),
+            ]],
+        ], $user, $intent, $replace);
+    }
+
     /** Template laporan Engineering per utilitas (tidak muncul di form laporan manual). */
     public function reportTemplate(string $type): ReportTemplate
     {
@@ -502,6 +615,9 @@ class PomecExcelService
             'wbp' => ['key' => 'wbp_value', 'label' => 'WBP (kWh)', 'label_en' => 'WBP (kWh)', 'type' => 'number', 'sum' => true],
             'usage' => ['key' => 'total_usage', 'label' => "Pemakaian ({$unit})", 'label_en' => "Usage ({$unit})", 'type' => 'number', 'sum' => true],
             'cost' => ['key' => 'cost', 'label' => 'Biaya sebelum pajak (Rp)', 'label_en' => 'Cost before tax (IDR)', 'type' => 'currency', 'sum' => true],
+            'received' => ['key' => 'qty_received', 'label' => 'Gas Masuk', 'label_en' => 'Received', 'type' => 'number', 'sum' => true],
+            'full' => ['key' => 'stock_full', 'label' => 'Stok Penuh', 'label_en' => 'Full Stock', 'type' => 'number'],
+            'empty' => ['key' => 'stock_empty', 'label' => 'Stok Kosong', 'label_en' => 'Empty Stock', 'type' => 'number'],
             'notes' => ['key' => 'notes', 'label' => 'Catatan', 'label_en' => 'Notes', 'type' => 'text'],
         ];
 
@@ -526,6 +642,69 @@ class PomecExcelService
         }
 
         return $imports->count();
+    }
+
+    /** Melengkapi stok gas pada unggahan lama dari file asli yang tersimpan. Hasil: jumlah baris terisi. */
+    /** Isi biaya LWBP/WBP dan tarif PPJ listrik yang masih kosong dengan membaca ulang file PLN yang tersimpan. */
+    public function backfillElectricityCost(): int
+    {
+        $filled = 0;
+        $imports = PomecImport::where('utility_type', 'electricity')->whereNotNull('stored_path')
+            ->where(fn ($q) => $q->whereNull('ppj_rate')->orWhereHas('records', fn ($r) => $r->whereNull('lwbp_cost')))->get();
+
+        foreach ($imports as $import) {
+            if (! Storage::disk('local')->exists($import->stored_path)) {
+                continue;
+            }
+            $workbook = IOFactory::load(Storage::disk('local')->path($import->stored_path));
+            if ($import->ppj_rate === null) {
+                $import->update(['ppj_rate' => $this->readPpjRate($workbook)]);
+            }
+            $rows = collect($this->readElectricity($workbook, $import->period_month))->keyBy(fn (array $row) => "{$row['date']}|{$row['meter']}");
+
+            DB::transaction(function () use ($import, $rows, &$filled): void {
+                foreach ($import->records()->whereNull('lwbp_cost')->get() as $record) {
+                    $row = $rows["{$record->reading_date->toDateString()}|{$record->meter_name}"] ?? null;
+                    if ($row && $row['lwbp_cost'] !== null) {
+                        $record->update(Arr::only($row, ['lwbp_cost', 'wbp_cost']));
+                        $filled++;
+                    }
+                }
+            });
+        }
+
+        return $filled;
+    }
+
+    public function backfillGasStock(): int
+    {
+        $filled = 0;
+        $imports = PomecImport::with('report')->where('utility_type', 'gas')->whereNotNull('stored_path')
+            ->whereHas('records', fn ($q) => $q->whereNull('stock_full'))->get();
+
+        foreach ($imports as $import) {
+            if (! Storage::disk('local')->exists($import->stored_path)) {
+                continue;
+            }
+            $workbook = IOFactory::load(Storage::disk('local')->path($import->stored_path));
+            $days = collect($this->readGas($workbook, $import->period_month))->keyBy('date');
+
+            DB::transaction(function () use ($import, $days, &$filled): void {
+                foreach ($import->records()->whereNull('stock_full')->get() as $record) {
+                    $day = $days[$record->reading_date->toDateString()] ?? null;
+                    if ($day && $day['stock_full'] !== null) {
+                        $record->update(Arr::only($day, PomecRecord::GAS_STOCK));
+                        $filled++;
+                    }
+                }
+                if ($import->report) {
+                    $this->fillReport($import->report, $import);
+                    $import->report->save();
+                }
+            });
+        }
+
+        return $filled;
     }
 
     private function createReport(PomecImport $import, User $user, string $status, ?string $note = null): DepartmentReport
@@ -570,6 +749,7 @@ class PomecExcelService
         $days = $records->pluck('reading_date')->map->toDateString()->unique()->count();
         $usage = (float) $records->sum('total_usage');
         $cost = $records->whereNotNull('cost')->sum('cost');
+        $lastStock = $records->whereNotNull('stock_full')->last();
         $template = $this->reportTemplate($import->utility_type);
         $keys = array_column($template->columns_schema, 'key');
 
@@ -585,6 +765,7 @@ class PomecExcelService
             }])->all())->values()->all(),
             'summary_notes' => 'Total '.$this->qty($usage)." {$type['unit']}"
                 .($type['cost'] ? ' · Rp '.number_format((float) $cost, 0, ',', '.').' (sebelum pajak)' : '')
+                .($lastStock ? " · gas masuk {$records->sum('qty_received')} · stok penuh akhir {$lastStock->stock_full}" : '')
                 ." · {$days} hari · batch {$import->batch_code}.",
         ]);
     }
@@ -621,10 +802,31 @@ class PomecExcelService
         }
     }
 
-    public function exportExcel(string $utilityType, ?string $periodMonth = null): StreamedResponse
+    /** $utilityType 'all' = satu sheet per utilitas, dalam urutan PomecRecord::TYPES. */
+    public function exportExcel(string $utilityType, ?string $periodMonth = null, bool $reviewedOnly = false): StreamedResponse
+    {
+        $spreadsheet = new Spreadsheet;
+        $types = $utilityType === 'all' ? array_keys(PomecRecord::TYPES) : [$utilityType];
+        foreach ($types as $i => $type) {
+            $this->fillExportSheet($i ? $spreadsheet->createSheet() : $spreadsheet->getActiveSheet(), $type, $periodMonth, $reviewedOnly);
+        }
+        $spreadsheet->setActiveSheetIndex(0);
+
+        $filename = 'pomec_'.$utilityType.'_'.($periodMonth ?: 'all').'.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet): void {
+            $writer = new Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    private function fillExportSheet(Worksheet $sheet, string $utilityType, ?string $periodMonth, bool $reviewedOnly): void
     {
         $query = PomecRecord::with('import.uploader')
             ->where('utility_type', $utilityType)
+            ->when($reviewedOnly, fn ($q) => $q->whereHas('import.report', fn ($r) => $r->where('status', DepartmentReport::STATUS_APPROVED)))
             ->orderBy('reading_date')
             ->orderBy('meter_name');
 
@@ -634,9 +836,8 @@ class PomecExcelService
 
         $type = PomecRecord::TYPES[$utilityType];
         $isElec = $utilityType === 'electricity';
+        $isGas = $utilityType === 'gas';
 
-        $spreadsheet = new Spreadsheet;
-        $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('POMEC '.ucfirst($utilityType));
 
         $sheet->setCellValue('A1', 'SWISS-BELHOTEL WATERFRONT MAKASSAR - POMEC '.strtoupper($utilityType).' REPORT');
@@ -647,6 +848,8 @@ class PomecExcelService
             'Meter',
             ...($isElec ? ['LWBP (kWh)', 'WBP (kWh)', 'Total (kWh)'] : ["Pemakaian ({$type['unit']})"]),
             ...($type['cost'] ? ['Biaya sebelum pajak (Rp)'] : []),
+            ...($isElec ? ['Biaya LWBP (Rp)', 'Biaya WBP (Rp)'] : []),
+            ...($isGas ? ['Gas Masuk', 'Stok Penuh', 'Stok Kosong', 'Terpasang'] : []),
             'Batch Import',
             'Catatan',
         ];
@@ -667,6 +870,8 @@ class PomecExcelService
                     ? [(float) $record->lwbp_value, (float) $record->wbp_value, (float) $record->total_usage]
                     : [(float) $record->total_usage]),
                 ...($type['cost'] ? [$record->cost === null ? null : (float) $record->cost] : []),
+                ...($isElec ? [$record->lwbp_cost === null ? null : (float) $record->lwbp_cost, $record->wbp_cost === null ? null : (float) $record->wbp_cost] : []),
+                ...($isGas ? array_map(fn (string $key) => $record->{$key}, PomecRecord::GAS_STOCK) : []),
                 ExcelCell::sanitize((string) $record->import?->batch_code),
                 ExcelCell::sanitize((string) $record->notes),
             ], null, "A{$rowNum}", true);
@@ -676,14 +881,5 @@ class PomecExcelService
         foreach (range('A', $lastCol) as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
-
-        $filename = 'pomec_'.$utilityType.'_'.($periodMonth ?: 'all').'.xlsx';
-
-        return response()->streamDownload(function () use ($spreadsheet): void {
-            $writer = new Xlsx($spreadsheet);
-            $writer->save('php://output');
-        }, $filename, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
     }
 }

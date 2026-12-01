@@ -2,7 +2,9 @@
 
 @php
     $isEn = $locale === 'en';
-    $actionBadgeCount = $pendingReviewCount + $returnedCount;
+    // Hanya laporan yang menunggu tindakan pengguna ini: HOD mereview, GM menyetujui, staf merevisi.
+    $actionBadgeCount = $reports->filter(fn ($r) => $r->isReviewableBy($user) || $r->isApprovableBy($user)
+        || ($r->status === 'returned' && $r->isEditableBy($user)))->count();
     $totalReportsCount = max(1, $reports->count());
     $reviewedPct = (int) round(($reviewedCount / $totalReportsCount) * 100);
     $pendingPct = (int) round(($pendingReviewCount / $totalReportsCount) * 100);
@@ -346,7 +348,7 @@
                     <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Total Reports' : 'Total Laporan' }}</div>
                     <div class="flex items-baseline justify-between">
                         <div class="text-2xl font-heading font-extrabold font-mono-num text-navy" id="kpi-total">{{ $reports->count() }}</div>
-                        <span class="text-[11px] font-mono-num text-emerald-700 font-semibold" id="kpi-reviewed-pct">{{ $reviewedPct }}% Reviewed</span>
+                        <span class="text-[11px] font-mono-num text-emerald-700 font-semibold" id="kpi-reviewed-pct">{{ $reviewedPct }}% Final</span>
                     </div>
                     <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div id="kpi-reviewed-bar" class="h-full bg-emerald-600 rounded-full" style="width: {{ $reviewedPct }}%"></div>
@@ -376,20 +378,20 @@
                 </div>
 
                 <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
-                    @if ($canPomec)
-                        <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'POMEC Electricity (all data)' : 'POMEC Listrik (semua data)' }}</div>
-                        <div class="flex items-baseline justify-between gap-1">
-                            <div class="text-xl sm:text-2xl font-heading font-extrabold font-mono-num text-teal">{{ number_format($electricityTotal, 0, ',', '.') }}</div>
-                            <span class="text-[11px] font-mono-num text-slate-500">kWh</span>
-                        </div>
-                        <div class="text-[11px] font-mono-num text-slate-500">
-                            {{ $isEn ? 'Water' : 'Air' }}: {{ number_format($waterTotal, 1, ',', '.') }} m³
+                    {{-- Biaya utilitas untuk HOD dan GM; staf input melihat jumlah laporan yang disetujui. --}}
+                    @if ($canPomec && ! $pomecInputOnly)
+                        {{-- Diisi workspace.js dengan istilah dan hitungan yang sama seperti ringkasan POMEC. --}}
+                        <div id="kpi-pomec-title" class="text-xs font-medium text-slate-500">{{ $isEn ? 'Utility Cost' : 'Biaya Utilitas' }}</div>
+                        <div id="kpi-pomec-cost" class="text-xl sm:text-2xl font-heading font-extrabold font-mono-num text-teal">-</div>
+                        <div class="flex flex-wrap gap-x-2 text-[11px] font-mono-num">
+                            <span id="kpi-pomec-note" class="text-slate-500"></span>
+                            <span id="kpi-pomec-trend"></span>
                         </div>
                     @else
-                        <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Reviewed Reports' : 'Laporan Disetujui HOD' }}</div>
+                        <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Final Reports' : 'Laporan Final' }}</div>
                         <div class="flex items-baseline justify-between">
                             <div class="text-2xl font-heading font-extrabold font-mono-num text-emerald-700">{{ $reviewedCount }}</div>
-                            <span class="text-[11px] font-mono-num text-emerald-700 font-semibold">Reviewed</span>
+                            <span class="text-[11px] font-mono-num text-emerald-700 font-semibold">{{ $isEn ? 'GM approved' : 'Disetujui GM' }}</span>
                         </div>
                         <div class="text-[11px] text-slate-500">{{ $user->scopeLabel($locale) }}</div>
                     @endif

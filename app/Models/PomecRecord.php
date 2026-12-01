@@ -15,6 +15,17 @@ class PomecRecord extends Model
         'solar' => ['id' => 'Solar Genset', 'en' => 'Genset Diesel', 'unit' => 'liter', 'prefix' => 'SOL', 'cost' => false],
     ];
 
+    /** Meter per utilitas, sama dengan nama yang dibaca dari file Excel; dipakai input manual. */
+    public const METERS = [
+        'electricity' => ['PLN Gedung', 'PLN Laundry'],
+        'water' => ['PDAM Gedung', 'PDAM Laundry', 'Air Tangki'],
+        'gas' => ['Gas LPG Dapur'],
+        'solar' => ['Solar Genset'],
+    ];
+
+    /** Khusus gas: tabung yang datang hari itu dan stok akhir hari. */
+    public const GAS_STOCK = ['qty_received', 'stock_full', 'stock_empty', 'stock_installed'];
+
     protected $fillable = [
         'pomec_import_id',
         'utility_type',
@@ -25,8 +36,11 @@ class PomecRecord extends Model
         'water_m3',
         'total_usage',
         'cost',
+        'lwbp_cost',
+        'wbp_cost',
         'transaction_hash',
         'notes',
+        ...self::GAS_STOCK,
     ];
 
     protected function casts(): array
@@ -39,6 +53,12 @@ class PomecRecord extends Model
             'water_m3' => 'decimal:2',
             'total_usage' => 'decimal:2',
             'cost' => 'decimal:2',
+            'lwbp_cost' => 'decimal:2',
+            'wbp_cost' => 'decimal:2',
+            'qty_received' => 'integer',
+            'stock_full' => 'integer',
+            'stock_empty' => 'integer',
+            'stock_installed' => 'integer',
         ];
     }
 

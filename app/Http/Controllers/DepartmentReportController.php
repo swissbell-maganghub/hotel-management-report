@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ApproveDepartmentReportRequest;
 use App\Http\Requests\ReviewDepartmentReportRequest;
 use App\Http\Requests\StoreDepartmentReportRequest;
 use App\Http\Requests\UpdateDepartmentReportRequest;
@@ -91,7 +92,7 @@ class DepartmentReportController extends Controller
 
             AuditLog::record($user, 'report.'.$status, 'Reports', "Laporan {$report->report_code} ({$deptCode}) disimpan dengan status {$status}.");
 
-            return $report->load(['department', 'template', 'creator', 'reviewer', 'histories.user']);
+            return $report->load(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']);
         });
 
         $isEn = session('locale', 'id') === 'en';
@@ -165,7 +166,7 @@ class DepartmentReportController extends Controller
             'message' => $toStatus === 'submitted'
                 ? ($isEn ? 'Report submitted to HOD.' : 'Laporan berhasil dikirim ke HOD.')
                 : ($isEn ? 'Draft changes saved.' : 'Perubahan draft disimpan.'),
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'histories.user']),
+            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
         ]);
     }
 
@@ -192,7 +193,7 @@ class DepartmentReportController extends Controller
 
         return response()->json([
             'message' => session('locale', 'id') === 'en' ? 'Report submitted to HOD.' : 'Laporan berhasil dikirim ke HOD.',
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'histories.user']),
+            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
         ]);
     }
 
@@ -209,7 +210,7 @@ class DepartmentReportController extends Controller
             $defaultNote = match ($toStatus) {
                 DepartmentReport::STATUS_IN_REVIEW => 'HOD memeriksa kelengkapan dan kesesuaian laporan.',
                 DepartmentReport::STATUS_RETURNED => 'Laporan dikembalikan untuk perbaikan.',
-                default => 'Pemeriksaan HOD selesai — tersedia untuk monitoring manajemen.',
+                default => 'Disetujui HOD — diteruskan ke GM untuk persetujuan akhir.',
             };
 
             $report->update([
@@ -238,8 +239,8 @@ class DepartmentReportController extends Controller
                 ? 'Report marked as In Review by HOD.'
                 : 'Laporan ditandai sedang diperiksa (Review HOD).',
             DepartmentReport::STATUS_REVIEWED => $isEn
-                ? 'Report marked as Reviewed and available for management monitoring.'
-                : 'Laporan ditandai Reviewed dan tersedia untuk monitoring manajemen.',
+                ? 'Report approved by HOD and sent to the GM for final approval.'
+                : 'Laporan disetujui HOD dan diteruskan ke GM untuk persetujuan akhir.',
             default => $isEn
                 ? 'Report returned for revision.'
                 : 'Laporan dikembalikan ke staf untuk perbaikan.',
@@ -247,7 +248,48 @@ class DepartmentReportController extends Controller
 
         return response()->json([
             'message' => $message,
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'histories.user']),
+            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+        ]);
+    }
+
+    /**
+     * Keputusan akhir GM. Approve = laporan final; tolak = langsung kembali ke staf,
+     * dan setelah direvisi laporan dikirim lagi ke HOD (alur dimulai ulang).
+     */
+    public function approve(ApproveDepartmentReportRequest $request, DepartmentReport $report): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $validated = $request->validated();
+        $approved = $validated['decision'] === DepartmentReport::STATUS_APPROVED;
+        $note = $validated['note'] ?? null;
+
+        DB::transaction(function () use ($report, $user, $approved, $note): void {
+            $report->update($approved
+                ? ['status' => DepartmentReport::STATUS_APPROVED, 'approved_by' => $user->id, 'approved_at' => now()]
+                : ['status' => DepartmentReport::STATUS_RETURNED, 'review_note' => $note]);
+
+            ReportHistory::create([
+                'department_report_id' => $report->id,
+                'user_id' => $user->id,
+                'from_status' => DepartmentReport::STATUS_REVIEWED,
+                'to_status' => $approved ? DepartmentReport::STATUS_APPROVED : DepartmentReport::STATUS_RETURNED,
+                'action' => $approved ? 'approved' : 'returned_by_gm',
+                'note' => $note ?: ($approved ? 'Disetujui GM — laporan final.' : 'Ditolak GM — dikembalikan ke staf.'),
+                'created_at' => now(),
+            ]);
+
+            AuditLog::record($user, $approved ? 'report.approved' : 'report.returned_by_gm', 'Reports',
+                ($approved ? 'GM menyetujui' : 'GM menolak').' laporan '.$report->report_code.'.');
+        });
+
+        $isEn = session('locale', 'id') === 'en';
+
+        return response()->json([
+            'message' => $approved
+                ? ($isEn ? 'Report approved by the GM. It is now final.' : 'Laporan disetujui GM dan sekarang final.')
+                : ($isEn ? 'Report rejected and returned to the staff for revision.' : 'Laporan ditolak dan dikembalikan ke staf untuk direvisi.'),
+            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
         ]);
     }
 

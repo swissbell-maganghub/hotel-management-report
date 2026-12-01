@@ -95,7 +95,7 @@ class WastageReportController extends Controller
             return response()->json([
                 'message' => "{$count} data Food Waste ({$rangeText}, " . number_format((float) $report->total_wastage_kg, 2, ',', '.') . " KG) {$actionLabel}",
                 'period_month' => $report->period_month,
-                'report' => $report->load(['importer', 'reviewer', 'records']),
+                'report' => $report->load(['importer:id,name', 'reviewer:id,name', 'records']),
                 'report_summary' => $report->toSummaryArray(),
             ], 201);
         } catch (\Throwable $e) {
@@ -213,16 +213,7 @@ class WastageReportController extends Controller
                     ->first();
 
                 if (! $report) {
-                    $ym = str_replace('-', '', $periodMonth);
-                    $latestCode = WastageReport::where('report_code', 'like', "WST-{$ym}-%")
-                        ->lockForUpdate()
-                        ->orderByDesc('report_code')
-                        ->value('report_code');
-                    $seq = 1;
-                    if ($latestCode && preg_match('/(\d+)$/', $latestCode, $m)) {
-                        $seq = (int) $m[1] + 1;
-                    }
-                    $code = sprintf('WST-%s-%03d', $ym, $seq);
+                    $code = WastageReport::generateCode($periodMonth);
 
                     $report = WastageReport::create([
                         'report_code' => $code,

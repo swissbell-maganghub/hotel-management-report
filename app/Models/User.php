@@ -198,6 +198,12 @@ class User extends Authenticatable
         return $this->isItAdmin();
     }
 
+    /** Persetujuan akhir laporan (setelah HOD): GM, dan IT Admin yang punya hak penuh. */
+    public function canApproveAsGm(): bool
+    {
+        return $this->isGm() || $this->isItAdmin();
+    }
+
     public function canManageUsers(): bool
     {
         return $this->isItAdmin();

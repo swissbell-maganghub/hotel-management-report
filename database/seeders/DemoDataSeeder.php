@@ -115,7 +115,7 @@ class DemoDataSeeder extends Seeder
                 'title' => 'Rekap Okupansi & Pergerakan Tamu — 18 Nov 2026',
                 'period_type' => 'daily',
                 'period_date' => '2026-11-18',
-                'status' => DepartmentReport::STATUS_REVIEWED,
+                'status' => DepartmentReport::STATUS_APPROVED,
                 'rows_data' => [
                     ['room_type' => 'Deluxe Waterfront', 'available' => 80, 'occupied' => 68, 'arrivals' => 24, 'departures' => 19, 'vip_notes' => 'Corporate Group 12 kamar'],
                     ['room_type' => 'Superior City View', 'available' => 90, 'occupied' => 74, 'arrivals' => 28, 'departures' => 21, 'vip_notes' => 'Early check-in 3 kamar'],
@@ -126,6 +126,8 @@ class DemoDataSeeder extends Seeder
                 'reviewed_by' => $users['hod_fo']->id,
                 'reviewed_at' => now()->subDay()->addHours(4),
                 'review_note' => 'Data sesuai dengan Night Audit PMS. Disetujui untuk monitoring GM.',
+                'approved_by' => $users['gm']->id,
+                'approved_at' => now()->subDay()->addHours(6),
             ]);
             ReportHistory::create([
                 'department_report_id' => $r2->id,
@@ -135,6 +137,15 @@ class DemoDataSeeder extends Seeder
                 'action' => 'reviewed',
                 'note' => 'Data sesuai dengan Night Audit PMS.',
                 'created_at' => now()->subDay()->addHours(4),
+            ]);
+            ReportHistory::create([
+                'department_report_id' => $r2->id,
+                'user_id' => $users['gm']->id,
+                'from_status' => DepartmentReport::STATUS_REVIEWED,
+                'to_status' => DepartmentReport::STATUS_APPROVED,
+                'action' => 'approved',
+                'note' => 'Disetujui GM — laporan final.',
+                'created_at' => now()->subDay()->addHours(6),
             ]);
 
             $r3 = DepartmentReport::create([
@@ -195,7 +206,9 @@ class DemoDataSeeder extends Seeder
                 'title' => 'Rekonsiliasi Settlement & Kas Harian Finance — 18 Nov 2026',
                 'period_type' => 'daily',
                 'period_date' => '2026-11-18',
-                'status' => DepartmentReport::STATUS_REVIEWED,
+                'status' => DepartmentReport::STATUS_APPROVED,
+                'approved_by' => $users['gm']->id,
+                'approved_at' => now()->subHours(3),
                 'rows_data' => [
                     ['channel' => 'EDC / QRIS Bank Mandiri & BCA', 'gross_amount' => 118500000, 'mdr_fee' => 1185000, 'variance' => 0, 'status_note' => 'Matched'],
                     ['channel' => 'Transfer Corporate & OTA Settlement', 'gross_amount' => 84200000, 'mdr_fee' => 0, 'variance' => 0, 'status_note' => 'Matched'],
@@ -246,12 +259,16 @@ class DemoDataSeeder extends Seeder
                 $rpt = DepartmentReport::create($payload);
                 ReportHistory::create([
                     'department_report_id' => $rpt->id,
-                    'user_id' => $payload['reviewed_by'] ?? $payload['created_by'],
+                    'user_id' => $payload['approved_by'] ?? $payload['reviewed_by'] ?? $payload['created_by'],
                     'from_status' => null,
                     'to_status' => $payload['status'],
-                    'action' => $payload['status'] === DepartmentReport::STATUS_REVIEWED ? 'reviewed' : 'submitted',
+                    'action' => match ($payload['status']) {
+                        DepartmentReport::STATUS_APPROVED => 'approved',
+                        DepartmentReport::STATUS_REVIEWED => 'reviewed',
+                        default => 'submitted',
+                    },
                     'note' => $payload['review_note'] ?? $payload['summary_notes'],
-                    'created_at' => $payload['reviewed_at'] ?? $payload['submitted_at'],
+                    'created_at' => $payload['approved_at'] ?? $payload['reviewed_at'] ?? $payload['submitted_at'],
                 ]);
             }
         }
