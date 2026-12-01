@@ -1,12 +1,14 @@
 <?php
 
 // [WASTAGE-REPORT] Model for Wastage Report
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class WastageReport extends Model
 {
@@ -20,7 +22,11 @@ class WastageReport extends Model
 
     public const STATUS_RETURNED = 'returned';
 
+    // Disetujui HOD, menunggu GM (sama seperti Laporan Departemen).
     public const STATUS_REVIEWED = 'reviewed';
+
+    // Final, disetujui GM.
+    public const STATUS_APPROVED = 'approved';
 
     protected $fillable = [
         'report_code',
@@ -40,6 +46,8 @@ class WastageReport extends Model
         'reviewed_by',
         'reviewed_at',
         'review_note',
+        'approved_by',
+        'approved_at',
         'notes',
     ];
 
@@ -54,6 +62,7 @@ class WastageReport extends Model
             'imported_at' => 'datetime',
             'submitted_at' => 'datetime',
             'reviewed_at' => 'datetime',
+            'approved_at' => 'datetime',
         ];
     }
 
@@ -65,6 +74,17 @@ class WastageReport extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    /** Laporan Departemen F&B yang membawa laporan ini ke alur Staf -> HOD -> GM. */
+    public function departmentReport(): HasOne
+    {
+        return $this->hasOne(DepartmentReport::class);
     }
 
     public function records(): HasMany
@@ -121,7 +141,7 @@ class WastageReport extends Model
         $this->total_wastage_kg = round($totalWastage, 2);
         $this->total_cover = $totalCover;
         $this->kg_per_cover = $totalCover > 0 ? round($totalWastage / $totalCover, 4) : 0;
-        
+
         $lastRec = $records->last();
         if ($lastRec) {
             $this->ytd_kg = $lastRec->ytd_kg;
@@ -207,6 +227,9 @@ class WastageReport extends Model
             'last_date' => $lastDate ? $lastDate->format('Y-m-d') : null,
             'importer_name' => $this->importer?->name ?? 'Manual System',
             'reviewer_name' => $this->reviewer?->name,
+            'approver_name' => $this->approver?->name,
+            'approved_at' => $this->approved_at?->toIso8601String(),
+            'department_report_id' => $this->relationLoaded('departmentReport') ? $this->departmentReport?->id : $this->departmentReport()->value('id'),
         ];
     }
 }

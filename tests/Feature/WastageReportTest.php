@@ -1,13 +1,21 @@
 <?php
 
 // [WASTAGE-REPORT] Feature test for Wastage Report
+
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Models\WastageRecord;
 use App\Models\WastageReport;
+use App\Services\WastageChartService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Route;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
 
 class WastageReportTest extends TestCase
@@ -40,8 +48,7 @@ class WastageReportTest extends TestCase
     {
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
-        $response = $this->actingAs($staffFnb)->post('/wastage/daily', [
-            'period_month' => '2026-10',
+        $response = $this->actingAs($staffFnb)->postJson('/wastage/daily', [
             'record_date' => '2026-10-01',
             'buffet_lunch' => 1,
             'buffet_dinner' => 0,
@@ -55,12 +62,19 @@ class WastageReportTest extends TestCase
             'covers' => 668,
         ]);
 
-        $response->assertRedirect();
-        
+        $response->assertCreated();
+
         $this->assertDatabaseHas('wastage_reports', [
             'period_month' => '2026-10',
             'total_wastage_kg' => 24.00,
             'total_cover' => 668,
+            'source_type' => 'manual',
+            'status' => 'submitted',
+        ]);
+        // Input manual ikut alur laporan: Laporan Departemen F&B menunggu HOD.
+        $this->assertDatabaseHas('department_reports', [
+            'wastage_report_id' => $response->json('wastage.id'),
+            'status' => 'submitted',
         ]);
 
         $this->assertDatabaseHas('wastage_records', [
@@ -86,14 +100,13 @@ class WastageReportTest extends TestCase
             'imported_by' => $staffFnb->id,
         ]);
 
-        $response = $this->actingAs($staffFnb)->post('/wastage/daily', [
-            'period_month' => '2026-10',
+        $response = $this->actingAs($staffFnb)->postJson('/wastage/daily', [
             'record_date' => '2026-10-02',
             'buffet_lunch' => 5,
             'covers' => 250,
         ]);
 
-        $response->assertRedirect();
+        $response->assertCreated();
         $this->assertDatabaseHas('wastage_reports', [
             'report_code' => 'WST-202610-002',
             'period_month' => '2026-10',
@@ -325,7 +338,8 @@ class WastageReportTest extends TestCase
         $page->assertDontSee('ini beserta baris datanya?');
         $page->assertDontSee('Hapus Laporan');
         $page->assertDontSee('Delete Report');
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.destroy'));
+        // Hapus batch kini ada seperti POMEC (HOD F&B / IT), tetapi bukan tombol "Hapus Laporan" lama.
+        $this->assertTrue(Route::has('wastage.destroy'));
         $page->assertSee('<span>Preview</span>', false);
         $page->assertSee('id="wastage-table-preview-pdf-btn"', false);
         $page->assertSee('Preview PDF (Oktober 2026)');
@@ -359,7 +373,7 @@ class WastageReportTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdfRes->getContent());
 
         // Verifikasi isi HTML template PDF hanya memuat baris Oktober 2026 dan bukan September
-        $octRecords = \App\Models\WastageRecord::whereBetween('record_date', ['2026-10-01', '2026-10-31'])
+        $octRecords = WastageRecord::whereBetween('record_date', ['2026-10-01', '2026-10-31'])
             ->orderBy('record_date')
             ->get();
         $rendered = view('exports.wastage-monthly-pdf', [
@@ -383,12 +397,12 @@ class WastageReportTest extends TestCase
     // [WASTAGE-REPORT] Verifikasi pola upload POMEC: skip tanggal lama, peringati tanggal berubah tanpa menimpa, deteksi missing_dates, blokir duplikat SHA-256
     public function test_wastage_incremental_upload_follows_pomec_pattern(): void
     {
-        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        Carbon::setTestNow('2026-11-30 10:00:00');
         try {
             $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
             $makeExcelUpload = static function (array $rows, string $filename): UploadedFile {
-                $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $spreadsheet = new Spreadsheet;
                 $ws = $spreadsheet->getActiveSheet();
                 $ws->setCellValue('A1', 'FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR');
 
@@ -403,8 +417,8 @@ class WastageReportTest extends TestCase
                     $rIdx++;
                 }
 
-                $tmpPath = tempnam(sys_get_temp_dir(), 'wst_') . '.xlsx';
-                (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
+                $tmpPath = tempnam(sys_get_temp_dir(), 'wst_').'.xlsx';
+                (new Xlsx($spreadsheet))->save($tmpPath);
 
                 return new UploadedFile(
                     $tmpPath,
@@ -429,7 +443,7 @@ class WastageReportTest extends TestCase
                 'preview_token' => $prev1->json('preview_token'),
             ])->assertCreated();
             $this->assertEquals('2026-10', $commit1->json('period_month'));
-            $this->assertSame(2, \App\Models\WastageRecord::count());
+            $this->assertSame(2, WastageRecord::count());
 
             // 2. Upload ulang file yang sama persis -> ditandai is_duplicate_file & ditolak saat commit
             $prevDup = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file1])->assertOk();
@@ -459,14 +473,14 @@ class WastageReportTest extends TestCase
                 'preview_token' => $prev2->json('preview_token'),
             ])->assertCreated();
 
-            $this->assertSame(3, \App\Models\WastageRecord::count());
-            $this->assertEquals(20.00, (float) \App\Models\WastageRecord::whereDate('record_date', '2026-10-02')->value('total_kg'));
-            $rec4 = \App\Models\WastageRecord::whereDate('record_date', '2026-10-04')->first();
+            $this->assertSame(3, WastageRecord::count());
+            $this->assertEquals(20.00, (float) WastageRecord::whereDate('record_date', '2026-10-02')->value('total_kg'));
+            $rec4 = WastageRecord::whereDate('record_date', '2026-10-04')->first();
             $this->assertNotNull($rec4);
             $this->assertEquals(10.00, (float) $rec4->total_kg);
             $this->assertSame(450, (int) $rec4->covers);
         } finally {
-            \Illuminate\Support\Carbon::setTestNow();
+            Carbon::setTestNow();
         }
     }
 
@@ -503,8 +517,8 @@ class WastageReportTest extends TestCase
         $tabRes->assertDontSee('wastage-charts-preview-btn');
         $tabRes->assertDontSee('Preview Grafik');
         $tabRes->assertDontSee('/wastage/charts/preview', false);
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.charts.preview'));
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.export.charts.pdf'));
+        $this->assertFalse(Route::has('wastage.charts.preview'));
+        $this->assertFalse(Route::has('wastage.export.charts.pdf'));
     }
 
     // [WASTAGE-REPORT] Verifikasi select report diganti alat pencarian berdasarkan tanggal
@@ -785,7 +799,7 @@ class WastageReportTest extends TestCase
         ]);
 
         // Route ekspor Excel per batch (wastage.export) sudah dihapus permanen
-        $this->assertFalse(\Illuminate\Support\Facades\Route::has('wastage.export'));
+        $this->assertFalse(Route::has('wastage.export'));
         $this->actingAs($admin)->get("/wastage/{$report->id}/export")->assertNotFound();
 
         // Non-F&B tidak boleh akses template & ekspor PDF
@@ -805,7 +819,7 @@ class WastageReportTest extends TestCase
     }
 
     // [WASTAGE-REPORT] Verifikasi storeDaily tidak duplikat dengan batch Excel & YTD kumulatif terhitung ulang lintas bulan
-    public function test_manual_daily_input_updates_existing_excel_date_without_duplicate_and_recalculates_ytd(): void
+    public function test_manual_daily_input_rejects_saved_dates_and_future_dates_and_recalculates_ytd(): void
     {
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
@@ -830,43 +844,37 @@ class WastageReportTest extends TestCase
             'kg_per_cover' => 0.0500,
         ]);
 
-        // Input manual untuk 2026-10-05 (bulan berikutnya) -> YTD harus mengakumulasi data September
-        $this->actingAs($staffFnb)->post('/wastage/daily', [
-            'period_month' => '2026-10',
+        // Tanggal baru di bulan berikutnya: YTD mengakumulasi data September (15 + 10 KG, 300 + 200 cover).
+        $this->actingAs($staffFnb)->postJson('/wastage/daily', [
             'record_date' => '2026-10-05',
             'buffet_lunch' => 10,
             'covers' => 200,
-        ])->assertRedirect();
+        ])->assertCreated();
+        $octRec = WastageRecord::whereDate('record_date', '2026-10-05')->firstOrFail();
+        $this->assertEquals(25.00, (float) $octRec->ytd_kg);
+        $this->assertSame(500, (int) $octRec->ytd_cover);
 
-        // Koreksi tanggal 2026-09-10 (yang berasal dari batch Excel) lewat form input harian -> tidak membuat baris ganda
-        $res = $this->actingAs($staffFnb)->post('/wastage/daily', [
-            'period_month' => '2026-09',
+        // Tanggal yang sudah tersimpan tidak ditimpa diam-diam: koreksi lewat laporan yang dikembalikan (Perbaiki Data).
+        $this->actingAs($staffFnb)->postJson('/wastage/daily', [
             'record_date' => '2026-09-10',
             'buffet_lunch' => 25,
             'covers' => 500,
-        ]);
-        $res->assertRedirect();
+        ])->assertUnprocessable()->assertJsonValidationErrors('record_date');
+        $this->assertCount(1, WastageRecord::whereDate('record_date', '2026-09-10')->get());
+        $this->assertEquals(15.00, (float) $excelReport->fresh()->total_wastage_kg);
 
-        $sepRecords = \App\Models\WastageRecord::whereDate('record_date', '2026-09-10')->get();
-        $this->assertCount(1, $sepRecords);
-        $this->assertEquals(25.00, (float) $sepRecords->first()->total_kg);
-        $this->assertEquals(25.00, (float) $sepRecords->first()->ytd_kg);
-        $this->assertSame(500, (int) $sepRecords->first()->ytd_cover);
-
-        // Baris 2026-10-05 otomatis terhitung ulang YTD-nya (25 + 10 = 35 KG, 500 + 200 = 700 cover)
-        $octRec = \App\Models\WastageRecord::whereDate('record_date', '2026-10-05')->firstOrFail();
-        $this->assertEquals(35.00, (float) $octRec->ytd_kg);
-        $this->assertSame(700, (int) $octRec->ytd_cover);
-
-        $excelReport->refresh();
-        $this->assertEquals(25.00, (float) $excelReport->total_wastage_kg);
-        $this->assertSame(500, (int) $excelReport->total_cover);
+        // Tanggal yang belum terjadi ditolak.
+        $this->actingAs($staffFnb)->postJson('/wastage/daily', [
+            'record_date' => now()->addDay()->toDateString(),
+            'buffet_lunch' => 1,
+            'covers' => 10,
+        ])->assertUnprocessable()->assertJsonValidationErrors('record_date');
     }
 
     // [WASTAGE-REPORT] Verifikasi formula Excel terbaca, footer YTD PDF kumulatif, & tahun kosong di ChartService
     public function test_excel_formula_cells_pdf_ytd_footer_and_empty_selected_year_in_chart_service(): void
     {
-        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        Carbon::setTestNow('2026-11-30 10:00:00');
         try {
             $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
 
@@ -893,14 +901,14 @@ class WastageReportTest extends TestCase
             ]);
 
             // 2. Buat file Excel Oktober 2026 dengan rumus formula & tanpa kolom YTD M/N
-            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $spreadsheet = new Spreadsheet;
             $ws = $spreadsheet->getActiveSheet();
             $ws->setCellValue('A4', '2026-10-01');
             $ws->setCellValue('B4', 10);
             $ws->setCellValue('F4', '=B4*2'); // formula -> 20
             $ws->setCellValue('L4', '=300+200'); // formula -> 500
-            $tmpPath = tempnam(sys_get_temp_dir(), 'wst_fml_') . '.xlsx';
-            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
+            $tmpPath = tempnam(sys_get_temp_dir(), 'wst_fml_').'.xlsx';
+            (new Xlsx($spreadsheet))->save($tmpPath);
             $file = new UploadedFile(
                 $tmpPath,
                 'wastage_formula.xlsx',
@@ -917,7 +925,7 @@ class WastageReportTest extends TestCase
                 'preview_token' => $prev->json('preview_token'),
             ])->assertCreated();
 
-            $octRec = \App\Models\WastageRecord::whereDate('record_date', '2026-10-01')->firstOrFail();
+            $octRec = WastageRecord::whereDate('record_date', '2026-10-01')->firstOrFail();
             $this->assertEquals(30.00, (float) $octRec->total_kg);
             $this->assertEquals(50.00, (float) $octRec->ytd_kg); // 20 (Sep) + 30 (Okt)
             $this->assertSame(900, (int) $octRec->ytd_cover); // 400 (Sep) + 500 (Okt)
@@ -936,13 +944,13 @@ class WastageReportTest extends TestCase
             $this->assertStringContainsString('<td class="num">900</td>', $rendered);
 
             // 4. WastageChartService menyertakan tahun kosong (mis. 2024) ketika selectedPeriod = '2024-05'
-            $charts = app(\App\Services\WastageChartService::class)->buildPayload(
+            $charts = app(WastageChartService::class)->buildPayload(
                 WastageReport::with('records')->get(),
                 '2024-05'
             );
             $this->assertContains(2024, $charts['years']);
         } finally {
-            \Illuminate\Support\Carbon::setTestNow();
+            Carbon::setTestNow();
         }
     }
 
@@ -996,7 +1004,7 @@ class WastageReportTest extends TestCase
         $html = $res->getContent();
         $this->assertSame(1, substr_count($html, 'id="wastage-export-monthly-pdf-btn"'));
 
-        $dom = new \DOMDocument();
+        $dom = new \DOMDocument;
         libxml_use_internal_errors(true);
         $dom->loadHTML($html);
         libxml_clear_errors();
@@ -1015,104 +1023,85 @@ class WastageReportTest extends TestCase
     }
 
     // [WASTAGE-REPORT] Verifikasi daftar Laporan Wastage bergaya POMEC (Semua/Draft/Menunggu HOD/Diperiksa/Dikembalikan/Disetujui) & alur verifikasi HOD
-    public function test_wastage_reports_table_has_pomec_status_filters_and_hod_review_workflow(): void
+    public function test_wastage_follows_staff_hod_gm_flow_with_revision_and_final_only_for_gm(): void
     {
-        \Illuminate\Support\Carbon::setTestNow('2026-11-30 10:00:00');
+        Carbon::setTestNow('2026-11-30 10:00:00');
         try {
-            $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
             $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+            $hodFnb = User::where('email', 'hod.fnb@swissbel.local')->firstOrFail();
+            $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+            $excel = function (float $lunch, string $name): UploadedFile {
+                $spreadsheet = new Spreadsheet;
+                $ws = $spreadsheet->getActiveSheet();
+                $ws->setCellValue('A4', '2026-10-01');
+                $ws->setCellValue('B4', $lunch);
+                $ws->setCellValue('L4', 300);
+                $tmpPath = tempnam(sys_get_temp_dir(), 'wst_wf_').'.xlsx';
+                (new Xlsx($spreadsheet))->save($tmpPath);
 
-            // 1. Halaman tab wastage menampilkan kartu Laporan Wastage + tombol status seperti POMEC + modal periksa
-            $page = $this->actingAs($admin)->get('/?tab=wastage');
-            $page->assertOk();
-            $page->assertSee('Laporan Wastage');
-            $page->assertSee('wastage-reports-table');
-            $page->assertSee('wastage-reports-pagination');
-            $page->assertSee('wastage-review-modal');
-            $page->assertSee('data-wastage-status="all"', false);
-            $page->assertSee('data-wastage-status="draft"', false);
-            $page->assertSee('data-wastage-status="submitted"', false);
-            $page->assertSee('data-wastage-status="in_review"', false);
-            $page->assertSee('data-wastage-status="returned"', false);
-            $page->assertSee('data-wastage-status="reviewed"', false);
+                return new UploadedFile($tmpPath, $name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
+            };
 
-            // 2. Staff F&B mengunggah Excel dengan intent=draft -> status tersimpan 'draft'
-            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
-            $ws = $spreadsheet->getActiveSheet();
-            $ws->setCellValue('A4', '2026-10-01');
-            $ws->setCellValue('B4', 12);
-            $ws->setCellValue('L4', 300);
-            $tmpPath = tempnam(sys_get_temp_dir(), 'wst_wf_') . '.xlsx';
-            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpPath);
-            $file = new UploadedFile(
-                $tmpPath,
-                'wastage_draft.xlsx',
-                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                null,
-                true
-            );
-
-            $prev = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $file])->assertOk();
+            // 1. Staf mengunggah Excel sebagai draft -> batch + Laporan Departemen F&B berstatus draft.
+            $prev = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $excel(12, 'oktober.xlsx')])->assertOk();
             $commit = $this->actingAs($staffFnb)->postJson('/wastage/commit', [
                 'preview_token' => $prev->json('preview_token'),
                 'intent' => 'draft',
             ])->assertCreated();
-
+            $wastageId = (int) $commit->json('wastage.id');
             $reportId = (int) $commit->json('report.id');
-            $this->assertDatabaseHas('wastage_reports', [
-                'id' => $reportId,
-                'status' => WastageReport::STATUS_DRAFT,
-            ]);
+            $this->assertDatabaseHas('department_reports', ['id' => $reportId, 'wastage_report_id' => $wastageId, 'status' => 'draft']);
+            $this->assertDatabaseHas('wastage_reports', ['id' => $wastageId, 'status' => 'draft']);
 
-            // 3. Staff F&B mengirim laporan ke HOD -> status menjadi 'submitted'
-            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'submit',
-            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_SUBMITTED);
+            // 2. Kirim ke HOD lewat alur laporan bersama; status Wastage ikut (cermin).
+            $this->actingAs($staffFnb)->postJson("/reports/{$reportId}/submit")->assertOk();
+            $this->assertDatabaseHas('wastage_reports', ['id' => $wastageId, 'status' => 'submitted']);
+            $this->actingAs($staffFnb)->postJson("/reports/{$reportId}/review", ['decision' => 'reviewed'])->assertForbidden();
 
-            // 4. Staff biasa tidak berhak menyetujui (403)
-            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'reviewed',
-            ])->assertStatus(403);
+            // 3. HOD mengembalikan (catatan wajib).
+            $this->actingAs($hodFnb)->postJson("/reports/{$reportId}/review", ['decision' => 'returned'])->assertUnprocessable();
+            $this->actingAs($hodFnb)->postJson("/reports/{$reportId}/review", ['decision' => 'returned', 'review_note' => 'Cek angka lunch.'])->assertOk();
+            $this->assertDatabaseHas('wastage_reports', ['id' => $wastageId, 'status' => 'returned', 'review_note' => 'Cek angka lunch.']);
 
-            // 5. IT Admin / HOD menandai Diperiksa -> Dikembalikan wajib catatan -> Staff kirim ulang -> Disetujui
-            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'in_review',
-            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_IN_REVIEW);
+            // 4. Staf mengunggah ulang perbaikan: tanggal yang sama tidak dianggap "sudah tersimpan", batch lama diganti.
+            $prev = $this->actingAs($staffFnb)->postJson('/wastage/preview', [
+                'excel_file' => $excel(15, 'oktober-revisi.xlsx'),
+                'replace_report_id' => $reportId,
+            ])->assertOk()->assertJsonPath('preview.valid_count', 1);
+            $commit = $this->actingAs($staffFnb)->postJson('/wastage/commit', ['preview_token' => $prev->json('preview_token')])
+                ->assertCreated()->assertJsonPath('replaced_wastage_id', $wastageId)->assertJsonPath('report.id', $reportId);
+            $newWastageId = (int) $commit->json('wastage.id');
+            $this->assertDatabaseMissing('wastage_reports', ['id' => $wastageId]);
+            $this->assertDatabaseHas('department_reports', ['id' => $reportId, 'wastage_report_id' => $newWastageId, 'status' => 'submitted']);
+            $this->assertSame(1, WastageRecord::whereDate('record_date', '2026-10-01')->count());
+            $this->assertEquals(15.0, (float) WastageRecord::whereDate('record_date', '2026-10-01')->value('total_kg'));
 
-            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'returned',
-                'review_note' => '',
-            ])->assertStatus(422);
+            // 5. Sebelum final, data ini tidak masuk analisis Wastage GM (laporannya tetap terlihat di antrean).
+            $gmSees = fn () => $this->actingAs($gm)->get('/?tab=wastage')->assertOk()->viewData('wastageReports')->contains('id', $newWastageId);
+            $this->assertFalse($gmSees());
 
-            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'returned',
-                'review_note' => 'Mohon cek ulang angka lunch.',
-            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_RETURNED);
+            // 6. HOD menyetujui -> menunggu GM -> GM menyetujui -> final.
+            $this->actingAs($hodFnb)->postJson("/reports/{$reportId}/review", ['decision' => 'reviewed'])->assertOk();
+            $this->assertDatabaseHas('wastage_reports', ['id' => $newWastageId, 'status' => 'reviewed']);
+            $this->actingAs($gm)->postJson("/reports/{$reportId}/approve", ['decision' => 'approved'])->assertOk();
+            $this->assertDatabaseHas('wastage_reports', ['id' => $newWastageId, 'status' => 'approved', 'approved_by' => $gm->id]);
+            $this->assertTrue($gmSees());
 
-            $this->actingAs($staffFnb)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'submit',
-            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_SUBMITTED);
-
-            $this->actingAs($admin)->postJson("/wastage/{$reportId}/status", [
-                'action' => 'reviewed',
-                'review_note' => 'Sudah sesuai.',
-            ])->assertOk()->assertJsonPath('report.status', WastageReport::STATUS_REVIEWED);
-
-            $this->assertDatabaseHas('wastage_reports', [
-                'id' => $reportId,
-                'status' => WastageReport::STATUS_REVIEWED,
-                'reviewed_by' => $admin->id,
-                'review_note' => 'Sudah sesuai.',
-            ]);
+            // 7. Data final tidak bisa diubah lewat input manual; batch hanya bisa dihapus HOD/IT.
+            $this->actingAs($staffFnb)->postJson('/wastage/daily', ['record_date' => '2026-10-01', 'buffet_lunch' => 1, 'covers' => 10])
+                ->assertUnprocessable()->assertJsonValidationErrors('record_date');
+            $this->actingAs($staffFnb)->deleteJson("/wastage/{$newWastageId}")->assertForbidden();
+            $this->actingAs($hodFnb)->deleteJson("/wastage/{$newWastageId}")->assertOk();
+            $this->assertDatabaseMissing('department_reports', ['id' => $reportId]);
         } finally {
-            \Illuminate\Support\Carbon::setTestNow();
+            Carbon::setTestNow();
         }
     }
 
     // [WASTAGE-REPORT] Verifikasi ID Laporan pada data existing, input manual/Excel, tampilan halaman, PDF bulanan, & ekspor/template Excel
     public function test_wastage_record_id_on_manual_input_existing_data_page_and_exports(): void
     {
-        \Illuminate\Support\Carbon::setTestNow('2026-12-01 10:00:00');
+        Carbon::setTestNow('2026-12-01 10:00:00');
         try {
             $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
             $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
@@ -1147,7 +1136,7 @@ class WastageReportTest extends TestCase
                 'buffet_lunch' => 12,
                 'covers' => 300,
             ])->assertRedirect();
-            $autoRec = \App\Models\WastageRecord::whereDate('record_date', '2026-08-02')->firstOrFail();
+            $autoRec = WastageRecord::whereDate('record_date', '2026-08-02')->firstOrFail();
             $this->assertSame('WST-20260802-001', $autoRec->record_code);
 
             $this->actingAs($staffFnb)->post('/wastage/daily', [
@@ -1157,18 +1146,18 @@ class WastageReportTest extends TestCase
                 'buffet_lunch' => 15,
                 'covers' => 350,
             ])->assertRedirect();
-            $customRec = \App\Models\WastageRecord::whereDate('record_date', '2026-08-03')->firstOrFail();
+            $customRec = WastageRecord::whereDate('record_date', '2026-08-03')->firstOrFail();
             $this->assertSame('WST-20260803-CUSTOM', $customRec->record_code);
 
             // 3. Upload Excel dengan kolom P (ID Laporan) membaca & menyimpan record_code kolom P
-            $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+            $spreadsheet = new Spreadsheet;
             $ws = $spreadsheet->getActiveSheet();
             $ws->setCellValue('A4', '2026-08-04');
             $ws->setCellValue('B4', 20);
             $ws->setCellValue('L4', 400);
             $ws->setCellValue('P4', 'WST-20260804-XLS');
-            $tmpUpload = tempnam(sys_get_temp_dir(), 'wst_id_') . '.xlsx';
-            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($tmpUpload);
+            $tmpUpload = tempnam(sys_get_temp_dir(), 'wst_id_').'.xlsx';
+            (new Xlsx($spreadsheet))->save($tmpUpload);
             $file = new UploadedFile(
                 $tmpUpload,
                 'wastage_with_id.xlsx',
@@ -1184,7 +1173,7 @@ class WastageReportTest extends TestCase
             $commit = $this->actingAs($staffFnb)->postJson('/wastage/commit', [
                 'preview_token' => $prev->json('preview_token'),
             ])->assertCreated();
-            $uploadedReportId = (int) $commit->json('report.id');
+            $uploadedReportId = (int) $commit->json('wastage.id');
             $this->assertDatabaseHas('wastage_records', [
                 'wastage_report_id' => $uploadedReportId,
                 'record_code' => 'WST-20260804-XLS',
@@ -1204,7 +1193,7 @@ class WastageReportTest extends TestCase
             $page->assertSee('WST-20260804-XLS');
 
             // 5. PDF bulanan menampilkan kolom ID Laporan dan kode setiap baris
-            $augRecords = \App\Models\WastageRecord::with('report')
+            $augRecords = WastageRecord::with('report')
                 ->whereBetween('record_date', ['2026-08-01', '2026-08-31'])
                 ->orderBy('record_date')
                 ->get();
@@ -1226,13 +1215,13 @@ class WastageReportTest extends TestCase
             // 6. Template Excel menyertakan kolom P (ID Laporan)
             $tplRes = $this->actingAs($admin)->get('/wastage/template');
             $tplRes->assertOk();
-            $tmpTpl = tempnam(sys_get_temp_dir(), 'wst_tpl_') . '.xlsx';
+            $tmpTpl = tempnam(sys_get_temp_dir(), 'wst_tpl_').'.xlsx';
             file_put_contents($tmpTpl, $tplRes->streamedContent());
-            $tplSheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($tmpTpl)->getActiveSheet();
+            $tplSheet = IOFactory::load($tmpTpl)->getActiveSheet();
             $this->assertSame('ID Laporan', $tplSheet->getCell('P2')->getValue());
             $this->assertSame('WST-20261001-001', $tplSheet->getCell('P4')->getValue());
         } finally {
-            \Illuminate\Support\Carbon::setTestNow();
+            Carbon::setTestNow();
         }
     }
 
@@ -1336,7 +1325,7 @@ class WastageReportTest extends TestCase
     // [WASTAGE-REPORT] Verifikasi anti-bentrok WST-YYYYMM-CONTOH, privasi relasi user pada JSON commit, dan tampilan error validasi input harian
     public function test_wastage_report_code_avoids_collision_with_contoh_suffix_and_commit_hides_user_email_and_renders_validation_errors(): void
     {
-        \Illuminate\Support\Carbon::setTestNow('2026-12-01 10:00:00');
+        Carbon::setTestNow('2026-12-01 10:00:00');
         try {
             $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
@@ -1364,13 +1353,13 @@ class WastageReportTest extends TestCase
             ]);
 
             $uploadDate = static function (string $date, string $filename): UploadedFile {
-                $ss = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+                $ss = new Spreadsheet;
                 $ws = $ss->getActiveSheet();
                 $ws->setCellValue('A4', $date);
                 $ws->setCellValue('B4', 14);
                 $ws->setCellValue('L4', 350);
-                $tmp = tempnam(sys_get_temp_dir(), 'wst_col_') . '.xlsx';
-                (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($ss))->save($tmp);
+                $tmp = tempnam(sys_get_temp_dir(), 'wst_col_').'.xlsx';
+                (new Xlsx($ss))->save($tmp);
 
                 return new UploadedFile($tmp, $filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true);
             };
@@ -1378,13 +1367,13 @@ class WastageReportTest extends TestCase
             // 2. Upload ke-1 dan ke-2 menghasilkan WST-202602-001 lalu WST-202602-002 (tidak bentrok dengan -CONTOH), & email importer tidak bocor
             $p1 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $uploadDate('2026-02-02', 'feb02.xlsx')])->assertOk();
             $c1 = $this->actingAs($staffFnb)->postJson('/wastage/commit', ['preview_token' => $p1->json('preview_token')])->assertCreated();
-            $this->assertSame('WST-202602-001', $c1->json('report.report_code'));
-            $this->assertArrayNotHasKey('email', $c1->json('report.importer'));
-            $this->assertSame($staffFnb->name, $c1->json('report.importer.name'));
+            $this->assertSame('WST-202602-001', $c1->json('wastage.report_code'));
+            $this->assertStringNotContainsString($staffFnb->email, $c1->getContent());
+            $this->assertSame($staffFnb->name, $c1->json('wastage.importer_name'));
 
             $p2 = $this->actingAs($staffFnb)->postJson('/wastage/preview', ['excel_file' => $uploadDate('2026-02-03', 'feb03.xlsx')])->assertOk();
             $c2 = $this->actingAs($staffFnb)->postJson('/wastage/commit', ['preview_token' => $p2->json('preview_token')])->assertCreated();
-            $this->assertSame('WST-202602-002', $c2->json('report.report_code'));
+            $this->assertSame('WST-202602-002', $c2->json('wastage.report_code'));
 
             // 3. Input harian dengan record_code yang sudah dipakai di tanggal lain menampilkan error validasi di halaman
             $errRes = $this->actingAs($staffFnb)
@@ -1401,7 +1390,7 @@ class WastageReportTest extends TestCase
             $errRes->assertSee('id="wastage-validation-errors"', false);
             $errRes->assertSee('sudah digunakan pada tanggal lain');
         } finally {
-            \Illuminate\Support\Carbon::setTestNow();
+            Carbon::setTestNow();
         }
     }
 }

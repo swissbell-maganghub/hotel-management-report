@@ -1,9 +1,11 @@
 <?php
 
 // [WASTAGE-REPORT] Controller for Wastage Reports
+
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Models\DepartmentReport;
 use App\Models\User;
 use App\Models\WastageRecord;
 use App\Models\WastageReport;
@@ -11,10 +13,8 @@ use App\Services\WastageExcelService;
 use Barryvdh\DomPDF\Facade\Pdf; // [WASTAGE-REPORT]
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response; // [WASTAGE-REPORT]
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -22,7 +22,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class WastageReportController extends Controller
 {
     /**
-     * Preview file Excel sebelum commit
+     * Preview file Excel sebelum commit. Dengan replace_report_id: revisi laporan yang dikembalikan
+     * (baris batch lama tidak dihitung "sudah tersimpan" karena akan diganti).
      */
     public function preview(Request $request, WastageExcelService $service): JsonResponse
     {
@@ -31,11 +32,13 @@ class WastageReportController extends Controller
         abort_unless($user->canModifyWastage(), 403, 'Akses input ditolak.');
 
         // [WASTAGE-REPORT] FIX: periode tidak lagi diinput, otomatis dari tanggal di file Excel
-        $request->validate([
+        $data = $request->validate([
             'excel_file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:5120'],
+            'replace_report_id' => ['nullable', 'integer'],
         ]);
+        $replace = $this->replaceTarget($data['replace_report_id'] ?? null, $user);
 
-        $preview = $service->parseForPreview($request->file('excel_file'));
+        $preview = $service->parseForPreview($request->file('excel_file'), $replace?->wastage_report_id);
 
         if (empty($preview['period_month'])) {
             return response()->json([
@@ -45,7 +48,7 @@ class WastageReportController extends Controller
         }
 
         $previewToken = uniqid('wst_preview_', true);
-        session(["wastage_preview_{$previewToken}" => $preview]);
+        session(["wastage_preview_{$previewToken}" => [...$preview, 'replace_report_id' => $replace?->id]]);
 
         return response()->json([
             'preview_token' => $previewToken,
@@ -54,7 +57,7 @@ class WastageReportController extends Controller
     }
 
     /**
-     * Commit preview Excel menjadi laporan resmi
+     * Commit preview Excel menjadi laporan resmi (draft atau dikirim ke HOD).
      */
     public function commit(Request $request, WastageExcelService $service): JsonResponse
     {
@@ -70,189 +73,117 @@ class WastageReportController extends Controller
 
         $sessionKey = "wastage_preview_{$data['preview_token']}";
         $preview = session($sessionKey);
-        if (!$preview) {
+        if (! $preview) {
             return response()->json(['message' => 'Sesi preview kedaluwarsa. Silakan upload ulang file Excel.'], 422);
         }
 
         try {
             $intent = $data['intent'] ?? 'submit';
-            $report = $service->commitPreview($preview, $user, $data['notes'] ?? null, $intent);
+            $replace = $this->replaceTarget($preview['replace_report_id'] ?? null, $user);
+            $oldId = $replace?->wastage_report_id;
+            $report = $service->commitPreview($preview, $user, $data['notes'] ?? null, $intent, $replace);
             session()->forget($sessionKey);
 
-            $count = $report->records->count();
-            $firstDate = $report->records->min('record_date');
-            $lastDate = $report->records->max('record_date');
-            $rangeText = $firstDate
-                ? Carbon::parse($firstDate)->locale('id')->translatedFormat('j')
-                    . ($firstDate != $lastDate ? '–' . Carbon::parse($lastDate)->locale('id')->translatedFormat('j') : '')
-                    . ' ' . Carbon::parse($lastDate ?? $firstDate)->locale('id')->translatedFormat('F Y')
-                : $report->period_month;
-
-            $actionLabel = $intent === 'draft'
-                ? "disimpan sebagai draft ({$report->report_code})."
-                : "dikirim ke HOD ({$report->report_code}).";
-
-            return response()->json([
-                'message' => "{$count} data Food Waste ({$rangeText}, " . number_format((float) $report->total_wastage_kg, 2, ',', '.') . " KG) {$actionLabel}",
-                'period_month' => $report->period_month,
-                'report' => $report->load(['importer:id,name', 'reviewer:id,name', 'records']),
-                'report_summary' => $report->toSummaryArray(),
-            ], 201);
-        } catch (\Throwable $e) {
-            return response()->json(['message' => 'Gagal menyimpan laporan: ' . $e->getMessage()], 422);
+            return $this->committed($report, $intent === 'draft' && ! $replace, $oldId);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => 'Gagal menyimpan laporan: '.$e->getMessage()], 422);
         }
     }
 
     /**
-     * Input data manual per baris / record harian
+     * Input manual satu hari tanpa Excel (seperti Tambah Data di POMEC): draft atau kirim ke HOD,
+     * dan Perbaiki Data untuk laporan yang dikembalikan (replace_report_id).
      */
-    public function storeDaily(Request $request): RedirectResponse
+    public function storeDaily(Request $request, WastageExcelService $service): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
         abort_unless($user->canModifyWastage(), 403, 'Akses input ditolak.');
 
-        $validated = $request->validate([
-            'period_month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
-            'record_date' => ['required', 'date_format:Y-m-d'],
+        $data = $request->validate([
+            'record_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'record_code' => ['nullable', 'string', 'max:50', 'regex:/^[A-Za-z0-9._-]+$/'],
-            'buffet_lunch' => ['nullable', 'numeric', 'min:0'],
-            'buffet_dinner' => ['nullable', 'numeric', 'min:0'],
-            'buffet_gravity' => ['nullable', 'numeric', 'min:0'],
-            'prep_butcher' => ['nullable', 'numeric', 'min:0'],
-            'prep_main_kitchen' => ['nullable', 'numeric', 'min:0'],
-            'prep_pastry' => ['nullable', 'numeric', 'min:0'],
-            'prep_cold_kitchen' => ['nullable', 'numeric', 'min:0'],
-            'plate_waste' => ['nullable', 'numeric', 'min:0'],
-            'breakfast_cafe' => ['nullable', 'numeric', 'min:0'],
+            ...collect(array_keys(WastageRecord::WASTE_FIELDS))->mapWithKeys(fn ($k) => [$k => ['nullable', 'numeric', 'min:0']])->all(),
             'covers' => ['required', 'integer', 'min:0'],
             'notes' => ['nullable', 'string', 'max:255'],
+            'intent' => ['nullable', Rule::in(['draft', 'submit'])],
+            'replace_report_id' => ['nullable', 'integer'],
+        ], [
+            'record_date.before_or_equal' => 'Tanggal tidak boleh melewati hari ini.',
         ]);
 
-        // [WASTAGE-REPORT] Sinkronkan periode Masehi dengan tanggal record_date, cegah duplikasi tanggal lintas batch & hitung ulang YTD tahunan
-        $periodMonth = substr($validated['record_date'], 0, 7);
-        $year = substr($validated['record_date'], 0, 4);
-        $customRecordCode = trim((string) ($validated['record_code'] ?? ''));
+        try {
+            $intent = $data['intent'] ?? 'submit';
+            $replace = $this->replaceTarget($data['replace_report_id'] ?? null, $user);
+            $oldId = $replace?->wastage_report_id;
 
-        $bLunch = (float) ($validated['buffet_lunch'] ?? 0);
-        $bDinner = (float) ($validated['buffet_dinner'] ?? 0);
-        $bGravity = (float) ($validated['buffet_gravity'] ?? 0);
-        $pButcher = (float) ($validated['prep_butcher'] ?? 0);
-        $pMain = (float) ($validated['prep_main_kitchen'] ?? 0);
-        $pPastry = (float) ($validated['prep_pastry'] ?? 0);
-        $pCold = (float) ($validated['prep_cold_kitchen'] ?? 0);
-        $plate = (float) ($validated['plate_waste'] ?? 0);
-        $breakfast = (float) ($validated['breakfast_cafe'] ?? 0);
-        $covers = (int) $validated['covers'];
+            return $this->committed($service->manualEntry($data, $user, $intent, $replace), $intent === 'draft' && ! $replace, $oldId);
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages(['record_date' => $e->getMessage()]);
+        }
+    }
 
-        $totalKg = round($bLunch + $bDinner + $bGravity + $pButcher + $pMain + $pPastry + $pCold + $plate + $breakfast, 2);
-        $kgPerCover = $covers > 0 ? round($totalKg / $covers, 4) : 0;
+    /** Hapus batch (HOD F&B dan IT Admin), beserta laporannya. */
+    public function destroy(Request $request, WastageReport $report, WastageExcelService $service): JsonResponse
+    {
+        abort_unless($request->user()->canDeleteWastage(), 403);
 
-        $report = DB::transaction(function () use (
-            $validated,
-            $periodMonth,
-            $year,
-            $customRecordCode,
-            $user,
-            $bLunch,
-            $bDinner,
-            $bGravity,
-            $pButcher,
-            $pMain,
-            $pPastry,
-            $pCold,
-            $plate,
-            $breakfast,
-            $totalKg,
-            $covers,
-            $kgPerCover
-        ): WastageReport {
-            $existingRecord = WastageRecord::with('report')
-                ->whereDate('record_date', $validated['record_date'])
-                ->lockForUpdate()
-                ->orderBy('id')
-                ->first();
+        $code = $report->report_code;
+        $service->deleteReport($report, $request->user());
 
-            if ($customRecordCode !== '') {
-                $conflict = WastageRecord::where('record_code', $customRecordCode)
-                    ->when($existingRecord, fn ($q) => $q->where('id', '!=', $existingRecord->id))
-                    ->exists();
-                if ($conflict) {
-                    throw ValidationException::withMessages([
-                        'record_code' => "ID Laporan {$customRecordCode} sudah digunakan pada tanggal lain.",
-                    ]);
-                }
-            }
+        return response()->json(['message' => "Wastage {$code} dihapus.", 'wastage_report_id' => $report->id]);
+    }
 
-            $payload = [
-                'buffet_lunch' => $bLunch,
-                'buffet_dinner' => $bDinner,
-                'buffet_gravity' => $bGravity,
-                'prep_butcher' => $pButcher,
-                'prep_main_kitchen' => $pMain,
-                'prep_pastry' => $pPastry,
-                'prep_cold_kitchen' => $pCold,
-                'plate_waste' => $plate,
-                'breakfast_cafe' => $breakfast,
-                'total_kg' => $totalKg,
-                'covers' => $covers,
-                'kg_per_cover' => $kgPerCover,
-                'notes' => $validated['notes'] ?? null,
-            ];
+    /** Ekspor Excel bulan (period=YYYY-MM) atau tahun (period=YYYY); GM hanya data final. */
+    public function exportExcel(Request $request, WastageExcelService $service): StreamedResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        abort_unless($user->canAccessWastage(), 403, 'Akses ekspor ditolak.');
+        $period = (string) $request->query('period', date('Y-m'));
+        abort_unless((bool) preg_match('/^\d{4}(-(0[1-9]|1[0-2]))?$/', $period), 422, 'Format periode tidak valid (YYYY-MM atau YYYY).');
 
-            if ($existingRecord) {
-                $report = $existingRecord->report;
-                $payload['record_code'] = $customRecordCode !== ''
-                    ? $customRecordCode
-                    : ($existingRecord->record_code ?: WastageRecord::generateCode($validated['record_date']));
-                $existingRecord->update($payload);
-            } else {
-                $report = WastageReport::where('period_month', $periodMonth)
-                    ->where('source_type', 'manual')
-                    ->lockForUpdate()
-                    ->first();
+        AuditLog::record($user, 'wastage_report.export_excel', 'Wastage Report', "Ekspor Excel Food Waste periode {$period}.");
 
-                if (! $report) {
-                    $code = WastageReport::generateCode($periodMonth);
+        return $service->exportExcel($period, $this->finalOnly($user));
+    }
 
-                    $report = WastageReport::create([
-                        'report_code' => $code,
-                        'period_month' => $periodMonth,
-                        'imported_by' => $user->id,
-                        'imported_at' => now(),
-                        'submitted_at' => now(),
-                        'original_filename' => 'Manual Input',
-                        'source_type' => 'manual',
-                        'status' => WastageReport::STATUS_SUBMITTED,
-                    ]);
-                }
+    private function committed(WastageReport $wastage, bool $draft, ?int $replacedId = null): JsonResponse
+    {
+        // Hanya nama pengguna: email dan data akun lain tidak ikut ke browser.
+        $report = $wastage->departmentReport()->with(['department', 'template', 'creator:id,name', 'reviewer:id,name', 'approver:id,name', 'histories.user:id,name'])->first();
+        $days = $wastage->records()->count();
 
-                WastageRecord::create([
-                    ...$payload,
-                    'wastage_report_id' => $report->id,
-                    'record_code' => $customRecordCode !== ''
-                        ? $customRecordCode
-                        : WastageRecord::generateCode($validated['record_date']),
-                    'record_date' => $validated['record_date'],
-                    'ytd_kg' => $totalKg,
-                    'ytd_cover' => $covers,
-                ]);
-            }
+        return response()->json([
+            'message' => "{$days} hari data Food Waste (".number_format((float) $wastage->total_wastage_kg, 2, ',', '.').' KG) '
+                .($draft ? 'disimpan sebagai draft.' : "dikirim ke HOD ({$report?->report_code})."),
+            'period_month' => $wastage->period_month,
+            'wastage' => $wastage->load(['importer:id,name', 'records'])->toSummaryArray(),
+            'records' => $wastage->records,
+            'report' => $report,
+            'replaced_wastage_id' => $replacedId,
+        ], 201);
+    }
 
-            WastageReport::recalculateYearYtd($year);
+    /** Laporan Wastage yang dikembalikan HOD/GM dan boleh diperbaiki pengguna ini. */
+    private function replaceTarget(?int $reportId, User $user): ?DepartmentReport
+    {
+        if (! $reportId) {
+            return null;
+        }
+        $report = DepartmentReport::with('wastageReport')->findOrFail($reportId);
+        abort_unless($report->wastageReport && $user->canInputDepartment($report->department_id), 403);
+        if ($report->status !== DepartmentReport::STATUS_RETURNED) {
+            abort(response()->json(['message' => 'Hanya laporan yang dikembalikan yang bisa diperbaiki.'], 422));
+        }
 
-            return $report->fresh();
-        });
+        return $report;
+    }
 
-        AuditLog::record(
-            $user,
-            'wastage_record.save',
-            'Wastage Report',
-            "Catatan data harian {$validated['record_date']} disimpan ke laporan {$report->report_code} ({$totalKg} KG, {$covers} Cover)."
-        );
-
-        return redirect()->route('workspace.index', ['tab' => 'wastage', 'period' => $periodMonth, 'report_id' => $report->id])
-            ->with('status', 'Data harian berhasil disimpan ke Wastage Report.');
+    /** GM dan pengguna read-only hanya mendapat data laporan final, sama seperti di halaman. */
+    private function finalOnly(User $user): bool
+    {
+        return ! $user->canModifyWastage();
     }
 
     /**
@@ -285,6 +216,7 @@ class WastageReportController extends Controller
 
         $records = WastageRecord::with('report.importer')
             ->whereBetween('record_date', [$startDate, $endDate])
+            ->when($this->finalOnly($user), fn ($q) => $q->whereHas('report', fn ($r) => $r->where('status', WastageReport::STATUS_APPROVED)))
             ->orderBy('record_date')
             ->orderBy('id')
             ->get();
@@ -295,7 +227,7 @@ class WastageReportController extends Controller
             9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
         ];
         $monthNumber = (int) $start->format('n');
-        $periodLabel = ($monthNames[$monthNumber] ?? $start->format('F')) . ' ' . $start->format('Y');
+        $periodLabel = ($monthNames[$monthNumber] ?? $start->format('F')).' '.$start->format('Y');
 
         $totalKg = round((float) $records->sum('total_kg'), 2);
         $totalCover = (int) $records->sum('covers');
@@ -336,6 +268,7 @@ class WastageReportController extends Controller
         abort_unless($user->canAccessWastage(), 403, 'Akses ekspor ditolak.');
 
         $record->loadMissing('report.importer');
+        abort_if($this->finalOnly($user) && $record->report?->status !== WastageReport::STATUS_APPROVED, 403, 'Data ini belum final.');
 
         $monthNames = [
             1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
@@ -347,7 +280,7 @@ class WastageReportController extends Controller
         $period = $recordDate?->format('Y-m') ?? ($record->report?->period_month ?? date('Y-m'));
         $dateIso = $recordDate?->format('Y-m-d') ?? date('Y-m-d');
         $dateLabel = $recordDate
-            ? ($recordDate->format('j') . ' ' . ($monthNames[(int) $recordDate->format('n')] ?? $recordDate->format('F')) . ' ' . $recordDate->format('Y'))
+            ? ($recordDate->format('j').' '.($monthNames[(int) $recordDate->format('n')] ?? $recordDate->format('F')).' '.$recordDate->format('Y'))
             : $period;
         $recordCode = $record->record_code ?: ($record->report?->report_code ?? "REC-{$record->id}");
 
@@ -383,88 +316,5 @@ class WastageReportController extends Controller
         $filename = "food_waste_{$safeCode}_{$dateIso}.pdf";
 
         return $isPreview ? $pdf->stream($filename) : $pdf->download($filename);
-    }
-
-    /**
-     * [WASTAGE-REPORT] Perbarui status verifikasi HOD pada Wastage Report (Draft -> Submitted -> In Review -> Returned/Reviewed)
-     */
-    public function updateStatus(Request $request, WastageReport $report): JsonResponse
-    {
-        /** @var User $user */
-        $user = $request->user();
-        abort_unless($user->canAccessWastage(), 403, 'Akses ditolak.');
-
-        $validated = $request->validate([
-            'action' => ['required', Rule::in([
-                WastageReport::STATUS_SUBMITTED,
-                'submit',
-                WastageReport::STATUS_IN_REVIEW,
-                WastageReport::STATUS_RETURNED,
-                WastageReport::STATUS_REVIEWED,
-            ])],
-            'review_note' => ['nullable', 'string', 'max:1000'],
-        ]);
-
-        $action = $validated['action'] === WastageReport::STATUS_SUBMITTED ? 'submit' : $validated['action'];
-        $currentStatus = $report->status ?: WastageReport::STATUS_SUBMITTED;
-        $note = trim((string) ($validated['review_note'] ?? ''));
-
-        if ($action === 'submit') {
-            abort_unless($user->canModifyWastage(), 403, 'Akses kirim laporan ditolak.');
-            if (! in_array($currentStatus, [WastageReport::STATUS_DRAFT, WastageReport::STATUS_RETURNED], true)) {
-                return response()->json(['message' => 'Hanya laporan berstatus Draft atau Dikembalikan yang dapat dikirim ke HOD.'], 422);
-            }
-            $report->status = WastageReport::STATUS_SUBMITTED;
-            $report->submitted_at = now();
-            $message = "Laporan {$report->report_code} berhasil dikirim ke HOD.";
-        } else {
-            abort_unless($user->canReviewWastage(), 403, 'Hanya HOD / IT Admin yang dapat memverifikasi laporan Wastage.');
-            if ($action === WastageReport::STATUS_IN_REVIEW) {
-                if ($currentStatus !== WastageReport::STATUS_SUBMITTED) {
-                    return response()->json(['message' => 'Hanya laporan berstatus Menunggu HOD yang bisa ditandai Diperiksa.'], 422);
-                }
-                $report->status = WastageReport::STATUS_IN_REVIEW;
-                $report->reviewed_by = $user->id;
-                $report->reviewed_at = now();
-                $message = "Laporan {$report->report_code} ditandai sedang diperiksa.";
-            } elseif ($action === WastageReport::STATUS_RETURNED) {
-                if (! in_array($currentStatus, [WastageReport::STATUS_SUBMITTED, WastageReport::STATUS_IN_REVIEW], true)) {
-                    return response()->json(['message' => 'Laporan harus berstatus Menunggu HOD atau Diperiksa untuk dikembalikan.'], 422);
-                }
-                if ($note === '') {
-                    return response()->json(['message' => 'Catatan revisi wajib diisi saat mengembalikan laporan ke staff.'], 422);
-                }
-                $report->status = WastageReport::STATUS_RETURNED;
-                $report->reviewed_by = $user->id;
-                $report->reviewed_at = now();
-                $report->review_note = $note;
-                $message = "Laporan {$report->report_code} dikembalikan untuk revisi.";
-            } else {
-                if (! in_array($currentStatus, [WastageReport::STATUS_SUBMITTED, WastageReport::STATUS_IN_REVIEW], true)) {
-                    return response()->json(['message' => 'Laporan harus berstatus Menunggu HOD atau Diperiksa untuk disetujui.'], 422);
-                }
-                $report->status = WastageReport::STATUS_REVIEWED;
-                $report->reviewed_by = $user->id;
-                $report->reviewed_at = now();
-                if ($note !== '') {
-                    $report->review_note = $note;
-                }
-                $message = "Laporan {$report->report_code} telah disetujui.";
-            }
-        }
-
-        $report->save();
-
-        AuditLog::record(
-            $user,
-            "wastage_report.{$action}",
-            'Wastage Report',
-            $message . ($note !== '' ? " Catatan: {$note}" : '')
-        );
-
-        return response()->json([
-            'message' => $message,
-            'report' => $report->load(['importer:id,name', 'reviewer:id,name', 'records'])->toSummaryArray(),
-        ]);
     }
 }
