@@ -857,6 +857,8 @@ function initWorkspace() {
         const q = reportFilterState.search.trim().toLowerCase();
         if (!ignoreStatus && reportFilterState.status !== 'all' && rpt.status !== reportFilterState.status) return false;
         if (reportFilterState.dept && rpt.department?.code !== reportFilterState.dept) return false;
+        // Halaman departemen yang punya modul (F&B: Wastage): laporan modul dibuka di halaman modulnya.
+        if (reportFilterState.dept && rpt.wastage_report_id && deptModules(reportFilterState.dept).length) return false;
         if (reportFilterState.period && rpt.period_type !== reportFilterState.period) return false;
         if (reportFilterState.date && formatWitaIsoDate(rpt.period_date) !== reportFilterState.date) return false;
         if (q) {
@@ -864,6 +866,50 @@ function initWorkspace() {
             if (!hay.includes(q)) return false;
         }
         return true;
+    }
+
+    // Modul milik departemen (sama dengan submenu di sidebar); hanya yang halamannya tersedia untuk pengguna ini.
+    function deptModules(code) {
+        return ({
+            FNB: [{ tab: 'wastage', root: 'wastage-root', label: 'Wastage Report', note: IS_EN ? 'Daily food waste per category and per guest cover.' : 'Sisa makanan harian per kategori dan per cover tamu.' }],
+        }[code] || []).filter((m) => document.getElementById(m.root));
+    }
+
+    // Kartu modul di halaman departemen: angka bulan terakhir, antrean persetujuan, dan pintasan ke modul.
+    function renderDeptModules() {
+        const box = document.getElementById('reports-dept-modules');
+        if (!box) return;
+        const modules = reportFilterState.dept ? deptModules(reportFilterState.dept) : [];
+        box.classList.toggle('hidden', !modules.length);
+        if (!modules.length) return;
+        document.getElementById('reports-dept-modules-grid').innerHTML = modules.map((m) => {
+            const reports = REPORTS_DATA.filter((r) => r.wastage_report_id);
+            const count = (statuses) => reports.filter((r) => statuses.includes(r.status)).length;
+            const last = WASTAGE_RECORDS.reduce((max, r) => (r.reading_date > max ? r.reading_date : max), '');
+            const month = last.slice(0, 7);
+            const rows = WASTAGE_RECORDS.filter((r) => r.reading_date.startsWith(month));
+            const kg = rows.reduce((sum, r) => sum + r.total_kg, 0);
+            const covers = rows.reduce((sum, r) => sum + r.covers, 0);
+            const queue = [
+                [count(['submitted', 'in_review']), IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200'],
+                [count(['reviewed']), IS_EN ? 'awaiting GM' : 'menunggu GM', 'bg-cyan-50 text-teal border-cyan-200'],
+                [count(['returned']), IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200'],
+            ].filter(([n]) => n).map(([n, label, tone]) => `<span class="px-2 py-0.5 rounded-full border text-[11px] font-semibold ${tone}">${n} ${label}</span>`).join('');
+            return `<button type="button" onclick="openDeptModule('${m.tab}')" class="group text-left bg-white border border-slate-200/80 rounded-2xl p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-teal transition cursor-pointer space-y-3">
+                <span class="flex items-start justify-between gap-3">
+                    <span class="min-w-0">
+                        <span class="block text-sm font-heading font-bold text-navy">${escapeHtml(m.label)}</span>
+                        <span class="block text-[11px] text-slate-500">${escapeHtml(m.note)}</span>
+                    </span>
+                    <span class="shrink-0 text-xs font-semibold text-teal group-hover:underline">${IS_EN ? 'Open' : 'Buka'} &rarr;</span>
+                </span>
+                <span class="grid grid-cols-2 gap-3">
+                    <span><span class="block text-[11px] text-slate-500">${month ? escapeHtml(pomecMonthName(month)) : '-'}</span><span class="block text-lg font-heading font-extrabold font-mono-num text-navy">${month ? `${pomecQty(kg)} KG` : '-'}</span></span>
+                    <span><span class="block text-[11px] text-slate-500">${IS_EN ? 'Per cover' : 'Per cover'}</span><span class="block text-lg font-heading font-extrabold font-mono-num text-emerald-700">${covers ? `${pomecQty(Math.round((kg / covers) * 10000) / 10)} g` : '-'}</span></span>
+                </span>
+                <span class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">${queue || `<span>${IS_EN ? 'No reports waiting' : 'Tidak ada laporan menunggu'}</span>`}<span class="ml-auto">${IS_EN ? 'Latest' : 'Terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : '-'}</strong></span></span>
+            </button>`;
+        }).join('');
     }
 
     // Ringkasan semua departemen tampil selama belum memilih departemen, memfilter, atau membuka daftar lengkap.
@@ -966,6 +1012,7 @@ function initWorkspace() {
             renderReportsOverview();
             return;
         }
+        renderDeptModules();
         try {
             renderReportsInsights(filtered);
         } catch (err) {
