@@ -226,8 +226,10 @@
                         <option value="created">Created</option>
                         <option value="submitted">Submitted</option>
                         <option value="in_review">In Review</option>
-                        <option value="reviewed">Reviewed</option>
-                        <option value="returned">Returned</option>
+                        <option value="reviewed">Approved by HOD</option>
+                        <option value="approved">Approved by GM (final)</option>
+                        <option value="returned">Returned by HOD</option>
+                        <option value="returned_by_gm">Rejected by GM</option>
                         <option value="updated">Updated</option>
                     </select>
                     <span id="audit-workflow-count" class="px-2.5 py-1 rounded-lg bg-slate-100 text-navy font-mono-num text-[11px] font-semibold">

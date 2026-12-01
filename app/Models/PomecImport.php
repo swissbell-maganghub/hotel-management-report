@@ -19,6 +19,7 @@ class PomecImport extends Model
         'total_rows',
         'total_usage',
         'total_cost',
+        'ppj_rate',
         'status',
         'uploaded_by',
         'committed_at',
@@ -29,6 +30,7 @@ class PomecImport extends Model
         return [
             'total_usage' => 'decimal:2',
             'total_cost' => 'decimal:2',
+            'ppj_rate' => 'decimal:4',
             'committed_at' => 'datetime',
         ];
     }

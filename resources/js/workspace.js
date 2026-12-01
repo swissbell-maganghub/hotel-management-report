@@ -1,4 +1,8 @@
 import Chart from 'chart.js/auto';
+import chart3d, { depthSize } from './chart3d';
+
+// Semua grafik di aplikasi tampil 3D (batang, pie/donut, garis/area).
+Chart.register(chart3d);
 import {
     constructTable,
     createPaginatedRowModel,
@@ -42,7 +46,7 @@ const I18N = {
         workflowHistory: 'Histori Alur Laporan',
         hodVerification: 'Pemeriksaan & Verifikasi HOD',
         reviewPlaceholder: 'Tambahkan catatan pemeriksaan atau instruksi revisi...',
-        markReviewed: 'Tandai Reviewed',
+        markReviewed: 'Setujui & Teruskan ke GM',
         returnRevision: 'Kembalikan untuk Revisi',
         close: 'Tutup',
         checkingData: 'Sedang mengecek data terkontrol...',
@@ -72,7 +76,7 @@ const I18N = {
         workflowHistory: 'Workflow Audit History',
         hodVerification: 'HOD Verification & Review',
         reviewPlaceholder: 'Add verification remarks or revision instructions...',
-        markReviewed: 'Mark as Reviewed',
+        markReviewed: 'Approve & Forward to GM',
         returnRevision: 'Return for Revision',
         close: 'Close',
         checkingData: 'Checking controlled data...',
@@ -231,7 +235,23 @@ function initWorkspace() {
     let pomecType = 'all';
     let pomecReportStatus = 'all';
     let pomecReplace = null; // laporan POMEC yang dikembalikan HOD dan sedang diunggah ulang
-    let pomecView = 'day'; // 'day' | 'week' | 'month'
+    let pomecView = 'day'; // 'day' | 'week' ('month' hanya dipakai sementara oleh tren bulanan di tab Perbandingan)
+    let pomecMetric = 'usage'; // grafik rincian: 'usage' | 'cost'
+    let pomecMeter = ''; // rincian listrik/air: '' = Gabungan, atau nama meter
+    let pomecPpj = localStorage.getItem('pomec_ppj') !== '0'; // listrik: + PPJ (bawaan ya, seperti tagihan PLN)
+    let pomecPpjText = null; // "PPJ 10%": tarif dari file PLN data yang sedang tampil; null = tidak diketahui
+    // Tampilan grafik POMEC: jenis, susunan, dan utilitas yang tampil; diingat di browser.
+    const pomecPref = (key, fallback, allowed) => {
+        const value = localStorage.getItem(key);
+        return allowed.includes(value) ? value : fallback;
+    };
+    let pomecChartType = pomecPref('pomec_chart_type', 'bar', ['bar', 'line', 'area', 'pie', 'doughnut']);
+    let pomecStacked = pomecPref('pomec_chart_stack', 'stack', ['stack', 'group']) === 'stack';
+    let pomecCmpA = ''; // tab Perbandingan: bulan 'YYYY-MM' yang dinilai
+    let pomecCmpB = ''; // dan bulan pembandingnya
+    let pomecCmpType = 'electricity'; // grafik per tanggal: utilitas
+    let pomecCmpMetric = 'usage'; // grafik per tanggal: 'usage' | 'cost'
+    const pomecCmpOpen = new Set(); // utilitas yang rinciannya dibuka di tabel
     let pomecMonth = '';
     let editorRows = [];
     let editorTitleTouched = false;
@@ -466,7 +486,8 @@ function initWorkspace() {
     // -------------------------------------------------------------------------
     function statusBadgeHtml(status) {
         const meta = {
-            reviewed: ['bg-emerald-50 text-emerald-700 border-emerald-200', 'REVIEWED'],
+            approved: ['bg-emerald-50 text-emerald-700 border-emerald-200', IS_EN ? 'FINAL · GM APPROVED' : 'FINAL · DISETUJUI GM'],
+            reviewed: ['bg-cyan-50 text-teal border-cyan-200', IS_EN ? 'HOD APPROVED · AWAITING GM' : 'DISETUJUI HOD · MENUNGGU GM'],
             in_review: ['bg-cyan-50 text-teal border-cyan-200', 'REVIEW'],
             submitted: ['bg-amber-50 text-amber-700 border-amber-200', 'SUBMITTED'],
             returned: ['bg-rose-50 text-crimson-dark border-rose-200', 'RETURNED / REVISION'],
@@ -474,7 +495,17 @@ function initWorkspace() {
         }[status] || ['bg-slate-100 text-slate-600 border-slate-200', String(status || '').toUpperCase()];
 
         return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta[0]}">${escapeHtml(meta[1])}</span>` +
-            (status === 'reviewed' ? '<div class="text-[10px] text-emerald-700 font-medium mt-0.5">Available for monitoring</div>' : '');
+            (status === 'approved' ? `<div class="text-[10px] text-emerald-700 font-medium mt-0.5">${IS_EN ? 'Stored as final report' : 'Tersimpan sebagai laporan final'}</div>` : '');
+    }
+
+    // Tahap 3: GM (atau IT Admin) menyetujui laporan yang sudah disetujui HOD.
+    function canApproveReport(rpt) {
+        return rpt.status === 'reviewed' && ['gm', 'it_admin'].includes(CURRENT_USER.role);
+    }
+
+    // Laporan yang menunggu tindakan pengguna ini (sesuai peran).
+    function needsMyAction(rpt) {
+        return canReviewReport(rpt) || canApproveReport(rpt) || (rpt.status === 'returned' && canEditReport(rpt));
     }
 
     function canEditReport(rpt) {
@@ -497,7 +528,7 @@ function initWorkspace() {
         const total = REPORTS_DATA.length;
         const pending = REPORTS_DATA.filter((r) => ['submitted', 'in_review'].includes(r.status)).length;
         const returned = REPORTS_DATA.filter((r) => r.status === 'returned').length;
-        const reviewed = REPORTS_DATA.filter((r) => r.status === 'reviewed').length;
+        const reviewed = REPORTS_DATA.filter((r) => r.status === 'approved').length;
 
         const elTotal = document.getElementById('kpi-total');
         const elPending = document.getElementById('kpi-pending');
@@ -508,7 +539,7 @@ function initWorkspace() {
         if (elPending) elPending.textContent = pending;
         if (elReturned) elReturned.textContent = returned;
         if (elBadge) {
-            const actionCount = pending + returned;
+            const actionCount = REPORTS_DATA.filter(needsMyAction).length;
             elBadge.textContent = actionCount;
             elBadge.classList.toggle('hidden', actionCount === 0);
             document.getElementById('notif-dot')?.classList.toggle('hidden', actionCount === 0);
@@ -519,7 +550,7 @@ function initWorkspace() {
         const pct = total > 0 ? Math.round((reviewed / total) * 100) : 0;
         const pctEl = document.getElementById('kpi-reviewed-pct');
         const barEl = document.getElementById('kpi-reviewed-bar');
-        if (pctEl) pctEl.textContent = `${pct}% Reviewed`;
+        if (pctEl) pctEl.textContent = `${pct}% Final`;
         if (barEl) barEl.style.width = `${pct}%`;
     }
 
@@ -673,7 +704,7 @@ function initWorkspace() {
         const pillEl = document.getElementById('notif-count-pill');
         if (!listEl) return;
 
-        const actionable = REPORTS_DATA.filter((r) => ['submitted', 'in_review', 'returned'].includes(r.status));
+        const actionable = REPORTS_DATA.filter(needsMyAction);
         dotEl?.classList.toggle('hidden', actionable.length === 0);
         if (pillEl) pillEl.textContent = actionable.length;
 
@@ -689,8 +720,8 @@ function initWorkspace() {
                     <div class="font-semibold text-navy truncate">${escapeHtml(r.title)}</div>
                     <div class="text-[11px] font-mono-num text-slate-500">${escapeHtml(r.report_code)} &bull; ${escapeHtml(r.department?.code || '')}</div>
                 </div>
-                <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.status === 'returned' ? 'bg-rose-50 text-crimson-dark' : 'bg-amber-50 text-amber-700'}">
-                    ${escapeHtml(r.status.toUpperCase())}
+                <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.status === 'returned' ? 'bg-rose-50 text-crimson-dark' : (r.status === 'reviewed' ? 'bg-cyan-50 text-teal' : 'bg-amber-50 text-amber-700')}">
+                    ${escapeHtml(r.status === 'returned' ? (IS_EN ? 'REVISE' : 'REVISI') : (r.status === 'reviewed' ? (IS_EN ? 'GM APPROVAL' : 'PERSETUJUAN GM') : (IS_EN ? 'HOD REVIEW' : 'REVIEW HOD')))}
                 </span>
             </button>
         `).join('');
@@ -766,7 +797,7 @@ function initWorkspace() {
             const shouldAnimateReveal = !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar'].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart'].forEach((id) => {
                     const c = document.getElementById(id);
                     const chart = c ? Chart.getChart(c) : null;
                     if (!chart) return;
@@ -853,7 +884,7 @@ function initWorkspace() {
         grid.innerHTML = (boot.accessibleDepts || []).map((dept) => {
             const own = REPORTS_DATA.filter((r) => r.department?.code === dept.code);
             const parts = REPORT_STATUS_META.map((m) => ({ ...m, count: own.filter((r) => r.status === m.key).length })).filter((m) => m.count);
-            const reviewed = own.filter((r) => r.status === 'reviewed').length;
+            const reviewed = own.filter((r) => r.status === 'approved').length;
             const latest = own.reduce((max, r) => {
                 const d = formatWitaIsoDate(r.period_date);
                 return d > max ? d : max;
@@ -1009,7 +1040,8 @@ function initWorkspace() {
     // 3b. Reports Analytics (charts follow filters, click-to-filter)
     // -------------------------------------------------------------------------
     const REPORT_STATUS_META = [
-        { key: 'reviewed', label: IS_EN ? 'Reviewed' : 'Disetujui HOD', color: '#059669' },
+        { key: 'approved', label: IS_EN ? 'Final (GM)' : 'Final (GM)', color: '#059669' },
+        { key: 'reviewed', label: IS_EN ? 'Awaiting GM' : 'Menunggu GM', color: '#0891B2' },
         { key: 'in_review', label: IS_EN ? 'In Review' : 'Sedang Direview', color: '#1E6B7B' },
         { key: 'submitted', label: IS_EN ? 'Submitted' : 'Menunggu Review', color: '#D97706' },
         { key: 'returned', label: IS_EN ? 'Returned' : 'Perlu Revisi', color: '#F04E30' },
@@ -1022,7 +1054,6 @@ function initWorkspace() {
     const chartTextColor = () => (isDarkTheme() ? '#8D96A8' : '#64748B');
     const chartStrongLabelColor = () => (isDarkTheme() ? '#E8ECF4' : '#0F2942');
     const chartGridColor = () => (isDarkTheme() ? 'rgba(255, 255, 255, 0.065)' : 'rgba(148, 163, 184, 0.14)');
-    const chartLwbpBarColor = () => (isDarkTheme() ? '#4FA3C7' : '#0F2942');
     const chartPointBorderColor = () => (isDarkTheme() ? '#11151E' : '#FFFFFF');
     const chartEmptyTrackColor = () => (isDarkTheme() ? ['#1F2636'] : ['#E2E8F0']);
 
@@ -1062,7 +1093,8 @@ function initWorkspace() {
             usePointStyle: true,
             caretSize: 5,
             titleFont: { family: "'Plus Jakarta Sans', 'Inter', sans-serif", size: 12, weight: '700' },
-            bodyFont: { family: "'JetBrains Mono', ui-monospace, monospace", size: 11 },
+            // Inter selalu sudah termuat; font mono yang belum termuat membuat lebar tooltip salah hitung (teks terpotong).
+            bodyFont: { family: "'Inter', ui-sans-serif, system-ui, sans-serif", size: 11, weight: '500' },
             footerFont: { family: "'Inter', sans-serif", size: 10, weight: '500' },
         });
         applyChartThemeDefaults();
@@ -1185,12 +1217,13 @@ function initWorkspace() {
         const deptObj = activeDept ? depts.find((d) => d.code === activeDept) : (depts.length === 1 ? depts[0] : null);
         const multiDept = depts.length > 1;
 
-        const badgeEl = document.getElementById('reports-active-dept-badge');
         const titleEl = document.getElementById('reports-active-dept-title');
         const subtitleEl = document.getElementById('reports-active-dept-subtitle');
 
-        if (badgeEl) {
-            badgeEl.textContent = deptObj ? deptObj.code : (IS_EN ? 'ALL DEPTS' : 'SEMUA DEPT');
+        // Breadcrumb "Laporan Departemen › <departemen>" mengikuti departemen yang sedang dibuka.
+        const crumbEl = document.getElementById('reports-crumb-dept');
+        if (crumbEl) {
+            crumbEl.textContent = deptObj ? (IS_EN ? (deptObj.name_en || deptObj.name) : deptObj.name) : '';
         }
         if (titleEl) {
             titleEl.textContent = deptObj
@@ -1302,14 +1335,14 @@ function initWorkspace() {
         const countBy = (list, key) => list.filter((r) => r.status === key).length;
 
         // --- Mini cards ---
-        const reviewedCount = countBy(base, 'reviewed');
+        const reviewedCount = countBy(base, 'approved');
         const approvalPct = base.length > 0 ? Math.round((reviewedCount / base.length) * 100) : 0;
-        const actionable = base.filter((r) => canReviewReport(r) || (canEditReport(r) && r.status === 'returned'));
-        const toReview = actionable.filter((r) => canReviewReport(r)).length;
+        const actionable = base.filter(needsMyAction);
+        const toReview = actionable.filter((r) => canReviewReport(r) || canApproveReport(r)).length;
         const toFix = actionable.length - toReview;
 
         const reviewDurations = base
-            .filter((r) => r.status === 'reviewed' && r.submitted_at && r.reviewed_at)
+            .filter((r) => ['reviewed', 'approved'].includes(r.status) && r.submitted_at && r.reviewed_at)
             .map((r) => (new Date(r.reviewed_at) - new Date(r.submitted_at)) / 3600000)
             .filter((h) => Number.isFinite(h) && h >= 0);
         const avgHours = reviewDurations.length ? reviewDurations.reduce((a, b) => a + b, 0) / reviewDurations.length : NaN;
@@ -1399,7 +1432,8 @@ function initWorkspace() {
             else if (dates.length && latest < windowStart) endIso = latest;
             const days = Array.from({ length: 14 }, (_, i) => shiftIsoDate(endIso, i - 13));
             const groups = [
-                { label: IS_EN ? 'Reviewed' : 'Disetujui', color: '#059669', match: (s) => s === 'reviewed' },
+                { label: IS_EN ? 'Final (GM)' : 'Final (GM)', color: '#059669', match: (s) => s === 'approved' },
+                { label: IS_EN ? 'Awaiting GM' : 'Menunggu GM', color: '#0891B2', match: (s) => s === 'reviewed' },
                 { label: IS_EN ? 'Pending Review' : 'Menunggu Review', color: '#D97706', match: (s) => ['submitted', 'in_review'].includes(s) },
                 { label: IS_EN ? 'Returned' : 'Perlu Revisi', color: '#F04E30', match: (s) => s === 'returned' },
                 { label: 'Draft', color: '#CBD5E1', match: (s) => s === 'draft' },
@@ -2043,6 +2077,27 @@ function initWorkspace() {
             </div>
         ` : '';
 
+        const gmApproveBox = canApproveReport(rpt) ? `
+            <div class="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 space-y-3">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <div class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'GM Approval (final)' : 'Persetujuan GM (final)'}</div>
+                    <div class="text-[11px] text-slate-500">${IS_EN ? 'Approved by HOD' : 'Disetujui HOD'}: <strong class="text-navy">${escapeHtml(rpt.reviewer?.name || '-')}</strong>${rpt.reviewed_at ? ` · ${escapeHtml(formatWita(rpt.reviewed_at, true))}` : ''}</div>
+                </div>
+                <div id="gm-approve-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-crimson-dark"></div>
+                <textarea id="gm-approve-note" rows="2" placeholder="${escapeHtml(IS_EN ? 'Note for staff (required when rejecting)' : 'Catatan untuk staf (wajib saat menolak)')}"
+                    class="w-full px-3 py-2 text-xs rounded-xl border border-cyan-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"></textarea>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="submitGmApproval(${rpt.id}, 'approved')" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer">
+                        ${IS_EN ? 'Approve (Final)' : 'Setujui (Final)'}
+                    </button>
+                    <button type="button" onclick="submitGmApproval(${rpt.id}, 'returned')" class="px-4 py-2 rounded-xl bg-crimson hover:bg-crimson-dark text-white text-xs font-semibold cursor-pointer">
+                        ${IS_EN ? 'Reject to Staff' : 'Tolak ke Staf'}
+                    </button>
+                </div>
+                <p class="text-[11px] text-slate-500">${IS_EN ? 'Rejected reports go back to staff; after revision they are reviewed by the HOD again.' : 'Laporan yang ditolak kembali ke staf; setelah direvisi akan diperiksa HOD lagi.'}</p>
+            </div>
+        ` : '';
+
         // Laporan POMEC: isi dari Excel. Staf mengirim draft atau mengunggah ulang perbaikan.
         const canInputRpt = CURRENT_USER.role === 'it_admin' || (CURRENT_USER.inputtableDepartmentIds || []).includes(rpt.department_id);
         const pomecBtn = (action, label, tone) => `<button type="button" onclick="pomecReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
@@ -2052,24 +2107,40 @@ function initWorkspace() {
                 ${pomecBtn('view', IS_EN ? 'View in POMEC' : 'Lihat di POMEC', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
                 ${canInputRpt && rpt.status === 'draft' ? pomecBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
                 ${canInputRpt && rpt.status === 'draft' ? pomecBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
+                ${canInputRpt && rpt.status === 'returned' && POMEC_IMPORTS.find((i) => i.id === rpt.pomec_import_id)?.original_filename === 'Input manual' ? pomecBtn('fix', IS_EN ? 'Fix Data' : 'Perbaiki Data', 'bg-teal hover:bg-teal-light text-white') : ''}
                 ${canInputRpt && rpt.status === 'returned' ? pomecBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
-        const stageOrder = { draft: 1, submitted: 2, in_review: 3, returned: 4, reviewed: 5 };
-        const currentStep = stageOrder[rpt.status] || 1;
-        const stepCls = (stepIdx, activeTone) => {
-            if (rpt.status === 'returned' && stepIdx === 4) return 'bg-rose-50 border-rose-300 text-crimson-dark font-bold';
-            if (currentStep > stepIdx || (currentStep === 5 && stepIdx <= 5)) return 'bg-emerald-50 border-emerald-200 text-emerald-700 font-semibold';
-            if (currentStep === stepIdx) return activeTone;
-            return 'bg-slate-50 border-slate-200 text-slate-400';
-        };
+        // Siapa yang terakhir mengembalikan (HOD atau GM), dari riwayat.
+        const lastReturn = rpt.status === 'returned'
+            ? [...(rpt.histories || [])].filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
+            : null;
+        const returnedByGm = lastReturn?.action === 'returned_by_gm';
+        const steps = [
+            ['draft', 'Draft', 'Staff'],
+            ['submitted', IS_EN ? 'Submitted' : 'Dikirim', 'Staff'],
+            ['in_review', 'Review', 'HOD'],
+            ['reviewed', IS_EN ? 'HOD Approved' : 'Disetujui HOD', 'HOD'],
+            ['approved', IS_EN ? 'Final' : 'Final', 'GM'],
+        ];
+        const stageIdx = { draft: 0, submitted: 1, in_review: 2, reviewed: 3, approved: 4 };
+        // Dikembalikan: tandai tahap yang menolak (Review HOD atau GM).
+        const currentStep = rpt.status === 'returned' ? (returnedByGm ? 4 : 2) : (stageIdx[rpt.status] ?? 0);
         const workflowStepperHtml = `
             <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
-                <div class="px-3 py-2 rounded-xl border ${stepCls(1, 'bg-navy text-white border-navy font-bold')}">1. Draft <span class="block text-[10px] opacity-80">Admin / Staff</span></div>
-                <div class="px-3 py-2 rounded-xl border ${stepCls(2, 'bg-amber-50 border-amber-300 text-amber-800 font-bold')}">2. Submitted <span class="block text-[10px] opacity-80">Admin / Staff</span></div>
-                <div class="px-3 py-2 rounded-xl border ${stepCls(3, 'bg-cyan-50 border-cyan-300 text-teal font-bold')}">3. Review <span class="block text-[10px] opacity-80">HOD</span></div>
-                <div class="px-3 py-2 rounded-xl border ${stepCls(4, 'bg-emerald-50 border-emerald-300 text-emerald-700 font-bold')}">${rpt.status === 'returned' ? '4A. Returned / Revision' : '4B. Reviewed'} <span class="block text-[10px] opacity-80">HOD</span></div>
-                <div class="px-3 py-2 rounded-xl border ${rpt.status === 'reviewed' ? 'bg-navy text-white border-navy font-bold' : 'bg-slate-50 border-slate-200 text-slate-400'}">5. Monitoring <span class="block text-[10px] opacity-80">Management</span></div>
+                ${steps.map(([, label, actor], i) => {
+                    let cls = 'bg-slate-50 border-slate-200 text-slate-400';
+                    let text = label;
+                    if (rpt.status === 'returned' && i === currentStep) {
+                        cls = 'bg-rose-50 border-rose-300 text-crimson-dark font-bold';
+                        text = IS_EN ? `Rejected by ${actor}` : `Ditolak ${actor}`;
+                    } else if (i < currentStep || rpt.status === 'approved') {
+                        cls = 'bg-emerald-50 border-emerald-200 text-emerald-700 font-semibold';
+                    } else if (i === currentStep) {
+                        cls = 'bg-navy text-white border-navy font-bold';
+                    }
+                    return `<div class="px-3 py-2 rounded-xl border ${cls}">${i + 1}. ${escapeHtml(text)} <span class="block text-[10px] opacity-80">${actor}</span></div>`;
+                }).join('')}
             </div>
         `;
 
@@ -2085,11 +2156,12 @@ function initWorkspace() {
             ${tableHtml}
 
             ${rpt.summary_notes ? `<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"><strong class="text-navy">${T.summaryNotes}:</strong> ${escapeHtml(rpt.summary_notes)}</div>` : ''}
-            ${rpt.review_note ? `<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs"><strong class="text-navy">${T.reviewNotes}:</strong> ${escapeHtml(rpt.review_note)}</div>` : ''}
+            ${rpt.review_note ? `<div class="p-3.5 rounded-xl ${rpt.status === 'returned' ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border text-xs"><strong class="text-navy">${rpt.status === 'returned' ? (returnedByGm ? (IS_EN ? 'Rejected by GM' : 'Ditolak GM') : (IS_EN ? 'Returned by HOD' : 'Dikembalikan HOD')) + (lastReturn?.user?.name ? ` (${escapeHtml(lastReturn.user.name)})` : '') : T.reviewNotes}:</strong> ${escapeHtml(rpt.review_note)}</div>` : ''}
             ${rpt.attachment_name ? `<div class="text-xs"><a href="/reports/${rpt.id}/attachment" class="inline-flex items-center gap-1.5 font-semibold text-teal hover:underline"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>${T.downloadAttachment}: ${escapeHtml(rpt.attachment_name)}</a></div>` : ''}
 
             ${pomecActions}
             ${hodReviewBox}
+            ${gmApproveBox}
 
             <div class="border border-slate-200/80 rounded-2xl p-4 space-y-2">
                 <div class="text-xs font-bold text-navy uppercase tracking-wider">${T.workflowHistory}</div>
@@ -2134,6 +2206,38 @@ function initWorkspace() {
             }
         } catch {
             showInlineError('hod-review-error', T.networkError);
+        }
+    };
+
+    window.submitGmApproval = async function (reportId, decision) {
+        showInlineError('gm-approve-error', '');
+        const note = (document.getElementById('gm-approve-note')?.value || '').trim();
+        if (decision === 'returned' && !note) {
+            showInlineError('gm-approve-error', IS_EN ? 'A note for staff is required when rejecting.' : 'Catatan untuk staf wajib diisi saat menolak laporan.');
+            return;
+        }
+        try {
+            const res = await fetch(`/reports/${reportId}/approve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+                body: JSON.stringify({ decision, note }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                showInlineError('gm-approve-error', extractErrorMessage(data, T.saveFailed));
+                return;
+            }
+            window.showToast(data.message, 'success');
+            if (data.report) upsertReportInState(data.report);
+            // Keluarkan dari antrean GM di dashboard.
+            document.querySelector(`[data-gm-queue-id="${reportId}"]`)?.remove();
+            const left = document.querySelectorAll('[data-gm-queue-id]').length;
+            const countEl = document.getElementById('gm-queue-count');
+            if (countEl) countEl.textContent = left;
+            document.getElementById('gm-queue-empty')?.classList.toggle('hidden', left > 0);
+            window.closeModal('modal-report-detail');
+        } catch {
+            showInlineError('gm-approve-error', T.networkError);
         }
     };
 
@@ -2182,6 +2286,117 @@ function initWorkspace() {
     const pomecUnit = (type) => POMEC_TYPES[type]?.unit || '';
     const pomecQty = (v) => Number(v || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
     const pomecRupiah = (v) => (v === null || v === undefined ? '-' : `Rp ${Math.round(Number(v)).toLocaleString('id-ID')}`);
+    // Rincian listrik/air: baris milik meter terpilih (atau semua untuk Gabungan).
+    const pomecMeterOf = (r) => !pomecMeter || r.meter_name === pomecMeter;
+    // Listrik dengan PPJ aktif: semua biaya dikali 1,1; utilitas lain apa adanya.
+    // Tarif PPJ per batch, dibaca dari file PLN bulan itu (baris "ppj 10%"). Data tanpa file (input manual)
+    // memakai tarif file PLN terbaru; tanpa tarif sama sekali, PPJ tidak dihitung.
+    const pomecPpjRate = (importId) => {
+        const own = POMEC_IMPORTS.find((imp) => imp.id === importId)?.ppj_rate;
+        if (own !== null && own !== undefined) return Number(own);
+        const latest = POMEC_IMPORTS.filter((imp) => imp.utility_type === 'electricity' && imp.ppj_rate !== null && imp.ppj_rate !== undefined)
+            .sort((a, b) => String(b.period_month).localeCompare(String(a.period_month)))[0];
+        return latest ? Number(latest.ppj_rate) : null;
+    };
+    const pomecPpjOn = () => pomecType === 'electricity' && pomecPpj && Boolean(pomecPpjText);
+    const pomecWithPpj = (rows) => {
+        if (!pomecPpjOn()) return rows;
+        return rows.map((r) => {
+            const factor = 1 + (pomecPpjRate(r.pomec_import_id) || 0);
+            const up = (v) => (v === null || v === undefined ? v : Number(v) * factor);
+            return { ...r, cost: up(r.cost), lwbp_cost: up(r.lwbp_cost), wbp_cost: up(r.wbp_cost) };
+        });
+    };
+    // "PPJ 10%" kalau semua data memakai tarif sama; "PPJ" saja kalau bercampur. Null kalau tarif tidak diketahui.
+    const pomecPpjLabel = (rows) => {
+        const rates = [...new Set(rows.map((r) => pomecPpjRate(r.pomec_import_id)).filter((v) => v !== null))];
+        if (!rates.length) return null;
+        return rates.length === 1 ? `PPJ ${pomecQty(rates[0] * 100)}%` : 'PPJ';
+    };
+    const pomecShortRp = (v) => `Rp ${new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 }).format(v)}`;
+
+    // Kartu ringkas rincian Listrik/Air (gaya sama dengan KPI Ringkasan).
+    // rows = baris meter terpilih (sudah termasuk PPJ bila aktif); typeRows = semua meter utilitas ini di bulan itu.
+    function pomecUtilityTiles(rows, typeRows) {
+        const unit = pomecUnit(pomecType);
+        const isElec = pomecType === 'electricity';
+        const perDay = IS_EN ? 'day' : 'hari';
+        const daily = {};
+        rows.forEach((r) => {
+            const day = (daily[formatWitaIsoDate(r.reading_date)] ||= { usage: 0, cost: 0 });
+            day.usage += Number(r.total_usage || 0);
+            day.cost += Number(r.cost || 0);
+        });
+        const days = Object.keys(daily).length || 1;
+        const usage = pomecSum(rows, 'total_usage');
+        const priced = rows.filter((r) => r.cost !== null);
+        const cost = pomecSum(priced, 'cost');
+        const [peakDate, peak] = Object.entries(daily).reduce((max, day) => (day[1].usage > max[1].usage ? day : max), ['', { usage: 0, cost: 0 }]);
+        const prevMonth = pomecPrevMonth(pomecMonth);
+        const trend = pomecChange(pomecDailyAverage(rows), pomecDailyAverage(POMEC_RECORDS.filter((r) => r.utility_type === pomecType && pomecMeterOf(r) && pomecMonthOf(r) === prevMonth)));
+        // Persen selalu satu desimal (23,0%), supaya kartu sejajar dan mudah dibandingkan.
+        const pct = (part, whole) => (whole ? part / whole * 100 : 0).toLocaleString(IS_EN ? 'en-GB' : 'id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+        const tones = {
+            slate: ['border-slate-200/80 bg-white', 'text-slate-500', 'text-navy', 'text-slate-400'],
+            emerald: ['border-emerald-200/70 bg-emerald-50/50', 'text-emerald-800', 'text-emerald-700', 'text-emerald-700/80'],
+            amber: ['border-amber-200/70 bg-amber-50/50', 'text-amber-800', 'text-amber-700', 'text-amber-700/80'],
+            cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
+        };
+        const tile = (tone, label, value, sub) => {
+            const [box, labelCls, valueCls, subCls] = tones[tone];
+            return `<div class="rounded-xl border ${box} p-3.5 space-y-1">
+                <dt class="text-[11px] font-medium ${labelCls}">${label}</dt>
+                <dd class="text-xl font-heading font-extrabold font-mono-num ${valueCls}">${value}</dd>
+                <dd class="text-[10px] font-mono-num ${subCls}">${sub}</dd>
+            </div>`;
+        };
+
+        const costLabel = isElec
+            ? (pomecPpjOn() ? `${IS_EN ? 'Total PLN Cost' : 'Total Biaya PLN'} · +${pomecPpjText}` : (IS_EN ? 'Base Cost (before tax)' : 'Biaya Dasar (sebelum pajak)'))
+            : (IS_EN ? 'Total Cost (before tax)' : 'Total Biaya (sebelum pajak)');
+        const tiles = [
+            tile('slate', costLabel, priced.length ? pomecRupiah(cost) : '-', priced.length ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${pomecShortRp(cost / days)} / ${perDay}` : (IS_EN ? 'No cost in the data' : 'Tidak ada biaya di data')),
+            tile('emerald', IS_EN ? 'Total Consumption' : 'Total Konsumsi', `${pomecQty(usage)} ${unit}`,
+                `${IS_EN ? 'Avg' : 'Rata-rata'} ${pomecQty(usage / days)} ${unit} / ${perDay}${trend.text ? ` · ${trend.text}` : ''}`),
+        ];
+        if (isElec) {
+            // Dampak beban puncak: porsi biaya WBP biasanya lebih besar dari porsi volumenya (tarif WBP lebih mahal).
+            const wbpKwh = pomecSum(rows, 'wbp_value');
+            const hasSplit = rows.some((r) => r.wbp_cost !== null && r.wbp_cost !== undefined);
+            const wbpCost = pomecSum(rows, 'wbp_cost');
+            tiles.push(tile('amber', IS_EN ? 'Peak-load Impact (WBP)' : 'Dampak Beban Puncak (WBP)',
+                hasSplit ? `${pct(wbpCost, cost)}% ${IS_EN ? 'of cost' : 'biaya'}` : `${pct(wbpKwh, usage)}% vol`,
+                hasSplit ? `${pct(wbpKwh, usage)}% vol (${pomecQty(wbpKwh)} kWh • ${pomecShortRp(wbpCost)})` : (IS_EN ? 'WBP cost not available yet' : 'biaya WBP belum tersedia')));
+        } else if (pomecMeter) {
+            const all = pomecSum(typeRows, 'total_usage');
+            tiles.push(tile('amber', IS_EN ? 'Share of Total Water' : 'Porsi dari Total Air', `${pct(usage, all)}%`, `${pomecQty(usage)} ${IS_EN ? 'of' : 'dari'} ${pomecQty(all)} ${unit}`));
+        } else {
+            const meters = [...new Set(rows.map((r) => r.meter_name))].map((name) => [name, pomecSum(rows.filter((r) => r.meter_name === name), 'total_usage')]);
+            const [topName, topUsage] = meters.reduce((max, m) => (m[1] > max[1] ? m : max), ['-', 0]);
+            tiles.push(tile('amber', IS_EN ? 'Largest Meter' : 'Meter Terbesar', escapeHtml(topName), `${pct(topUsage, usage)}% · ${pomecQty(topUsage)} ${unit}`));
+        }
+        tiles.push(tile('cyan', IS_EN ? 'Daily Peak' : 'Puncak Harian', `${pomecQty(peak.usage)} ${unit}`,
+            peakDate ? `${formatWitaDateLabel(peakDate, IS_EN)}${priced.length ? ` • ${pomecRupiah(peak.cost)}` : ''}` : '-'));
+        return tiles.join('');
+    }
+
+    // Bilah kontrol rincian: pilih meter (Listrik/Air, kalau lebih dari satu) dan PPJ (Listrik).
+    function renderPomecDetailControls(meterNames) {
+        const isElec = pomecType === 'electricity';
+        const multi = ['electricity', 'water'].includes(pomecType) && meterNames.length > 1;
+        document.getElementById('pomec-detail-controls').classList.toggle('hidden', !multi && !isElec);
+        const group = document.getElementById('pomec-meter-group');
+        group.classList.toggle('hidden', !multi);
+        // "PLN Gedung" -> "Gedung", "Air Tangki" -> "Tangki": nama utilitas sudah ada di judul.
+        group.innerHTML = multi ? ['', ...meterNames].map((name) => `<button type="button" data-pomec-meter="${escapeHtml(name)}" aria-pressed="${name === pomecMeter}" class="px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:bg-white aria-pressed:!text-navy aria-pressed:shadow-sm dark:aria-pressed:bg-[#2C374B] dark:aria-pressed:!text-white transition cursor-pointer">${escapeHtml(name ? name.replace(/^(PLN|PDAM|Air)\s+/, '') : (IS_EN ? 'Combined' : 'Gabungan'))}</button>`).join('') : '';
+        const ppj = document.getElementById('pomec-ppj-toggle');
+        const label = isElec ? pomecPpjLabel(POMEC_RECORDS.filter((r) => r.utility_type === 'electricity' && pomecMonthOf(r) === pomecMonth)) : null;
+        // File PLN tanpa baris PPJ: tombol disembunyikan dan biaya tampil sebelum pajak.
+        pomecPpjText = label;
+        ppj.classList.toggle('hidden', !label);
+        ppj.textContent = `+ ${label || 'PPJ'}`;
+        ppj.setAttribute('aria-pressed', pomecPpj ? 'true' : 'false');
+    }
     const pomecSum = (rows, key) => rows.reduce((s, r) => s + Number(r[key] || 0), 0);
     const pomecMonthOf = (rec) => formatWitaIsoDate(rec.reading_date).slice(0, 7);
     const pomecMonthName = (month) => (month
@@ -2197,9 +2412,13 @@ function initWorkspace() {
         }, {});
     }
 
+    // Rata-rata per hari tercatat, untuk kolom apa saja (pemakaian atau biaya).
+    function pomecPerDay(rows, key) {
+        const days = new Set(rows.map((r) => formatWitaIsoDate(r.reading_date))).size;
+        return days ? pomecSum(rows, key) / days : 0;
+    }
     function pomecDailyAverage(rows) {
-        const days = Object.keys(pomecDaily(rows)).length;
-        return days ? pomecSum(rows, 'total_usage') / days : 0;
+        return pomecPerDay(rows, 'total_usage');
     }
 
     function pomecPrevMonth(month) {
@@ -2207,26 +2426,29 @@ function initWorkspace() {
         return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
     }
 
-    // Dibandingkan per hari supaya bulan yang belum lengkap tidak terlihat "turun".
-    function pomecTrend(rows, type) {
-        const prev = pomecPrevMonth(pomecMonth);
-        const before = pomecDailyAverage(POMEC_RECORDS.filter((r) => r.utility_type === type && pomecMonthOf(r) === prev));
-        const name = pomecMonthName(prev);
-        // Tanpa data bulan lalu tidak ada yang perlu ditampilkan.
-        if (!before) return { text: '', tone: '' };
-        const pct = Math.round(((pomecDailyAverage(rows) - before) / before) * 1000) / 10;
-        if (!pct) {
-            return { text: IS_EN ? `Same per day as ${name}` : `Sama per hari dengan ${name}`, tone: 'text-slate-500' };
-        }
-        const up = pct > 0;
-        const word = IS_EN ? (up ? 'up' : 'down') : (up ? 'naik' : 'turun');
-        return {
-            text: `${up ? '▲' : '▼'} ${word} ${pomecQty(Math.abs(pct))}% ${IS_EN ? 'per day vs' : 'per hari dari'} ${name}`,
-            tone: up ? 'text-crimson-dark' : 'text-emerald-700',
-        };
+    // Pembanding otomatis di Ringkasan dan rincian: bulan sebelum bulan terpilih. Dua bulan bebas ada di tab Perbandingan.
+    function pomecCompareMonth() {
+        return pomecPrevMonth(pomecMonth);
     }
 
-    function renderPomecStats(rows) {
+    // Dibandingkan per hari supaya bulan yang belum lengkap tidak terlihat "turun".
+    // "▲ 3,2% vs Okt 2026": naik = merah (lebih boros), turun = hijau.
+    function pomecChange(now, before, compare = pomecCompareMonth()) {
+        // Tanpa data di bulan pembanding tidak ada yang perlu ditampilkan.
+        if (!before) return { text: '', tone: '' };
+        const name = new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'short', year: 'numeric' })
+            .format(new Date(`${compare}-15T12:00:00+08:00`));
+        const pct = Math.round(((now - before) / before) * 1000) / 10;
+        if (!pct) return { text: `= ${name}`, tone: 'text-slate-500' };
+        return { text: `${pct > 0 ? '▲' : '▼'} ${pomecQty(Math.abs(pct))}% vs ${name}`, tone: pct > 0 ? 'text-crimson-dark' : 'text-emerald-700' };
+    }
+
+    function pomecTrend(rows, type) {
+        const prev = pomecCompareMonth();
+        return pomecChange(pomecDailyAverage(rows), pomecDailyAverage(POMEC_RECORDS.filter((r) => r.utility_type === type && pomecMonthOf(r) === prev)));
+    }
+
+    function renderPomecStats(rows, typeRows = rows) {
         const unit = pomecUnit(pomecType);
         const stats = document.getElementById('pomec-stats');
         const meters = document.getElementById('pomec-meters');
@@ -2237,7 +2459,7 @@ function initWorkspace() {
         const [peakDate, peak] = days.reduce((max, day) => (day[1] > max[1] ? day : max), ['', -1]);
         const wbpShare = total ? Math.round((pomecSum(rows, 'wbp_value') / total) * 1000) / 10 : 0;
         const items = [[
-            IS_EN ? 'Monthly total' : 'Total bulan ini',
+            IS_EN ? 'Total consumption' : 'Total pemakaian',
             `${pomecQty(total)} ${unit}`,
             pomecType === 'electricity'
                 ? `${IS_EN ? 'Peak hours (WBP)' : 'Beban puncak (WBP)'} ${pomecQty(wbpShare)}%`
@@ -2249,7 +2471,7 @@ function initWorkspace() {
             const cost = pomecSum(priced, 'cost');
             const usage = pomecSum(priced, 'total_usage');
             items.push([
-                IS_EN ? 'Cost before tax' : 'Biaya sebelum pajak',
+                IS_EN ? 'Cost (before tax)' : 'Biaya (sebelum pajak)',
                 priced.length ? pomecRupiah(cost) : '-',
                 priced.length && usage ? `± ${pomecRupiah(cost / usage)} ${IS_EN ? 'per' : 'per'} ${unit}` : (IS_EN ? 'Not in this data' : 'Tidak ada di data ini'),
             ]);
@@ -2260,8 +2482,8 @@ function initWorkspace() {
 
         const trend = rows.length ? pomecTrend(rows, pomecType) : { text: '', tone: '' };
         items.push(
-            [IS_EN ? 'Average per day' : 'Rata-rata per hari', `${pomecQty(pomecDailyAverage(rows))} ${unit}`, trend.text, trend.tone],
-            [IS_EN ? 'Highest day' : 'Hari tertinggi', `${pomecQty(peak)} ${unit}`, peakDate ? formatWitaDateLabel(peakDate, IS_EN) : ''],
+            [IS_EN ? 'Daily average' : 'Rata-rata harian', `${pomecQty(pomecDailyAverage(rows))} ${unit}`, trend.text, trend.tone],
+            [IS_EN ? 'Peak day' : 'Pemakaian tertinggi', `${pomecQty(peak)} ${unit}`, peakDate ? formatWitaDateLabel(peakDate, IS_EN) : ''],
         );
 
         // Gas: yang dipantau pengiriman dan sisa stok; "hari tertinggi" selalu sama dengan satu kali ganti tabung.
@@ -2283,7 +2505,7 @@ function initWorkspace() {
             ];
         }
 
-        stats.innerHTML = items.map(([label, value, hint, tone = 'text-slate-400']) => `<div>
+        stats.innerHTML = ['electricity', 'water'].includes(pomecType) ? pomecUtilityTiles(rows, typeRows) : items.map(([label, value, hint, tone = 'text-slate-400']) => `<div>
             <dt class="text-[11px] text-slate-500">${label}</dt>
             <dd class="text-base font-heading font-bold font-mono-num text-navy">${value}</dd>
             <dd class="text-[11px] ${tone}">${hint}</dd>
@@ -2294,19 +2516,39 @@ function initWorkspace() {
             const own = rows.filter((r) => r.meter_name === name);
             return { name, usage: pomecSum(own, 'total_usage'), cost: own.some((r) => r.cost !== null) ? pomecSum(own, 'cost') : null };
         });
-        meters.classList.toggle('hidden', byMeter.length < 2);
-        // Warna bar meter air sama dengan warnanya di grafik.
-        const shades = pomecType === 'water' ? pomecShades(pomecType) : [pomecColor(pomecType)];
-        meters.innerHTML = byMeter.map((m, i) => {
-            const pct = total ? Math.round((m.usage / total) * 1000) / 10 : 0;
-            return `<div class="space-y-1">
-                <div class="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-                    <span class="font-semibold text-navy">${escapeHtml(m.name)} <span class="font-normal text-slate-400">${pomecQty(pct)}%</span></span>
-                    <span class="font-mono-num text-slate-600">${pomecQty(m.usage)} ${unit}${m.cost === null ? '' : ` · ${pomecRupiah(m.cost)}`}</span>
-                </div>
-                <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" style="width: ${pct}%; background-color: ${shades[i % shades.length]}"></div></div>
-            </div>`;
-        }).join('');
+        // Warna sama dengan warnanya di grafik rincian. Wadah ditampilkan dulu supaya canvas punya ukuran.
+        meters.classList.remove('hidden');
+        const shades = pomecShades(pomecType) || [pomecColor(pomecType)];
+        // Tengah donut dan legenda pakai angka ringkas (316,9 rb kWh); tooltip tetap angka lengkap.
+        const shortQty = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        const qty = (v, short) => `${short ? shortQty.format(v) : pomecQty(v)} ${unit}`;
+        document.getElementById('pomec-share-detail-title').textContent = IS_EN ? 'Consumption by meter' : 'Pemakaian per meter';
+        const perMeter = pomecDonut('pomec-share-detail', byMeter.map((m, i) => ({ label: m.name, value: m.usage, color: shades[i % shades.length] })), qty);
+        let extra = [];
+        if (pomecType === 'electricity') {
+            document.getElementById('pomec-share-extra-title').textContent = IS_EN ? 'Off-peak (LWBP) vs peak (WBP)' : 'Porsi LWBP vs WBP (beban puncak)';
+            extra = [
+                { label: 'LWBP', value: pomecSum(rows, 'lwbp_value'), color: shades[0] },
+                { label: 'WBP', value: pomecSum(rows, 'wbp_value'), color: shades[1] },
+            ];
+        } else if (stocked.length) {
+            const latest = stocked[stocked.length - 1];
+            document.getElementById('pomec-share-extra-title').textContent = `${IS_EN ? 'Latest cylinder stock' : 'Stok tabung terakhir'} · ${formatWitaDateLabel(latest.reading_date, IS_EN)}`;
+            extra = [
+                { label: IS_EN ? 'Full' : 'Penuh', value: Number(latest.stock_full || 0), color: '#A21CAF' },
+                { label: IS_EN ? 'Installed' : 'Terpasang', value: Number(latest.stock_installed || 0), color: '#6B21A8' },
+                { label: IS_EN ? 'Empty' : 'Kosong', value: Number(latest.stock_empty || 0), color: '#CBD5E1' },
+            ];
+        }
+        const extraShown = pomecDonut('pomec-share-extra', extra, qty);
+        meters.classList.toggle('hidden', !perMeter && !extraShown);
+    }
+
+    // Bulan bawaan: bulan berjalan (WITA) kalau ada datanya, atau bulan terakhir sebelum itu; data masa depan tidak jadi bawaan.
+    function pomecDefaultMonth() {
+        const months = pomecMonths();
+        const current = formatWitaIsoDate(new Date()).slice(0, 7);
+        return months.find((m) => m <= current) || months[0] || '';
     }
 
     function pomecMonths() {
@@ -2319,7 +2561,8 @@ function initWorkspace() {
         submitted: [IS_EN ? 'Awaiting HOD' : 'Menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200'],
         in_review: [IS_EN ? 'In review' : 'Diperiksa', 'bg-cyan-50 text-teal border-cyan-200'],
         returned: [IS_EN ? 'Returned' : 'Dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200'],
-        reviewed: [IS_EN ? 'Approved' : 'Disetujui', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+        reviewed: [IS_EN ? 'Awaiting GM' : 'Menunggu GM', 'bg-cyan-50 text-teal border-cyan-200'],
+        approved: [IS_EN ? 'Final' : 'Final', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
     };
     const pomecStatusBadge = (status) => {
         const [label, tone] = POMEC_STATUS[status] || [status || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
@@ -2350,6 +2593,12 @@ function initWorkspace() {
             }
             window.scrollTo({ top: 0 });
             if (action === 'reupload') openPomecUpload(rpt);
+            return;
+        }
+        if (action === 'fix') {
+            window.closeModal('modal-report-detail');
+            window.switchWorkspaceTab('pomec');
+            window.openPomecManualFix?.(rpt);
             return;
         }
         if (action === 'delete') {
@@ -2391,7 +2640,7 @@ function initWorkspace() {
         };
         const yesterday = dayNo(formatWitaIsoDate(new Date())) - 1;
         // Antrean laporan: satu ringkasan yang bisa diklik, bukan diulang per utilitas.
-        const queue = [
+        const queue = pomecRoot.dataset.inputOnly !== '1' ? '' : [
             ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
             ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
             ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
@@ -2399,24 +2648,508 @@ function initWorkspace() {
             const n = POMEC_IMPORTS.filter((imp) => statuses.includes(pomecReportOf(imp.id)?.status)).length;
             return n ? `<button type="button" data-pomec-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
         }).join('');
-        box.innerHTML = `<span class="font-semibold text-slate-600">${IS_EN ? 'Latest update' : 'Pembaruan terakhir'}</span>` + Object.keys(POMEC_TYPES).map((type) => {
+        // Hanya yang perlu ditindaklanjuti: utilitas yang tertinggal / belum ada datanya, dan antrean laporan.
+        // Kalau semua lengkap dan tidak ada antrean, strip ini disembunyikan.
+        const behind = Object.keys(POMEC_TYPES).flatMap((type) => {
             const latest = POMEC_RECORDS.reduce((max, r) => (r.utility_type === type && r.reading_date > max ? r.reading_date : max), '');
             const late = latest ? yesterday - dayNo(latest) : 0;
-            // Data tetap tampil di grafik; titik kuning = ada data yang belum disetujui HOD.
-            const pending = POMEC_RECORDS.some((r) => r.utility_type === type && pomecReportOf(r.pomec_import_id)?.status !== 'reviewed');
-            const dot = !latest ? 'bg-slate-300' : (late > 0 || pending ? 'bg-amber-500' : 'bg-emerald-500');
-            let note = escapeHtml(latest ? formatWitaDateLabel(latest, IS_EN) : (IS_EN ? 'none yet' : 'belum ada'));
-            if (late > 0) note += ` · <span class="text-amber-700 font-semibold">${IS_EN ? `${late} day(s) behind` : `tertinggal ${late} hari`}</span>`;
-            const title = pending ? ` title="${IS_EN ? 'Some data not yet approved by HOD' : 'Ada data yang belum disetujui HOD'}"` : '';
-            return `<span class="inline-flex items-center gap-1.5"${title}><span class="w-1.5 h-1.5 rounded-full ${dot}" aria-hidden="true"></span><span class="font-semibold text-navy">${escapeHtml(pomecLabel(type))}</span>${note}</span>`;
-        }).join('') + (queue ? `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>` : '');
+            if (latest && late <= 0) return [];
+            const note = latest
+                ? `${IS_EN ? `${late} day(s) behind` : `tertinggal ${late} hari`} <span class="font-normal text-slate-500">(${IS_EN ? 'last' : 'terakhir'} ${escapeHtml(formatWitaDateLabel(latest, IS_EN))})</span>`
+                : (IS_EN ? 'no data yet' : 'belum ada data');
+            return [`<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full ${latest ? 'bg-amber-500' : 'bg-slate-300'}" aria-hidden="true"></span><span class="font-semibold text-navy">${escapeHtml(pomecLabel(type))}</span><span class="font-semibold text-amber-700">${note}</span></span>`];
+        });
+        box.classList.toggle('hidden', !behind.length && !queue);
+        box.innerHTML = `<span class="font-semibold text-slate-600">${IS_EN ? 'Needs attention' : 'Perlu perhatian'}</span>${behind.join('')}`
+            + (queue ? `<span class="flex flex-wrap gap-1.5">${queue}</span>` : '');
+    }
+
+    // Kartu KPI, dashboard HOD/staf, dan dashboard GM: bulan terakhir yang ada datanya,
+    // dengan istilah dan hitungan yang sama seperti ringkasan POMEC.
+    function renderPomecSummaries() {
+        const month = pomecDefaultMonth();
+        // Tanpa data (GM: belum ada yang disetujui HOD) tampilkan keterangan, bukan kartu kosong.
+        document.getElementById('gm-pomec-empty')?.classList.toggle('hidden', Boolean(month));
+        if (!month) return;
+        const prev = pomecPrevMonth(month);
+        const ofMonth = (m, match) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === m && match(r));
+        const isPriced = (r) => r.cost !== null;
+        const priced = ofMonth(month, isPriced);
+        const change = pomecChange(pomecPerDay(priced, 'cost'), pomecPerDay(ofMonth(prev, isPriced), 'cost'), prev);
+        const costTypes = Object.keys(POMEC_TYPES).filter((t) => priced.some((r) => r.utility_type === t));
+        const covered = costTypes.map(pomecLabel).join(' + ');
+        const scope = `${covered} · ${IS_EN ? 'before tax' : 'sebelum pajak'}`;
+        const total = priced.length ? pomecRupiah(pomecSum(priced, 'cost')) : '-';
+        const title = `${IS_EN ? 'Utility Cost' : 'Biaya Utilitas'} · ${pomecMonthName(month)}`;
+        const set = (id, text, className) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = text;
+            if (className !== undefined) el.className = className;
+        };
+
+        set('kpi-pomec-title', title);
+        set('kpi-pomec-cost', total);
+        set('kpi-pomec-note', covered);
+        set('kpi-pomec-trend', change.text, `font-semibold ${change.tone}`);
+
+        set('dash-pomec-title', `POMEC Control · ${pomecMonthName(month)}`);
+        set('dash-pomec-cost', total);
+        set('dash-pomec-note', scope);
+        set('dash-pomec-trend', change.text, `font-semibold ${change.tone}`);
+        const list = document.getElementById('dash-pomec-usage');
+        if (list) {
+            list.innerHTML = Object.keys(POMEC_TYPES).map((t) => {
+                const rows = ofMonth(month, (r) => r.utility_type === t);
+                const trend = rows.length
+                    ? pomecChange(pomecDailyAverage(rows), pomecDailyAverage(ofMonth(prev, (r) => r.utility_type === t)), prev)
+                    : { text: '', tone: '' };
+                return `<li class="flex items-baseline justify-between gap-3 py-1.5">
+                    <span class="inline-flex items-center gap-2 text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${pomecColor(t)}" aria-hidden="true"></span>${escapeHtml(pomecLabel(t))}</span>
+                    <span class="text-right font-mono-num"><span class="font-semibold text-navy">${rows.length ? pomecQty(pomecSum(rows, 'total_usage')) : '-'}</span> ${pomecUnitHtml(t)}<span class="block text-[10px] font-semibold ${trend.tone}">${trend.text}</span></span>
+                </li>`;
+            }).join('');
+        }
+
+        set('gm-pomec-title', title);
+        set('gm-pomec-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
+        set('gm-pomec-cost', total);
+        set('gm-pomec-avg', priced.length ? pomecRupiah(pomecPerDay(priced, 'cost')) : '-');
+        set('gm-pomec-trend', change.text || '-', `text-sm font-heading font-bold font-mono-num ${change.tone || 'text-slate-400'}`);
+        set('dash-trend-title', title);
+        set('dash-trend-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
+        if (costTypes.length) {
+            ['gm-chart-pomec-trend', 'dash-pomec-trend-chart'].forEach((id) => drawPomecCostTrend(document.getElementById(id), month, priced, costTypes, title));
+        }
+    }
+
+    // Biaya harian per utilitas pada satu bulan (dashboard GM dan HOD).
+    function drawPomecCostTrend(canvas, month, priced, costTypes, title) {
+        if (!canvas) return;
+        const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        // ponytail: pomecDrawChart membaca bulan & tampilan global; dipinjam sebentar (sinkron) untuk bulan terakhir per hari.
+        const saved = [pomecMonth, pomecView];
+        [pomecMonth, pomecView] = [month, 'day'];
+        try {
+            pomecDrawChart(
+                canvas,
+                costTypes.map((t) => ({ label: pomecLabel(t), rows: priced.filter((r) => r.utility_type === t), key: 'cost', color: pomecColor(t) })),
+                { name: title, format: (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)), legend: true, axis: 'Rp', free: false },
+            );
+        } finally {
+            [pomecMonth, pomecView] = saved;
+        }
+    }
+
+    // Dashboard HOD/staf: kalender kelengkapan input per utilitas x tanggal.
+    let dashCalMonth = '';
+    function renderDashCalendar() {
+        const grid = document.getElementById('dash-cal-grid');
+        if (!grid) return;
+        const today = formatWitaIsoDate(new Date());
+        const months = [...new Set([...POMEC_RECORDS.map(pomecMonthOf), today.slice(0, 7)])].sort();
+        if (!months.includes(dashCalMonth)) dashCalMonth = today.slice(0, 7);
+        const idx = months.indexOf(dashCalMonth);
+        document.querySelectorAll('[data-dash-cal]').forEach((btn) => {
+            const next = months[idx + Number(btn.dataset.dashCal)];
+            btn.disabled = !next;
+            btn.onclick = () => { dashCalMonth = next; renderDashCalendar(); };
+        });
+        document.getElementById('dash-cal-month').textContent = pomecMonthName(dashCalMonth);
+
+        const [y, m] = dashCalMonth.split('-').map(Number);
+        const days = new Date(y, m, 0).getDate();
+        const filled = new Set(POMEC_RECORDS.filter((r) => pomecMonthOf(r) === dashCalMonth)
+            .map((r) => `${r.utility_type}|${formatWitaIsoDate(r.reading_date)}`));
+        const dateOf = (d) => `${dashCalMonth}-${String(d).padStart(2, '0')}`;
+        const dayLabel = (iso) => formatWitaDateLabel(iso, IS_EN);
+        const nums = Array.from({ length: days }, (_, i) => i + 1);
+        const passed = nums.filter((d) => dateOf(d) <= today).length;
+
+        grid.style.gridTemplateColumns = `5.75rem repeat(${days}, minmax(0, 1fr)) 2.75rem`;
+        const header = '<span></span>' + nums.map((d) => `<span class="text-center font-mono-num text-[9px] ${dateOf(d) === today ? 'font-bold text-navy' : 'text-slate-400'}">${d}</span>`).join('')
+            + `<span class="text-right text-slate-400">${IS_EN ? 'Days' : 'Hari'}</span>`;
+        const rows = Object.keys(POMEC_TYPES).map((t) => {
+            let done = 0;
+            const cells = nums.map((d) => {
+                const iso = dateOf(d);
+                const has = filled.has(`${t}|${iso}`);
+                if (has && iso <= today) done += 1;
+                const state = has ? 'filled' : (iso <= today ? 'missing' : 'future');
+                const cls = { filled: 'bg-emerald-500 hover:bg-emerald-600', missing: 'border border-rose-300 bg-rose-50 hover:bg-rose-100', future: 'bg-slate-100' }[state];
+                const text = { filled: IS_EN ? 'filled' : 'terisi', missing: IS_EN ? 'not filled yet' : 'belum diisi', future: IS_EN ? 'upcoming' : 'belum waktunya' }[state];
+                return `<button type="button" data-cal-type="${t}" ${state === 'future' ? 'disabled' : ''} title="${escapeHtml(`${pomecLabel(t)} · ${dayLabel(iso)} · ${text}`)}" aria-label="${escapeHtml(`${pomecLabel(t)} ${dayLabel(iso)} ${text}`)}" class="h-6 rounded-[3px] transition ${cls} ${state === 'future' ? 'cursor-default' : 'cursor-pointer'} ${iso === today ? 'ring-2 ring-navy/40' : ''}"></button>`;
+            }).join('');
+            const full = passed > 0 && done >= passed;
+            return `<span class="inline-flex items-center gap-1.5 min-w-0 text-xs text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${pomecColor(t)}" aria-hidden="true"></span><span class="truncate">${escapeHtml(pomecLabel(t))}</span></span>`
+                + cells
+                + `<span class="text-right font-mono-num text-[11px] font-semibold ${full ? 'text-emerald-700' : 'text-navy'}">${done}/${passed}</span>`;
+        }).join('');
+        grid.innerHTML = header + rows;
+
+        // Ringkasan: tanggal yang terlewat sampai hari ini, per utilitas.
+        const summary = document.getElementById('dash-cal-summary');
+        if (summary) {
+            const gaps = Object.keys(POMEC_TYPES).map((t) => [t, nums.filter((d) => dateOf(d) <= today && !filled.has(`${t}|${dateOf(d)}`))]).filter(([, list]) => list.length);
+            const short = (list) => (list.length > 8 ? `${list.slice(0, 8).join(', ')} +${list.length - 8}` : list.join(', '));
+            summary.innerHTML = !passed
+                ? `<p class="text-slate-500">${IS_EN ? 'This month has not started yet.' : 'Bulan ini belum berjalan.'}</p>`
+                : (gaps.length
+                    ? `<p class="font-semibold text-navy">${IS_EN ? 'Dates not filled yet' : 'Tanggal yang belum diisi'}</p>` + gaps.map(([t, list]) => `<p class="flex items-baseline gap-2"><span class="w-24 shrink-0 text-slate-600">${escapeHtml(pomecLabel(t))}</span><span class="font-mono-num text-crimson-dark">${escapeHtml(short(list))}</span></p>`).join('')
+                    : `<p class="inline-flex items-center gap-2 font-semibold text-emerald-700"><span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>${IS_EN ? `All utilities are filled up to ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.` : `Semua utilitas sudah terisi sampai ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.`}</p>`);
+        }
+        grid.querySelectorAll('[data-cal-type]:not([disabled])').forEach((btn) => btn.addEventListener('click', () => {
+            pomecType = btn.dataset.calType;
+            pomecMonth = dashCalMonth;
+            window.switchWorkspaceTab('pomec');
+            renderPomec();
+            window.scrollTo({ top: 0 });
+        }));
+    }
+
+    // Tahap di Alur Laporan: Engineering melapor lewat POMEC, departemen lain lewat daftar laporan.
+    window.openStatusList = function (status) {
+        if (!engOnly()) return window.jumpToReportsPreset({ status });
+        pomecReportStatus = status;
+        window.switchWorkspaceTab('pomec');
+        renderPomecImports();
+        setTimeout(() => document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    };
+
+    // Menu Export mengikuti tab ('all' = semua utilitas) dan bulan yang sedang dilihat.
+    function setPomecExport(type, month) {
+        ['excel', 'pdf'].forEach((format) => {
+            const link = document.getElementById(`pomec-export-${format}`);
+            link.href = link.dataset.href.replace('__type__', type) + (month ? `?period_month=${month}` : '');
+        });
+    }
+
+    // Tab Perbandingan: dua bulan pilihan, semua utilitas berdampingan. Perubahan dihitung per hari tercatat.
+    function renderPomecCompare(months) {
+        if (!months.includes(pomecCmpA)) pomecCmpA = pomecMonth || months[0] || '';
+        if (!months.includes(pomecCmpB) || pomecCmpB === pomecCmpA) {
+            const prev = pomecPrevMonth(pomecCmpA || '2000-02');
+            pomecCmpB = months.includes(prev) ? prev : (months.find((m) => m !== pomecCmpA) || '');
+        }
+        const options = months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('');
+        [['a', pomecCmpA], ['b', pomecCmpB]].forEach(([side, value]) => {
+            const select = document.getElementById(`pomec-cmp-${side}`);
+            select.innerHTML = options;
+            select.value = value;
+        });
+        const nameA = pomecMonthName(pomecCmpA);
+        const nameB = pomecMonthName(pomecCmpB);
+        // Export dari tab ini: semua utilitas untuk bulan pertama.
+        setPomecExport('all', pomecCmpA);
+        document.getElementById('pomec-cmp-title').textContent = `${IS_EN ? 'Monthly Comparison' : 'Perbandingan Bulanan'} · ${nameA} vs ${nameB}`;
+        document.getElementById('pomec-cmp-head-a').textContent = nameA;
+        document.getElementById('pomec-cmp-head-b').textContent = nameB;
+
+        const rowsOf = (month, type) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === month && r.utility_type === type);
+        const pricedOf = (month) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === month && r.cost !== null);
+        const pricedA = pricedOf(pomecCmpA);
+        const pricedB = pricedOf(pomecCmpB);
+        const costChange = pomecChange(pomecPerDay(pricedA, 'cost'), pomecPerDay(pricedB, 'cost'), pomecCmpB);
+        const kpi = (label, value, hint, tone = 'text-navy') => `<div>
+            <dt class="text-[11px] text-slate-500">${label}</dt>
+            <dd class="text-xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
+            <dd class="text-[11px] text-slate-500">${hint}</dd>
+        </div>`;
+        const perDayText = IS_EN ? 'day' : 'hari';
+        const costHint = (priced) => (priced.length
+            ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${pomecRupiah(pomecPerDay(priced, 'cost'))}/${perDayText}`
+            : (IS_EN ? 'No cost data' : 'Belum ada data biaya'));
+        const costLabel = IS_EN ? 'Utility cost' : 'Biaya utilitas';
+        document.getElementById('pomec-cmp-kpis').innerHTML = [
+            kpi(`${costLabel} · ${escapeHtml(nameA)}`, pricedA.length ? pomecRupiah(pomecSum(pricedA, 'cost')) : '-', costHint(pricedA)),
+            kpi(`${costLabel} · ${escapeHtml(nameB)}`, pricedB.length ? pomecRupiah(pomecSum(pricedB, 'cost')) : '-', costHint(pricedB)),
+            kpi(IS_EN ? 'Cost change per day' : 'Perubahan biaya per hari', escapeHtml(costChange.text || '-'), IS_EN ? 'Electricity + Water, before tax' : 'Listrik + Air, sebelum pajak', costChange.tone || 'text-slate-400'),
+        ].join('');
+
+        // Tabel: pemakaian (satuan utilitas) dan biaya (Rp) per bulan, lalu perubahan rata-rata per hari.
+        // Utilitas dengan lebih dari satu meter (dan listrik: LWBP/WBP) bisa dibuka untuk rinciannya.
+        const cell = (rows, type, small = false) => {
+            if (!rows.length) return '<span class="text-slate-300">—</span>';
+            const cost = rows.some((r) => r.cost !== null) ? `<div class="text-[11px] text-slate-500">${pomecRupiah(pomecSum(rows, 'cost'))}</div>` : '';
+            return `<div><span class="${small ? 'font-medium text-slate-600' : 'font-semibold text-navy'}">${pomecQty(pomecSum(rows, 'total_usage'))}</span> ${pomecUnitHtml(type)}</div>
+                <div class="text-[11px] text-slate-500">${pomecQty(pomecDailyAverage(rows))} ${escapeHtml(pomecUnit(type))}/${perDayText}</div>${cost}`;
+        };
+        // "▲ 3,2% vs Okt 2026" cukup jadi "▲ 3,2%": nama bulan sudah ada di kepala kolom.
+        const pct = (change) => escapeHtml(change.text.replace(/ vs .*/, '') || '-');
+        const changeCell = (a, b, type) => {
+            const usage = pomecChange(pomecDailyAverage(a), pomecDailyAverage(b), pomecCmpB);
+            const hasCost = a.some((r) => r.cost !== null) || b.some((r) => r.cost !== null);
+            const cost = hasCost ? pomecChange(pomecPerDay(a.filter((r) => r.cost !== null), 'cost'), pomecPerDay(b.filter((r) => r.cost !== null), 'cost'), pomecCmpB) : null;
+            return `<div class="font-semibold ${usage.tone}">${pct(usage)} <span class="font-normal text-[11px] text-slate-500">${IS_EN ? 'consumption' : 'pemakaian'}</span></div>
+                ${cost ? `<div class="font-semibold ${cost.tone}">${pct(cost)} <span class="font-normal text-[11px] text-slate-500">${IS_EN ? 'cost' : 'biaya'}</span></div>` : ''}`;
+        };
+        const share = (rows) => {
+            const total = pomecSum(rows, 'lwbp_value') + pomecSum(rows, 'wbp_value');
+            if (!total) return '<span class="text-slate-300">—</span>';
+            const wbp = Math.round((pomecSum(rows, 'wbp_value') / total) * 100);
+            return `<span class="text-slate-600">LWBP ${100 - wbp}% · WBP ${wbp}%</span>`;
+        };
+        document.getElementById('pomec-cmp-rows').innerHTML = Object.keys(POMEC_TYPES).map((type) => {
+            const a = rowsOf(pomecCmpA, type);
+            const b = rowsOf(pomecCmpB, type);
+            const meters = [...new Set([...a, ...b].map((r) => r.meter_name))].sort();
+            const expandable = meters.length > 1 || type === 'electricity';
+            const open = expandable && pomecCmpOpen.has(type);
+            const toggle = expandable
+                ? `<button type="button" data-cmp-expand="${type}" aria-expanded="${open}" aria-label="${IS_EN ? 'Show details' : 'Tampilkan rincian'} ${escapeHtml(pomecLabel(type))}" class="p-0.5 rounded text-slate-400 hover:text-navy cursor-pointer"><svg class="w-3.5 h-3.5 transition ${open ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg></button>`
+                : '<span class="w-[18px]"></span>';
+            const main = `<tr>
+                <td class="py-3 px-5 font-semibold text-navy whitespace-nowrap"><span class="inline-flex items-center gap-2">${toggle}<span class="w-2 h-2 rounded-full" style="background-color:${pomecColor(type)}" aria-hidden="true"></span>${escapeHtml(pomecLabel(type))}</span></td>
+                <td class="py-3 px-5 text-right font-mono-num">${cell(a, type)}</td>
+                <td class="py-3 px-5 text-right font-mono-num">${cell(b, type)}</td>
+                <td class="py-3 px-5 text-right font-mono-num">${changeCell(a, b, type)}</td>
+            </tr>`;
+            if (!open) return main;
+            const sub = (label, cellA, cellB, change) => `<tr class="bg-slate-50/60 dark:bg-white/[0.02]">
+                <td class="py-2 px-5 pl-14 text-slate-600 whitespace-nowrap">${label}</td>
+                <td class="py-2 px-5 text-right font-mono-num">${cellA}</td>
+                <td class="py-2 px-5 text-right font-mono-num">${cellB}</td>
+                <td class="py-2 px-5 text-right font-mono-num">${change}</td>
+            </tr>`;
+            const meterRows = meters.length > 1 ? meters.map((name) => {
+                const ma = a.filter((r) => r.meter_name === name);
+                const mb = b.filter((r) => r.meter_name === name);
+                return sub(escapeHtml(name), cell(ma, type, true), cell(mb, type, true), changeCell(ma, mb, type));
+            }).join('') : '';
+            const peak = type === 'electricity' ? sub(IS_EN ? 'Off-peak / peak share' : 'Porsi LWBP / WBP', share(a), share(b), '') : '';
+            return main + meterRows + peak;
+        }).join('');
+
+        // Grafik: rata-rata biaya per hari, dua batang per utilitas (bulan A tegas, bulan B pudar).
+        const canvas = document.getElementById('pomec-cmp-chart');
+        const costTypes = Object.keys(POMEC_TYPES).filter((t) => POMEC_TYPES[t].cost);
+        const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        const perDay = (month, type) => {
+            const rows = rowsOf(month, type).filter((r) => r.cost !== null);
+            return rows.length ? Math.round(pomecPerDay(rows, 'cost')) : null;
+        };
+        Chart.getChart(canvas)?.destroy();
+        new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels: costTypes.map(pomecLabel),
+                datasets: [
+                    { label: nameA, data: costTypes.map((t) => perDay(pomecCmpA, t)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
+                    { label: nameB, data: costTypes.map((t) => perDay(pomecCmpB, t)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: chartStagger(10, 200),
+                layout: { padding: { top: 6, right: 10 } },
+                plugins: {
+                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
+                    tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${pomecRupiah(item.raw)}/${perDayText}` } },
+                },
+                scales: {
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+                    y: {
+                        beginAtZero: true,
+                        grace: '10%',
+                        grid: { color: chartGridColor() },
+                        border: { display: false },
+                        title: { display: true, text: 'Rp', font: { size: 10, weight: '600' } },
+                        ticks: { font: { size: 10 }, callback: (v) => `Rp ${compact.format(v)}` },
+                    },
+                },
+            },
+        });
+
+        renderPomecCompareSummary(nameA, nameB);
+        renderPomecCompareMonthly(nameA, nameB);
+        renderPomecCompareDaily(nameA, nameB);
+    }
+
+    // Tren antarbulan untuk utilitas & ukuran terpilih; bulan A dan B diberi angka. Klik bulan = jadikan bulan pertama.
+    function renderPomecCompareMonthly(nameA, nameB) {
+        const canvas = document.getElementById('pomec-cmp-monthly');
+        const type = pomecCmpType;
+        const isCost = pomecCmpMetric === 'cost' && Boolean(POMEC_TYPES[type].cost);
+        const rows = POMEC_RECORDS.filter((r) => r.utility_type === type && (!isCost || r.cost !== null));
+        const shades = pomecShades(type) || [pomecColor(type)];
+        // Listrik: LWBP vs WBP, sama dengan tab Listrik.
+        const split = isCost ? ['lwbp_cost', 'wbp_cost'] : ['lwbp_value', 'wbp_value'];
+        const hasSplit = type === 'electricity' && (!isCost || rows.some((r) => r.lwbp_cost !== null && r.lwbp_cost !== undefined));
+        const series = hasSplit
+            ? [{ label: 'LWBP', rows, key: split[0], color: shades[0] }, { label: 'WBP', rows, key: split[1], color: shades[1] }]
+            : [{ label: pomecLabel(type), rows, key: isCost ? 'cost' : 'total_usage', color: pomecColor(type) }];
+        const unit = isCost ? 'Rp' : pomecUnit(type);
+        const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        document.getElementById('pomec-cmp-monthly-note').textContent = `${pomecLabel(type)} · ${isCost ? (IS_EN ? 'cost before tax (IDR)' : 'biaya sebelum pajak (Rp)') : `${IS_EN ? 'consumption' : 'pemakaian'} (${unit})`} · A = ${nameA}, B = ${nameB} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
+        // ponytail: pomecDrawChart membaca tampilan global; dipinjam sebentar (sinkron) sebagai 'month'.
+        const saved = pomecView;
+        pomecView = 'month';
+        try {
+            pomecDrawChart(canvas, series, {
+                name: `${pomecPeriod('month')}: ${pomecLabel(type)}`,
+                format: isCost ? (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)) : (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
+                axis: unit,
+                legend: hasSplit,
+                free: false,
+                // Bulan yang sedang dibandingkan ditandai A/B di labelnya; angka tetap ada di semua bulan.
+                highlight: new Map([[pomecCmpA, 'A'], [pomecCmpB, 'B']]),
+                onPick: (bucket) => {
+                    if (!bucket || bucket.key === pomecCmpA) return;
+                    if (bucket.key === pomecCmpB) pomecCmpB = pomecCmpA;
+                    pomecCmpA = bucket.key;
+                    renderPomec();
+                },
+            });
+        } finally {
+            pomecView = saved;
+        }
+    }
+
+    // Ringkasan otomatis dalam kalimat: selisih biaya per hari, utilitas paling naik/turun, tanggal dengan selisih biaya terbesar.
+    function renderPomecCompareSummary(nameA, nameB) {
+        const box = document.getElementById('pomec-cmp-summary');
+        const ofMonth = (month, match) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === month && match(r));
+        if (!ofMonth(pomecCmpB, () => true).length) {
+            box.textContent = IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`;
+            return;
+        }
+        const sentences = [];
+        const isPriced = (r) => r.cost !== null;
+        const costA = pomecPerDay(ofMonth(pomecCmpA, isPriced), 'cost');
+        const costB = pomecPerDay(ofMonth(pomecCmpB, isPriced), 'cost');
+        if (costA && costB) {
+            const diff = costA - costB;
+            const rate = Math.round((Math.abs(diff) / costB) * 1000) / 10;
+            sentences.push(IS_EN
+                ? `Compared with ${nameB}, utility cost per day is ${diff > 0 ? 'up' : 'down'} ${pomecRupiah(Math.abs(diff))} (${pomecQty(rate)}%).`
+                : `Dibanding ${nameB}, biaya utilitas per hari ${diff > 0 ? 'naik' : 'turun'} ${pomecRupiah(Math.abs(diff))} (${pomecQty(rate)}%).`);
+        }
+
+        // Perubahan pemakaian per hari tiap utilitas; disebut yang paling naik dan paling turun.
+        const changes = Object.keys(POMEC_TYPES).map((type) => {
+            const a = pomecDailyAverage(ofMonth(pomecCmpA, (r) => r.utility_type === type));
+            const b = pomecDailyAverage(ofMonth(pomecCmpB, (r) => r.utility_type === type));
+            return { type, pct: a && b ? Math.round(((a - b) / b) * 1000) / 10 : null };
+        }).filter((c) => c.pct !== null).sort((x, y) => y.pct - x.pct);
+        const up = changes.find((c) => c.pct > 0);
+        const down = [...changes].reverse().find((c) => c.pct < 0);
+        if (up) sentences.push(IS_EN ? `Largest increase: ${pomecLabel(up.type)} consumption +${pomecQty(up.pct)}% per day.` : `Kenaikan terbesar: pemakaian ${pomecLabel(up.type)} +${pomecQty(up.pct)}% per hari.`);
+        if (down) sentences.push(IS_EN ? `Largest decrease: ${pomecLabel(down.type)} ${pomecQty(down.pct)}% per day.` : `Penurunan terbesar: ${pomecLabel(down.type)} ${pomecQty(down.pct)}% per hari.`);
+
+        // Tanggal dengan selisih biaya (listrik + air) terbesar antara kedua bulan.
+        const byDay = (month) => ofMonth(month, isPriced).reduce((sums, r) => {
+            const day = Number(formatWitaIsoDate(r.reading_date).slice(8));
+            sums[day] = (sums[day] || 0) + Number(r.cost || 0);
+            return sums;
+        }, {});
+        const dayA = byDay(pomecCmpA);
+        const dayB = byDay(pomecCmpB);
+        const widest = Object.keys(dayA).filter((d) => d in dayB)
+            .reduce((best, d) => (Math.abs(dayA[d] - dayB[d]) > Math.abs(best ? dayA[best] - dayB[best] : -1) ? d : best), null);
+        if (widest) {
+            sentences.push(IS_EN
+                ? `Widest daily cost gap on day ${widest}: ${pomecRupiah(dayA[widest])} vs ${pomecRupiah(dayB[widest])}.`
+                : `Selisih biaya harian terbesar di tanggal ${widest}: ${pomecRupiah(dayA[widest])} vs ${pomecRupiah(dayB[widest])}.`);
+        }
+        box.textContent = sentences.join(' ') || (IS_EN ? 'No notable change.' : 'Tidak ada perubahan yang menonjol.');
+    }
+
+    // Per tanggal untuk satu utilitas: batang = bulan A, garis = bulan B; tooltip menyebut selisihnya.
+    function renderPomecCompareDaily(nameA, nameB) {
+        const type = pomecCmpType;
+        const hasCost = Boolean(POMEC_TYPES[type].cost);
+        if (!hasCost) pomecCmpMetric = 'usage';
+        const isCost = pomecCmpMetric === 'cost';
+        document.querySelectorAll('[data-cmp-type]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.cmpType === type ? 'true' : 'false'));
+        document.querySelectorAll('[data-cmp-metric]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.cmpMetric === pomecCmpMetric ? 'true' : 'false'));
+        document.getElementById('pomec-cmp-metric').classList.toggle('hidden', !hasCost);
+
+        const key = isCost ? 'cost' : 'total_usage';
+        const unit = isCost ? 'Rp' : pomecUnit(type);
+        const byDay = (month) => POMEC_RECORDS
+            .filter((r) => pomecMonthOf(r) === month && r.utility_type === type && (!isCost || r.cost !== null))
+            .reduce((sums, r) => {
+                const day = Number(formatWitaIsoDate(r.reading_date).slice(8));
+                sums[day] = (sums[day] || 0) + Number(r[key] || 0);
+                return sums;
+            }, {});
+        const daysIn = (month) => {
+            const [y, m] = (month || '2000-01').split('-').map(Number);
+            return new Date(y, m, 0).getDate();
+        };
+        const sumA = byDay(pomecCmpA);
+        const sumB = byDay(pomecCmpB);
+        const labels = Array.from({ length: Math.max(daysIn(pomecCmpA), daysIn(pomecCmpB)) }, (_, i) => i + 1);
+        const series = (sums) => labels.map((d) => (d in sums ? Number(sums[d].toFixed(2)) : null));
+        document.getElementById('pomec-cmp-daily-note').textContent = `${pomecLabel(type)} · ${isCost ? (IS_EN ? 'cost before tax (IDR)' : 'biaya sebelum pajak (Rp)') : `${IS_EN ? 'consumption' : 'pemakaian'} (${unit})`} · ${IS_EN ? 'bars' : 'batang'}: ${nameA}, ${IS_EN ? 'line' : 'garis'}: ${nameB}`;
+
+        const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        const format = isCost ? (v) => pomecRupiah(v) : (v) => `${pomecQty(v)} ${unit}`;
+        const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
+        const canvas = document.getElementById('pomec-cmp-daily');
+        canvas.setAttribute('aria-label', document.getElementById('pomec-cmp-daily-note').textContent);
+        Chart.getChart(canvas)?.destroy();
+        new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    { label: nameA, data: series(sumA), backgroundColor: pomecColor(type), maxBarThickness: 22, borderWidth: 0 },
+                    { type: 'line', label: nameB, data: series(sumB), borderColor: muted, backgroundColor: muted, borderWidth: 2, pointRadius: 2, pointHoverRadius: 4, tension: 0.3, spanGaps: true, order: -1 },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: chartStagger(10, 200),
+                interaction: { mode: 'index', intersect: false },
+                layout: { padding: { top: 6, right: 10 } },
+                plugins: {
+                    // Legend selalu bulan A dulu, walau garis bulan B digambar di depan.
+                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' }, sort: (x, y) => x.datasetIndex - y.datasetIndex } },
+                    tooltip: {
+                        footerColor: '#CBD5E1',
+                        callbacks: {
+                            title: (items) => (items.length ? `${IS_EN ? 'Day' : 'Tanggal'} ${items[0].label}` : ''),
+                            label: (item) => `${item.dataset.label}: ${item.raw === null ? '-' : format(item.raw)}`,
+                            footer: (items) => {
+                                const [a, b] = [items.find((i) => i.datasetIndex === 0)?.raw, items.find((i) => i.datasetIndex === 1)?.raw];
+                                if (a == null || b == null || !b) return '';
+                                const diff = a - b;
+                                const rate = Math.round((diff / b) * 1000) / 10;
+                                return `${IS_EN ? 'Difference' : 'Selisih'}: ${diff > 0 ? '+' : diff < 0 ? '−' : ''}${format(Math.abs(diff))} (${rate > 0 ? '▲' : rate < 0 ? '▼' : '='} ${pomecQty(Math.abs(rate))}%)`;
+                            },
+                        },
+                    },
+                },
+                scales: {
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+                    y: {
+                        beginAtZero: true,
+                        grace: '10%',
+                        grid: { color: chartGridColor() },
+                        border: { display: false },
+                        title: { display: true, text: unit, font: { size: 10, weight: '600' } },
+                        ticks: { font: { size: 10 }, maxTicksLimit: 6, callback: (v) => (isCost ? `Rp ${compact.format(v)}` : pomecQty(v)) },
+                    },
+                },
+            },
+        });
     }
 
     function renderPomec() {
+        renderDashCalendar();
         if (!pomecRoot) return;
         renderPomecFreshness();
+        // Staf input: tanpa grafik dan analisis, cukup status pembaruan dan laporannya.
+        if (pomecRoot.dataset.inputOnly === '1') {
+            renderPomecImports();
+            return;
+        }
+        renderPomecSummaries();
         const months = pomecMonths();
-        if (!months.includes(pomecMonth)) pomecMonth = months[0] || '';
+        if (!months.includes(pomecMonth)) pomecMonth = pomecDefaultMonth();
 
         const select = document.getElementById('pomec-month-filter');
         select.innerHTML = months.length
@@ -2434,29 +3167,62 @@ function initWorkspace() {
         document.querySelectorAll('[data-pomec-view]').forEach((btn) => {
             btn.setAttribute('aria-pressed', btn.dataset.pomecView === pomecView ? 'true' : 'false');
         });
+        document.querySelectorAll('[data-pomec-chart]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.pomecChart === pomecChartType ? 'true' : 'false'));
+        // Validasi untuk tab aktif: grafik mana yang tidak bisa memakai jenis terpilih, dan alasannya.
+        const singleSeries = ['gas', 'solar'].includes(pomecType) || (pomecType === 'water' && pomecMeter);
+        const pieReason = IS_EN ? 'Pie/Doughnut needs at least 2 series' : 'Pie/Donat butuh minimal 2 seri';
+        const warnings = [];
+        if (['pie', 'doughnut'].includes(pomecChartType)) {
+            if (pomecType === 'all') warnings.push(IS_EN ? 'Consumption cards have 1 series each — they stay 3D Column.' : 'Kartu pemakaian per utilitas hanya 1 seri — tetap Kolom 3D.');
+            if (singleSeries) warnings.push(IS_EN ? 'The chart on this tab has 1 series — shown as 3D Column.' : 'Grafik di tab ini hanya 1 seri — ditampilkan sebagai Kolom 3D.');
+        }
+        if (['line', 'area'].includes(pomecChartType) && pomecType !== 'compare') {
+            warnings.push(IS_EN ? 'Share charts (composition) are shown as 3D Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom 3D.');
+        }
+        const warningBox = document.getElementById('pomec-chart-warning');
+        warningBox.textContent = warnings.join(' ');
+        warningBox.classList.toggle('hidden', !warnings.length);
+        document.querySelectorAll('[data-pomec-chart="pie"], [data-pomec-chart="doughnut"]').forEach((btn) => {
+            btn.title = singleSeries ? `${pieReason} — ${IS_EN ? 'this tab has 1 series' : 'tab ini hanya punya 1 seri'}` : '';
+        });
+        document.querySelectorAll('[data-pomec-stack]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', (btn.dataset.pomecStack === 'stack') === pomecStacked ? 'true' : 'false');
+            btn.disabled = ['line', 'pie', 'doughnut'].includes(pomecChartType);
+        });
 
+        const isCompare = pomecType === 'compare';
+        setPomecExport(pomecType, pomecMonth);
         const showAll = pomecType === 'all';
+        // Baris filter berisi kontrol periode milik tab aktif: bulan + "Grafik per", atau dua bulan di Perbandingan.
+        document.querySelectorAll('[data-pomec-period]').forEach((el) => el.classList.toggle('hidden', isCompare));
+        document.querySelectorAll('[data-pomec-compare]').forEach((el) => el.classList.toggle('hidden', !isCompare));
+        document.getElementById('pomec-compare-view').classList.toggle('hidden', !isCompare);
         document.getElementById('pomec-overview').classList.toggle('hidden', !showAll);
-        document.getElementById('pomec-detail').classList.toggle('hidden', showAll);
+        document.getElementById('pomec-detail').classList.toggle('hidden', !POMEC_TYPES[pomecType]);
+        if (isCompare) {
+            renderPomecCompare(months);
+            return;
+        }
         if (showAll) {
             renderPomecOverview(monthRecords, daysInMonth);
             return;
         }
 
-        const rows = monthRecords.filter((r) => r.utility_type === pomecType);
-        document.getElementById('pomec-detail-title').textContent = `${pomecLabel(pomecType)} · ${pomecMonthName(pomecMonth)}`;
-        const usageTitle = {
-            day: IS_EN ? 'Daily usage' : 'Pemakaian harian',
-            week: IS_EN ? 'Weekly usage' : 'Pemakaian mingguan',
-            month: IS_EN ? 'Monthly usage' : 'Pemakaian bulanan',
-        }[pomecView];
-        document.getElementById('pomec-detail-note').textContent = `${usageTitle} (${pomecUnit(pomecType)})`;
-        ['excel', 'pdf'].forEach((format) => {
-            const link = document.getElementById(`pomec-export-${format}`);
-            link.href = link.dataset.href.replace('__type__', pomecType) + (pomecMonth ? `?period_month=${pomecMonth}` : '');
-        });
+        const typeRows = monthRecords.filter((r) => r.utility_type === pomecType);
+        const meterNames = [...new Set(typeRows.map((r) => r.meter_name))].sort();
+        if (pomecMeter && !meterNames.includes(pomecMeter)) pomecMeter = '';
+        renderPomecDetailControls(meterNames);
+        // Data bulan berjalan sampai tanggal terakhir yang diimpor; meter terpilih; biaya listrik + PPJ bila aktif.
+        const rows = pomecWithPpj(typeRows.filter(pomecMeterOf));
+        document.getElementById('pomec-detail-title').textContent = `${pomecLabel(pomecType)}${pomecMeter ? ` · ${pomecMeter}` : ''} · ${pomecMonthName(pomecMonth)}`;
+        // Satu baris yang menjelaskan satuan: pemakaian per utilitas, dan dasar biayanya.
+        const costNote = pomecPpjOn()
+            ? (IS_EN ? ` · cost in IDR incl. ${pomecPpjText} (rate from the PLN file)` : ` · biaya dalam Rp termasuk ${pomecPpjText} (tarif dari file PLN)`)
+            : (IS_EN ? ' · cost in IDR before tax' : ' · biaya dalam Rp sebelum pajak');
+        document.getElementById('pomec-detail-note').textContent = `${IS_EN ? 'Consumption in' : 'Pemakaian dalam'} ${pomecUnit(pomecType)}`
+            + (POMEC_TYPES[pomecType].cost ? costNote : (IS_EN ? ' · no price in source file' : ' · tanpa harga di file sumber'));
 
-        renderPomecStats(rows);
+        renderPomecStats(rows, typeRows);
         renderPomecRows();
         renderPomecChart(rows);
     }
@@ -2478,7 +3244,7 @@ function initWorkspace() {
                 { id: 'meter_name', header: 'Meter', accessor: (r) => r.meter_name, visible: () => pomecMultiMeter, tdClass: 'font-medium text-navy whitespace-nowrap', cell: (r) => escapeHtml(r.meter_name) },
                 {
                     id: 'total_usage',
-                    header: () => `${IS_EN ? 'Usage' : 'Pemakaian'} (${pomecUnit(pomecType)})`,
+                    header: () => `${IS_EN ? 'Consumption' : 'Pemakaian'} (${pomecUnit(pomecType)})`,
                     accessor: (r) => Number(r.total_usage || 0),
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
@@ -2509,10 +3275,10 @@ function initWorkspace() {
         if (!pomecRecordsTable) return;
 
         // Urut meter dulu: pengurutan stabil menjaga baris pada tanggal yang sama tetap berurutan.
-        const rows = POMEC_RECORDS.filter((r) => r.utility_type === pomecType && pomecMonthOf(r) === pomecMonth)
+        const rows = POMEC_RECORDS.filter((r) => r.utility_type === pomecType && pomecMonthOf(r) === pomecMonth && pomecMeterOf(r))
             .sort((a, b) => a.meter_name.localeCompare(b.meter_name));
         pomecMultiMeter = new Set(rows.map((r) => r.meter_name)).size > 1;
-        const key = `${pomecType}|${pomecMonth}`;
+        const key = `${pomecType}|${pomecMonth}|${pomecMeter}`;
         pomecRecordsTable.setData(rows, { resetPage: key !== pomecRecordsKey });
         pomecRecordsKey = key;
     }
@@ -2536,7 +3302,8 @@ function initWorkspace() {
                     },
                 },
                 tooltip: {
-                    filter: (item) => item.dataset.type !== 'line',
+                    // Garis rata-rata cukup di footer; garis bulan lalu tetap tampil sebagai baris sendiri.
+                    filter: (item) => !item.dataset.average,
                     // Footer berisi perbandingan rata-rata, jadi harus tetap mudah dibaca.
                     footerColor: '#CBD5E1',
                     callbacks: {
@@ -2545,9 +3312,9 @@ function initWorkspace() {
                         footer: (items) => {
                             if (!items.length) return '';
                             const datasets = items[0].chart.data.datasets;
-                            const average = datasets.find((d) => d.type === 'line')?.data[0];
-                            const total = items.reduce((sum, item) => sum + Number(item.raw || 0), 0);
-                            const lines = datasets.filter((d) => d.type !== 'line').length > 1 ? [`Total: ${format(total)}`] : [];
+                            const average = datasets.find((d) => d.average)?.data[0];
+                            const total = items.filter((item) => !item.dataset.prev).reduce((sum, item) => sum + Number(item.raw || 0), 0);
+                            const lines = datasets.filter((d) => !d.average && !d.prev).length > 1 ? [`Total: ${format(total)}`] : [];
                             const { days } = buckets[items[0].dataIndex];
                             if (average) {
                                 const diff = Math.round((total / average - 1) * 100);
@@ -2571,10 +3338,11 @@ function initWorkspace() {
         };
     }
 
-    function pomecBar(label, data, color, stacked = false) {
-        // Celah 2px antar tumpukan.
-        return { label, data, backgroundColor: color, borderRadius: 3, maxBarThickness: 22, borderColor: chartPointBorderColor(), borderWidth: { top: stacked ? 2 : 0 } };
+    function pomecBar(label, data, color, maxBarThickness) {
+        // Tanpa celah antar tumpukan: warna dan sisi 3D sudah memisahkan. Sudut tajam supaya sisi 3D menyambung rapi.
+        return { label, data, backgroundColor: color, borderRadius: 0, maxBarThickness, borderWidth: 0 };
     }
+
 
     // Angka di atas batang yang perlu diperhatikan: hari menonjol atau bulan terpilih.
     const pomecMarker = (marks, format) => ({
@@ -2589,24 +3357,33 @@ function initWorkspace() {
             ctx.textBaseline = 'bottom';
             marks.forEach((marked, i) => {
                 if (!marked) return;
-                const bars = chart.data.datasets.flatMap((d, di) => (d.type !== 'line' && d.data[i] !== null && chart.isDatasetVisible(di)
+                const bars = chart.data.datasets.flatMap((d, di) => (!d.average && !d.prev && d.data[i] !== null && chart.isDatasetVisible(di)
                     ? [{ value: d.data[i], bar: chart.getDatasetMeta(di).data[i] }]
                     : []));
                 if (!bars.length) return;
                 const text = format(bars.reduce((sum, b) => sum + b.value, 0), true);
                 const half = ctx.measureText(text).width / 2;
-                const x = Math.min(Math.max(bars[0].bar.x, chartArea.left + half), chartArea.right - half);
+                // Di atas tutup 3D: geser ke tengah balok dan naik setinggi kedalamannya, ditambah jarak 5px.
+                // Titik garis tidak punya lebar: tanpa kedalaman 3D.
+                const depth = bars[0].bar.width ? depthSize(bars[0].bar.width) : 0;
+                const x = Math.min(Math.max(bars[0].bar.x + depth / 2, chartArea.left + half), chartArea.right - half);
                 // Angka yang akan menimpa angka sebelumnya dilewati; tooltip tetap memuatnya.
                 if (x - half < lastRight + 4) return;
                 lastRight = x + half;
-                ctx.fillText(text, x, Math.min(...bars.map((b) => b.bar.y)) - 3);
+                ctx.fillText(text, x, Math.min(...bars.map((b) => b.bar.y)) - depth * 0.55 - 5);
             });
             ctx.restore();
         },
     });
 
+    const pomecAlpha = (hex, alpha) => {
+        const n = parseInt(hex.slice(1), 16);
+        return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+    };
+
+
     // Tambah garis rata-rata harian dan tandai hari yang menonjol.
-    function pomecWithAverage(bars) {
+    function pomecWithAverage(bars, format = null) {
         const totals = bars[0].data.map((_, i) => {
             const values = bars.map((b) => b.data[i]).filter((v) => v !== null);
             return values.length ? values.reduce((sum, v) => sum + v, 0) : null;
@@ -2616,11 +3393,12 @@ function initWorkspace() {
         let high = totals.map((v) => v !== null && average > 0 && v >= average * POMEC_HIGH);
         // Kalau lebih dari seperempat hari "menonjol" (mis. gas: hari ganti tabung vs hari kosong), itu pola biasa.
         if (high.filter(Boolean).length > recorded.length / 4) high = high.map(() => false);
-        const muted = isDarkTheme() ? '#94A3B8' : '#475569';
+        // Tipis dan agak transparan supaya tidak "memotong" batang.
+        const muted = isDarkTheme() ? 'rgba(203,213,225,0.6)' : 'rgba(71,85,105,0.55)';
 
         return { marks: high, datasets: [
             ...bars,
-            { type: 'line', label: IS_EN ? 'Average' : 'Rata-rata', data: totals.map(() => average), borderColor: muted, backgroundColor: muted, borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 0, pointStyle: 'line', order: -1 },
+            { type: 'line', average: true, stack: 'average', label: `${IS_EN ? 'Average' : 'Rata-rata'}${format ? ` (${format(Math.round(average))})` : ''}`, data: totals.map(() => average), borderColor: muted, backgroundColor: muted, borderWidth: 1, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 0, pointStyle: 'line', order: -1 },
         ] };
     }
 
@@ -2659,10 +3437,27 @@ function initWorkspace() {
 
     // Baris yang digambar: bulan terpilih saja, kecuali tampilan bulanan.
     const pomecChartRows = (monthRows, allRows) => (pomecView === 'month' ? allRows : monthRows);
+    // Baris bulan sebelumnya untuk garis pembanding di tampilan harian.
+    const pomecPrevRows = (match) => {
+        const prev = pomecCompareMonth();
+        return POMEC_RECORDS.filter((r) => pomecMonthOf(r) === prev && match(r));
+    };
 
     // series = [{ label, rows, key, color }]
-    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6 }) {
+    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6, simple = false, axis = '', free = true, highlight = null, onPick = null }) {
         const view = pomecView;
+        const isPie = ['pie', 'doughnut'].includes(pomecChartType);
+        // Pie butuh minimal dua bagian; grafik satu seri (mis. kartu kecil) tetap batang 3D.
+        const type = free && !(isPie && series.length < 2) ? pomecChartType : 'bar';
+        if (free && !simple) {
+            pomecChartNote(canvas.parentElement.parentElement, type !== pomecChartType
+                ? (IS_EN ? `${pomecTypeName(pomecChartType)} needs at least 2 series — this chart is shown as 3D Column.` : `${pomecTypeName(pomecChartType)} butuh minimal 2 seri — grafik ini ditampilkan sebagai Kolom 3D.`)
+                : '');
+        }
+        // Garis biasa tidak ditumpuk (tiap seri garisnya sendiri); batang dan area mengikuti pilihan.
+        const stack = series.length === 1 || (type !== 'line' && (free ? pomecStacked : true));
+        // Rata-rata, garis bulan lalu, dan angka total hanya bermakna kalau seri dijumlahkan.
+        const additive = stack;
         // Tanggal tercatat per kelompok, dihitung sekali jalan.
         const recorded = {};
         series.forEach((item) => item.rows.forEach((r) => {
@@ -2672,81 +3467,304 @@ function initWorkspace() {
             .map((bucket) => ({ ...bucket, days: recorded[bucket.key]?.size || 0 }))
             // Bulan tanpa data untuk grafik ini tidak perlu digambar sebagai kolom kosong.
             .filter((bucket) => view !== 'month' || bucket.days);
-        const bars = series.map((item) => {
+        const bars = series.map((item, index) => {
             const sums = {};
             item.rows.forEach((r) => {
                 const key = pomecBucketKey(r, view);
                 sums[key] = (sums[key] || 0) + Number(r[item.key] || 0);
             });
             const data = buckets.map((b) => (b.key in sums ? Number(sums[b.key].toFixed(2)) : null));
-            return pomecBar(item.label, data, item.color, series.length > 1);
+            if (type !== 'bar') {
+                return {
+                    type: 'line', label: item.label, data, borderColor: item.color,
+                    backgroundColor: type === 'area' ? pomecAlpha(item.color, 0.35) : item.color,
+                    // Area bertumpuk: tiap seri mengisi sampai seri di bawahnya.
+                    fill: type === 'area' ? (stack && index > 0 ? '-1' : 'origin') : false,
+                    borderWidth: 2, cubicInterpolationMode: 'monotone', pointRadius: view === 'day' ? 2 : 3, pointHoverRadius: 4, spanGaps: true,
+                };
+            }
+            // 30 batang harian perlu ramping; minggu/bulan sedikit batang, boleh lebih tebal supaya tidak terlihat kosong.
+            return pomecBar(item.label, data, item.color, view === 'day' ? 22 : 48);
         });
+        if (type === 'pie' || type === 'doughnut') {
+            pomecDrawPie(canvas, series, bars, type, { name, format, view });
+            return;
+        }
         let datasets = bars;
         let marks = [];
-        if (view === 'day') ({ datasets, marks } = pomecWithAverage(bars));
-        if (view === 'month') marks = buckets.map((b) => b.key === pomecMonth);
+        if (view === 'day' && !simple && additive) {
+            ({ datasets, marks } = pomecWithAverage(bars, format));
+            // Bulan lalu pada tanggal yang sama, dijumlah semua seri, sebagai garis tipis di belakang batang.
+            const prevSums = {};
+            series.forEach((item) => (item.prevRows || []).forEach((r) => {
+                const day = Number(formatWitaIsoDate(r.reading_date).slice(8));
+                prevSums[day] = (prevSums[day] || 0) + Number(r[item.key] || 0);
+            }));
+            if (Object.keys(prevSums).length) {
+                const faint = isDarkTheme() ? 'rgba(148,163,184,0.55)' : 'rgba(71,85,105,0.4)';
+                datasets.push({
+                    type: 'line', prev: true, stack: 'prev', order: -2,
+                    label: pomecMonthName(pomecCompareMonth()),
+                    data: buckets.map((b) => (b.label in prevSums ? Number(prevSums[b.label].toFixed(2)) : null)),
+                    borderColor: faint, backgroundColor: faint, borderWidth: 1.5, cubicInterpolationMode: 'monotone',
+                    pointRadius: 0, pointHoverRadius: 3, pointStyle: 'line',
+                });
+            }
+        }
+        // Minggu dan bulan batangnya sedikit, jadi semua diberi angka supaya bisa dibandingkan langsung.
+        if (view !== 'day' && !simple && additive) marks = buckets.map(() => true);
         // Minggu dan bulan menampilkan jumlah hari di bawah labelnya.
-        const labels = buckets.map((b) => (view === 'day' ? b.label : [b.label, `${b.days} ${IS_EN ? 'days' : 'hari'}`]));
+        // highlight (Map key -> tanda): mis. bulan A/B di Perbandingan, ditulis di baris kedua label.
+        const labels = buckets.map((b) => (view === 'day' ? b.label : [b.label, `${b.days} ${IS_EN ? 'days' : 'hari'}${highlight?.has(b.key) ? ` · ${highlight.get(b.key)}` : ''}`]));
 
         // Selalu dibuat ulang: jenis dan jumlah dataset berubah antar tampilan.
         Chart.getChart(canvas)?.destroy();
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', `${pomecPeriod(view)}: ${name}`);
         const options = pomecBarOptions(buckets, format, legend, ticks, view);
+        options.scales.x.stacked = stack;
+        options.scales.y.stacked = stack;
+        // Satuan di sumbu: jelas mana pemakaian (kWh, m³, …) dan mana biaya (Rp).
+        if (axis) options.scales.y.title = { display: true, text: axis, font: { size: 10, weight: '600' } };
+        options.onHover = (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; };
+        options.onClick = (e, els, chart) => (onPick
+            ? els[0] && onPick(buckets[els[0].index])
+            : pomecChartClick(chart, e, els, series, buckets, view));
         // Ruang untuk angka di atas batang tertinggi.
-        if (marks.some(Boolean)) options.scales.y.grace = '10%';
+        if (marks.some(Boolean)) options.scales.y.grace = '15%';
+        // Ruang di kanan-atas untuk sisi 3D batang.
+        options.layout = { padding: { top: 6, right: 10 } };
         new Chart(canvas, { type: 'bar', data: { labels, datasets }, options, plugins: [pomecMarker(marks, format)] });
+    }
+
+    const pomecTypeName = (type) => ({
+        bar: IS_EN ? '3D Column' : 'Kolom 3D', line: IS_EN ? 'Line' : 'Garis', area: 'Area', pie: 'Pie', doughnut: IS_EN ? 'Doughnut' : 'Donat',
+    })[type];
+
+    // Validasi: kalau jenis pilihan tidak bisa dipakai di grafik ini, tulis alasannya di bawah grafik (bukan diam-diam berganti).
+    function pomecChartNote(container, text) {
+        if (!container) return;
+        let note = container.querySelector(':scope > [data-chart-note]');
+        if (!text) {
+            note?.remove();
+            return;
+        }
+        if (!note) {
+            note = document.createElement('p');
+            note.dataset.chartNote = '';
+            note.className = 'text-[11px] text-amber-700';
+            container.appendChild(note);
+        }
+        note.textContent = `ⓘ ${text}`;
+    }
+
+    // Mode Pie/Donut dari menu Tampilan grafik: satu irisan per seri, nilainya total selama periode yang tampil.
+    function pomecDrawPie(canvas, series, bars, type, { name, format, view }) {
+        const totals = bars.map((dataset) => dataset.data.reduce((sum, v) => sum + (v || 0), 0));
+        const total = totals.reduce((sum, v) => sum + v, 0) || 1;
+        const share = (v) => pomecQty(Math.round((v / total) * 1000) / 10);
+        Chart.getChart(canvas)?.destroy();
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', `${pomecPeriod(view)}: ${name}`);
+        canvas.style.cursor = 'default';
+        new Chart(canvas, {
+            type,
+            data: {
+                labels: series.map((item, i) => `${item.label} · ${share(totals[i])}%`),
+                datasets: [{ data: totals, backgroundColor: series.map((item) => item.color), borderColor: chartPointBorderColor(), borderWidth: 2, hoverOffset: 6 }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: type === 'doughnut' ? '60%' : 0,
+                animation: doughnutAnimation(),
+                layout: { padding: 8 },
+                plugins: {
+                    legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11, weight: '600' } } },
+                    tooltip: { callbacks: { label: (item) => `${series[item.dataIndex].label}: ${format(item.raw)} (${share(item.raw)}%)` } },
+                },
+            },
+        });
+    }
+
+    // Donut komposisi: total di tengah, legenda HTML berisi persen dan nilai. Disembunyikan kalau bagiannya kurang dari dua.
+    // items = [{ label, value, color }]; format(v, short) seperti grafik lain.
+    function pomecDonut(id, items, format, centerLabel = 'Total') {
+        const box = document.getElementById(id);
+        const canvas = document.getElementById(`${id}-chart`);
+        const parts = items.filter((item) => item.value > 0);
+        box.classList.toggle('hidden', parts.length < 2);
+        Chart.getChart(canvas)?.destroy();
+        if (parts.length < 2) return false;
+        const total = parts.reduce((sum, item) => sum + item.value, 0);
+        const share = (value) => pomecQty(Math.round((value / total) * 1000) / 10);
+        // Ikut Pengaturan grafik: Pie/Donat apa adanya; Kolom, Garis, dan Area jadi kolom 3D per bagian
+        // (komposisi bukan deret waktu, jadi garis/area tidak bermakna di sini).
+        const type = ['pie', 'doughnut'].includes(pomecChartType) ? pomecChartType : 'bar';
+        pomecChartNote(box, ['line', 'area'].includes(pomecChartType)
+            ? (IS_EN ? `A share is not a time series — ${pomecTypeName(pomecChartType)} is shown as 3D Column here.` : `Porsi bukan deret waktu — ${pomecTypeName(pomecChartType)} ditampilkan sebagai Kolom 3D di sini.`)
+            : '');
+        // Total di tengah hanya untuk donat (ada lubangnya).
+        document.getElementById(`${id}-center`).innerHTML = type !== 'doughnut' ? '' : `<span class="text-[10px] text-slate-500">${escapeHtml(centerLabel)}</span>
+            <span class="text-sm font-heading font-bold font-mono-num text-navy">${escapeHtml(format(total, true))}</span>`;
+        document.getElementById(`${id}-legend`).innerHTML = parts.map((item) => `<li class="flex items-baseline justify-between gap-3">
+            <span class="inline-flex items-center gap-2 min-w-0 text-slate-600"><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color:${item.color}" aria-hidden="true"></span><span class="truncate">${escapeHtml(item.label)}</span></span>
+            <span class="text-right font-mono-num whitespace-nowrap"><span class="font-semibold text-navy">${share(item.value)}%</span> <span class="text-slate-500">${escapeHtml(format(item.value, true))}</span></span>
+        </li>`).join('');
+        const tooltip = { callbacks: { label: (item) => `${item.label}: ${format(item.raw)} (${share(item.raw)}%)` } };
+        new Chart(canvas, type === 'bar'
+            ? {
+                type: 'bar',
+                data: {
+                    labels: parts.map((item) => item.label),
+                    datasets: [{ data: parts.map((item) => item.value), backgroundColor: parts.map((item) => item.color), maxBarThickness: 34, borderWidth: 0 }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: chartStagger(40, 200),
+                    layout: { padding: { top: 10, right: 14, bottom: 4 } },
+                    // Nama dan nilai sudah ada di legenda samping: sumbu disembunyikan supaya ringkas.
+                    scales: { x: { display: false }, y: { display: false, beginAtZero: true } },
+                    plugins: { legend: { display: false }, tooltip },
+                },
+            }
+            : {
+                type,
+                data: {
+                    labels: parts.map((item) => item.label),
+                    datasets: [{ data: parts.map((item) => item.value), backgroundColor: parts.map((item) => item.color), borderColor: chartPointBorderColor(), borderWidth: 2, hoverOffset: 6 }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: type === 'doughnut' ? '64%' : 0,
+                    animation: doughnutAnimation(),
+                    plugins: { legend: { display: false }, tooltip },
+                },
+            });
+        return true;
+    }
+
+    // Klik batang: bulan/minggu turun ke tampilan harian, hari membuka laporan yang memuat tanggal itu.
+    function pomecChartClick(chart, e, els, series, buckets, view) {
+        // Batang selalu di depan garis rata-rata/bulan lalu, jadi indeks dataset < series.length.
+        const hit = chart.getElementsAtEventForMode(e, 'nearest', { intersect: true }, false).find((el) => el.datasetIndex < series.length)
+            || els.find((el) => el.datasetIndex < series.length && chart.data.datasets[el.datasetIndex].data[el.index] !== null);
+        const bucket = hit && buckets[hit.index];
+        if (!bucket) return;
+        if (view !== 'day') {
+            if (view === 'month') pomecMonth = bucket.key;
+            pomecView = 'day';
+            renderPomec();
+            return;
+        }
+        // Batang yang diklik dulu, baru seri lain di tanggal yang sama.
+        const ordered = [series[hit.datasetIndex], ...series.filter((_, i) => i !== hit.datasetIndex)];
+        // Dalam satu seri, unggahan terbaru yang memuat tanggal itu.
+        const rec = ordered.map((item) => item.rows.filter((r) => pomecBucketKey(r, 'day') === bucket.key)
+            .sort((a, b) => b.pomec_import_id - a.pomec_import_id)[0]).find(Boolean);
+        const rpt = rec && pomecReportOf(rec.pomec_import_id);
+        if (rpt) return window.openReportDetail(rpt.id);
+        window.showToast(IS_EN ? `No report found for ${bucket.title}.` : `Laporan untuk ${bucket.title} tidak ditemukan.`, 'error');
     }
 
     // Satu sumbu per grafik: biaya (sama-sama rupiah) boleh digabung, pemakaian beda satuan dipisah.
     function renderPomecOverview(monthRecords, daysInMonth) {
-        const hints = {
-            day: IS_EN ? 'Dashed line: daily average. Numbers: days 25% or more above it.' : 'Garis putus-putus: rata-rata harian. Angka: hari yang 25% atau lebih di atas rata-rata.',
-            week: IS_EN ? 'One bar per week (Monday to Sunday), with the number of recorded days.' : 'Satu batang per minggu (Senin–Minggu), dengan jumlah hari tercatat.',
-            month: IS_EN ? 'One bar per month. The number marks the selected month.' : 'Satu batang per bulan. Angka menandai bulan terpilih.',
-        };
-        document.getElementById('pomec-chart-hint').textContent = hints[pomecView];
+        document.getElementById('pomec-usage-title').textContent = `${IS_EN ? 'Consumption' : 'Pemakaian'} · ${pomecMonthName(pomecMonth)}`;
 
         const priced = monthRecords.filter((r) => r.cost !== null);
         const chartPriced = pomecChartRows(priced, POMEC_RECORDS.filter((r) => r.cost !== null));
         const costTypes = Object.keys(POMEC_TYPES).filter((t) => chartPriced.some((r) => r.utility_type === t));
         const costCanvas = document.getElementById('pomec-chart-cost');
+        // Petunjuk singkat; detail angka ada di tooltip. Garis rata-rata hanya ada kalau seri dijumlahkan.
+        const averaged = costTypes.length <= 1 || (['bar', 'area'].includes(pomecChartType) && pomecStacked);
+        const hints = {
+            day: (averaged ? (IS_EN ? 'Dashed line: daily average · ' : 'Garis putus-putus: rata-rata harian · ') : '')
+                + (IS_EN ? 'Click the chart to open that day\'s report' : 'Klik grafik untuk membuka laporan hari itu'),
+            week: IS_EN ? 'Monday–Sunday · Click the chart to see that week per day' : 'Senin–Minggu · Klik grafik untuk melihat minggu itu per hari',
+        };
+        // Judul ikut "Grafik per": Harian / Mingguan / Bulanan.
+        document.getElementById('pomec-cost-chart-title').textContent = IS_EN ? `${pomecPeriod(pomecView)} Utility Cost` : `Biaya Utilitas ${pomecPeriod(pomecView)}`;
+        document.getElementById('pomec-chart-hint').textContent = ['pie', 'doughnut'].includes(pomecChartType) && costTypes.length > 1
+            ? (IS_EN ? 'Share of each utility over the period shown' : 'Porsi tiap utilitas selama periode yang ditampilkan')
+            : hints[pomecView];
+        // Kartu "Perlu Tindakan": laporan yang belum selesai, dengan rinciannya.
+        const pending = [
+            [['submitted', 'in_review'], IS_EN ? 'awaiting HOD' : 'menunggu HOD'],
+            [['returned'], IS_EN ? 'returned' : 'dikembalikan'],
+            [['draft'], 'draft'],
+        ].map(([statuses, label]) => [POMEC_IMPORTS.filter((imp) => statuses.includes(pomecReportOf(imp.id)?.status)).length, label]);
+        document.getElementById('pomec-kpi-action').textContent = pending.reduce((sum, [n]) => sum + n, 0);
+        document.getElementById('pomec-kpi-action-sub').textContent = pending.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(' · ')
+            || (IS_EN ? 'all reports approved' : 'semua laporan disetujui');
         // Tanpa data biaya: kartunya disembunyikan, bukan ditampilkan kosong.
         document.getElementById('pomec-cost-card').classList.toggle('hidden', !costTypes.length);
         if (!costTypes.length) {
             Chart.getChart(costCanvas)?.destroy();
         } else {
             const monthTypes = costTypes.filter((t) => priced.some((r) => r.utility_type === t));
-            document.getElementById('pomec-cost-title').textContent = `${IS_EN ? 'Cost' : 'Biaya'} ${pomecMonthName(pomecMonth)}`;
+            document.getElementById('pomec-cost-title').textContent = `${IS_EN ? 'Utility Cost' : 'Biaya Utilitas'} · ${pomecMonthName(pomecMonth)}`;
             document.getElementById('pomec-month-cost').textContent = priced.length ? pomecRupiah(pomecSum(priced, 'cost')) : '-';
+            // Cakupan biaya disebut jelas, supaya tidak terbaca sebagai total semua utilitas.
             document.getElementById('pomec-cost-note').textContent = monthTypes.length
-                ? `${monthTypes.map(pomecLabel).join(' + ')}, ${IS_EN ? 'before tax. Gas and diesel files have no cost.' : 'sebelum pajak. File gas dan solar tidak memuat biaya.'}`
+                ? `${monthTypes.map(pomecLabel).join(' + ')} · ${IS_EN ? 'before tax' : 'sebelum pajak'}`
                 : (IS_EN ? 'No cost data for this month.' : 'Belum ada data biaya bulan ini.');
+            // Dibandingkan per hari supaya bulan yang belum lengkap tetap adil.
+            const prevPriced = pomecPrevRows((r) => r.cost !== null);
+            const change = pomecChange(pomecPerDay(priced, 'cost'), pomecPerDay(prevPriced, 'cost'));
+            document.getElementById('pomec-cost-avg').textContent = priced.length ? pomecRupiah(pomecPerDay(priced, 'cost')) : '-';
+            document.getElementById('pomec-cost-vs-label').textContent = `${IS_EN ? 'Daily vs' : 'Harian vs'} ${pomecMonthName(pomecCompareMonth())}`;
+            const vs = document.getElementById('pomec-cost-vs');
+            vs.textContent = change.text || '-';
+            vs.className = `text-xl font-heading font-extrabold font-mono-num ${change.tone || 'text-slate-400'}`;
             const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
             pomecDrawChart(
                 costCanvas,
+                // Ringkasan cukup satu garis bantu (rata-rata); garis bulan lalu ada di grafik rincian.
                 costTypes.map((t) => ({ label: pomecLabel(t), rows: chartPriced.filter((r) => r.utility_type === t), key: 'cost', color: pomecColor(t) })),
-                { name: IS_EN ? 'Cost per utility' : 'Biaya per utilitas', format: (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)), legend: true },
+                { name: IS_EN ? 'Cost per utility' : 'Biaya per utilitas', format: (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)), legend: true, axis: 'Rp' },
             );
         }
 
+        const shortRp = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+        const rupiah = (v, short) => (short ? `Rp ${shortRp.format(v)}` : pomecRupiah(v));
+        // Wadah ditampilkan dulu: Chart.js mengukur canvas saat dibuat.
+        document.getElementById('pomec-share-row').classList.remove('hidden');
+        const pricedTypes = Object.keys(POMEC_TYPES).filter((t) => priced.some((r) => r.utility_type === t));
+        // Di mode Pie/Donut, grafik biaya di atas sudah menampilkan porsi per utilitas: donut ini tidak diulang.
+        const pieMode = ['pie', 'doughnut'].includes(pomecChartType);
+        const byType = pomecDonut('pomec-share-cost', pieMode ? [] : pricedTypes.map((t) => ({
+            label: pomecLabel(t), value: pomecSum(priced.filter((r) => r.utility_type === t), 'cost'), color: pomecColor(t),
+        })), rupiah);
+        const byMeter = pomecDonut('pomec-share-meter', pricedTypes.flatMap((t) => {
+            const shades = pomecShades(t) || [pomecColor(t)];
+            return [...new Set(priced.filter((r) => r.utility_type === t).map((r) => r.meter_name))].sort().map((name, i) => ({
+                label: name, value: pomecSum(priced.filter((r) => r.utility_type === t && r.meter_name === name), 'cost'), color: shades[i % shades.length],
+            }));
+        }), rupiah);
+        document.getElementById('pomec-share-row').classList.toggle('hidden', !byType && !byMeter);
+
         Object.keys(POMEC_TYPES).forEach((type) => {
             const canvas = document.getElementById(`pomec-mini-${type}`);
+            const card = canvas.closest('[data-mini]');
             const rows = monthRecords.filter((r) => r.utility_type === type);
             const chartRows = pomecChartRows(rows, POMEC_RECORDS.filter((r) => r.utility_type === type));
-            const card = canvas.closest('[data-mini]');
             const recorded = Object.keys(pomecDaily(rows)).length;
             const trend = rows.length ? pomecTrend(rows, type) : { text: '', tone: '' };
+            // Semua kartu sama susunannya: total, rata-rata harian + tren, lalu biaya kalau ada.
             let sub = IS_EN ? 'No data this month.' : 'Belum ada data bulan ini.';
+            let cost = '';
             if (rows.length) {
-                sub = rows.some((r) => r.cost !== null)
-                    ? pomecRupiah(pomecSum(rows, 'cost'))
-                    : `${IS_EN ? 'Average' : 'Rata-rata'} ${pomecQty(pomecDailyAverage(rows))} ${pomecUnit(type)}/${IS_EN ? 'day' : 'hari'}`;
+                sub = `${IS_EN ? 'Avg' : 'Rata-rata'} ${pomecQty(pomecDailyAverage(rows))} ${pomecUnit(type)}/${IS_EN ? 'day' : 'hari'}`;
                 // Jumlah hari hanya disebut kalau bulannya belum lengkap.
                 if (recorded < daysInMonth) sub += ` · ${recorded}/${daysInMonth} ${IS_EN ? 'days' : 'hari'}`;
+                if (rows.some((r) => r.cost !== null)) cost = `${IS_EN ? 'Cost' : 'Biaya'} ${pomecRupiah(pomecSum(rows, 'cost'))}`;
             }
             card.querySelector('[data-total]').textContent = pomecQty(pomecSum(rows, 'total_usage'));
             card.querySelector('[data-sub]').textContent = sub;
+            card.querySelector('[data-cost]').textContent = cost;
+            card.querySelector('[data-cost]').classList.toggle('hidden', !cost);
             card.querySelector('[data-trend]').textContent = trend.text;
             card.querySelector('[data-trend]').className = `font-semibold ${trend.tone}`;
             // Tanpa data, kartu cukup satu baris keterangan.
@@ -2760,7 +3778,9 @@ function initWorkspace() {
                 canvas,
                 [{ label: pomecLabel(type), rows: chartRows, key: 'total_usage', color: pomecColor(type) }],
                 {
-                    name: `${IS_EN ? 'Usage' : 'Pemakaian'} ${pomecLabel(type)}`,
+                    name: `${IS_EN ? 'Consumption' : 'Pemakaian'} ${pomecLabel(type)}`,
+                    // Grafik kecil cukup batangnya; garis rata-rata dan bulan lalu ada di grafik rincian.
+                    simple: true,
                     // Satuan sudah tertulis di kartu, sumbu dan angka batang cukup angkanya.
                     format: (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${pomecUnit(type)}`),
                     ticks: 4,
@@ -2773,8 +3793,22 @@ function initWorkspace() {
         const canvas = document.getElementById('pomec-chart-trend');
         if (!canvas) return;
 
-        const rows = pomecChartRows(monthRows, POMEC_RECORDS.filter((r) => r.utility_type === pomecType));
-        const unit = pomecUnit(pomecType);
+        // Biaya hanya untuk utilitas yang file sumbernya memuat harga (listrik & air).
+        const hasCost = Boolean(POMEC_TYPES[pomecType]?.cost);
+        if (!hasCost) pomecMetric = 'usage';
+        const isCost = pomecMetric === 'cost';
+        document.getElementById('pomec-metric').classList.toggle('hidden', !hasCost);
+        document.querySelectorAll('[data-pomec-metric]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.pomecMetric === pomecMetric ? 'true' : 'false'));
+        const unit = isCost ? 'Rp' : pomecUnit(pomecType);
+        const costBasis = pomecPpjOn() ? (IS_EN ? `incl. ${pomecPpjText}` : `termasuk ${pomecPpjText}`) : (IS_EN ? 'before tax' : 'sebelum pajak');
+        document.getElementById('pomec-chart-title').textContent = pomecType === 'electricity'
+            ? `${IS_EN ? `${pomecPeriod(pomecView)} trend` : `Tren ${pomecPeriod(pomecView)}`} LWBP vs WBP (${isCost ? `Rp, ${costBasis}` : 'kWh'})`
+            : (isCost
+                ? `${pomecPeriod(pomecView)}: ${IS_EN ? 'cost' : 'biaya'} (Rp, ${costBasis})`
+                : `${pomecPeriod(pomecView)}: ${IS_EN ? 'consumption' : 'pemakaian'} (${unit})`);
+
+        const all = pomecWithPpj(POMEC_RECORDS.filter((r) => r.utility_type === pomecType && pomecMeterOf(r) && (!isCost || r.cost !== null)));
+        const rows = pomecChartRows(monthRows.filter((r) => !isCost || r.cost !== null), all);
         const meterNames = [...new Set(rows.map((r) => r.meter_name))].sort();
         const shades = pomecShades(pomecType);
         // Tanpa data, area grafik disembunyikan; tabel sudah menjelaskan.
@@ -2783,18 +3817,31 @@ function initWorkspace() {
             Chart.getChart(canvas)?.destroy();
             return;
         }
+        // Garis bulan lalu = total semua meter, cukup ditempel di satu seri.
+        const prevRows = pomecWithPpj(pomecPrevRows((r) => r.utility_type === pomecType && pomecMeterOf(r) && (!isCost || r.cost !== null)));
+        const key = isCost ? 'cost' : 'total_usage';
+        // Listrik: LWBP vs WBP, untuk kWh maupun Rp (biaya per tarif dari kolom Rp file PLN).
+        const split = isCost ? ['lwbp_cost', 'wbp_cost'] : ['lwbp_value', 'wbp_value'];
+        const hasSplit = !isCost || rows.some((r) => r.lwbp_cost !== null && r.lwbp_cost !== undefined);
         let series;
-        if (pomecType === 'electricity') {
-            series = [{ label: 'LWBP', rows, key: 'lwbp_value', color: shades[0] }, { label: 'WBP', rows, key: 'wbp_value', color: shades[1] }];
+        if (pomecType === 'electricity' && hasSplit) {
+            series = [{ label: 'LWBP', rows, key: split[0], color: shades[0] }, { label: 'WBP', rows, key: split[1], color: shades[1] }];
+            series[1].prevRows = [];
+            series[0].prevRows = prevRows.map((r) => ({ ...r, [split[0]]: Number(r[split[0]] || 0) + Number(r[split[1]] || 0) }));
         } else if (shades && meterNames.length > 1) {
-            series = meterNames.map((name, i) => ({ label: name, rows: rows.filter((r) => r.meter_name === name), key: 'total_usage', color: shades[i % shades.length] }));
+            series = meterNames.map((name, i) => ({ label: name, rows: rows.filter((r) => r.meter_name === name), key, color: shades[i % shades.length] }));
+            series[0].prevRows = prevRows;
         } else {
-            series = [{ label: pomecLabel(pomecType), rows, key: 'total_usage', color: pomecColor(pomecType) }];
+            series = [{ label: pomecLabel(pomecType), rows, key, color: pomecColor(pomecType), prevRows }];
         }
 
+        const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
         pomecDrawChart(canvas, series, {
-            name: `${IS_EN ? 'Usage' : 'Pemakaian'} ${pomecLabel(pomecType)}`,
-            format: (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
+            name: `${isCost ? (IS_EN ? 'Cost' : 'Biaya') : (IS_EN ? 'Consumption' : 'Pemakaian')} ${pomecLabel(pomecType)}`,
+            format: isCost
+                ? (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v))
+                : (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
+            axis: unit,
             legend: true,
         });
     }
@@ -2802,7 +3849,7 @@ function initWorkspace() {
     // Tabel laporan POMEC (TanStack): satu baris per unggahan beserta status laporannya.
     let pomecReportsTable;
     let pomecReportsFilter = '';
-    const POMEC_STATUS_ORDER = { returned: 0, draft: 1, submitted: 2, in_review: 3, reviewed: 4 };
+    const POMEC_STATUS_ORDER = { returned: 0, draft: 1, submitted: 2, in_review: 3, reviewed: 4, approved: 5 };
 
     function renderPomecImports() {
         if (!document.getElementById('pomec-imports-tbody')) return;
@@ -2855,7 +3902,7 @@ function initWorkspace() {
                 {
                     // Satuan berbeda antar utilitas, jadi kolom ini tidak diurutkan.
                     id: 'usage',
-                    header: () => (IS_EN ? 'Usage' : 'Pemakaian'),
+                    header: () => (IS_EN ? 'Consumption' : 'Pemakaian'),
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
                     cell: (x) => `<span class="font-semibold text-navy">${pomecQty(x.imp.total_usage)}</span> ${pomecUnitHtml(x.imp.utility_type)}
@@ -2906,6 +3953,12 @@ function initWorkspace() {
         renderPomecImports();
     }));
     // Ringkasan antrean di atas halaman langsung membuka daftar laporan dengan status itu.
+    // Kartu "Perlu Tindakan" membuka daftar laporan yang menunggu HOD.
+    document.getElementById('pomec-kpi-action-card')?.addEventListener('click', () => {
+        pomecReportStatus = 'submitted';
+        renderPomecImports();
+        document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     document.getElementById('pomec-freshness')?.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-pomec-queue]');
         if (!btn) return;
@@ -2959,6 +4012,47 @@ function initWorkspace() {
         });
     });
 
+    document.querySelectorAll('[data-pomec-metric]').forEach((btn) => btn.addEventListener('click', () => {
+        pomecMetric = btn.dataset.pomecMetric;
+        renderPomec();
+    }));
+
+    document.querySelectorAll('[data-pomec-chart]').forEach((btn) => btn.addEventListener('click', () => {
+        pomecChartType = btn.dataset.pomecChart;
+        localStorage.setItem('pomec_chart_type', pomecChartType);
+        renderPomec();
+    }));
+    document.querySelectorAll('[data-pomec-stack]').forEach((btn) => btn.addEventListener('click', () => {
+        pomecStacked = btn.dataset.pomecStack === 'stack';
+        localStorage.setItem('pomec_chart_stack', btn.dataset.pomecStack);
+        renderPomec();
+    }));
+
+    // Menu Export (<details>) ditutup setelah formatnya dipilih.
+    ['excel', 'pdf'].forEach((format) => document.getElementById(`pomec-export-${format}`)?.addEventListener('click', (e) => {
+        e.currentTarget.closest('details').open = false;
+    }));
+    document.querySelectorAll('[data-cmp-type]').forEach((btn) => btn.addEventListener('click', () => {
+        pomecCmpType = btn.dataset.cmpType;
+        renderPomec();
+    }));
+    document.querySelectorAll('[data-cmp-metric]').forEach((btn) => btn.addEventListener('click', () => {
+        pomecCmpMetric = btn.dataset.cmpMetric;
+        renderPomec();
+    }));
+    document.getElementById('pomec-cmp-rows')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cmp-expand]');
+        if (!btn) return;
+        const type = btn.dataset.cmpExpand;
+        if (!pomecCmpOpen.delete(type)) pomecCmpOpen.add(type);
+        renderPomec();
+    });
+    ['a', 'b'].forEach((side) => document.getElementById(`pomec-cmp-${side}`)?.addEventListener('change', (e) => {
+        if (side === 'a') pomecCmpA = e.target.value;
+        else pomecCmpB = e.target.value;
+        renderPomec();
+    }));
+
     document.getElementById('pomec-month-filter')?.addEventListener('change', (e) => {
         pomecMonth = e.target.value;
         renderPomec();
@@ -2967,8 +4061,20 @@ function initWorkspace() {
     document.querySelectorAll('[data-pomec-open]').forEach((btn) => {
         btn.addEventListener('click', () => {
             pomecType = btn.dataset.pomecOpen;
+            pomecMeter = '';
             renderPomec();
         });
+    });
+    document.getElementById('pomec-meter-group')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pomec-meter]');
+        if (!btn) return;
+        pomecMeter = btn.dataset.pomecMeter;
+        renderPomec();
+    });
+    document.getElementById('pomec-ppj-toggle')?.addEventListener('click', () => {
+        pomecPpj = !pomecPpj;
+        localStorage.setItem('pomec_ppj', pomecPpj ? '1' : '0');
+        renderPomec();
     });
 
     const pomecDialog = document.getElementById('pomec-upload-panel');
@@ -3184,21 +4290,7 @@ function initWorkspace() {
                 return;
             }
             pomecDialog.close();
-            window.showToast(data.message, 'success');
-            if (data.replaced_import_id) {
-                POMEC_RECORDS = POMEC_RECORDS.filter((r) => r.pomec_import_id !== data.replaced_import_id);
-                POMEC_IMPORTS = POMEC_IMPORTS.filter((i) => i.id !== data.replaced_import_id);
-            }
-            if (data.import) {
-                POMEC_RECORDS = [...(data.import.records || []), ...POMEC_RECORDS];
-                POMEC_IMPORTS.unshift(data.import);
-                // Langsung tampilkan data yang baru disimpan.
-                pomecType = data.import.utility_type;
-                pomecMonth = data.import.period_month;
-            }
-            if (data.report) upsertReportInState(data.report);
-            renderPomec();
-            renderPomecImports();
+            applyPomecCommit(data);
         } catch {
             showPomecMessage(T.networkError);
             btn.disabled = false;
@@ -3206,6 +4298,118 @@ function initWorkspace() {
     }
     document.getElementById('pomec-commit-btn')?.addEventListener('click', () => commitPomec('submit'));
     document.getElementById('pomec-draft-btn')?.addEventListener('click', () => commitPomec('draft'));
+
+    // Hasil simpan (unggah Excel maupun input manual) dimasukkan ke state halaman.
+    function applyPomecCommit(data) {
+        window.showToast(data.message, 'success');
+        if (data.replaced_import_id) {
+            POMEC_RECORDS = POMEC_RECORDS.filter((r) => r.pomec_import_id !== data.replaced_import_id);
+            POMEC_IMPORTS = POMEC_IMPORTS.filter((i) => i.id !== data.replaced_import_id);
+        }
+        if (data.import) {
+            POMEC_RECORDS = [...(data.import.records || []), ...POMEC_RECORDS];
+            POMEC_IMPORTS.unshift(data.import);
+            // Langsung tampilkan data yang baru disimpan.
+            pomecType = data.import.utility_type;
+            pomecMonth = data.import.period_month;
+        }
+        if (data.report) upsertReportInState(data.report);
+        renderPomec();
+        renderPomecImports();
+    }
+
+    // Tambah data manual: kolom yang tampil mengikuti utilitas (listrik LWBP/WBP, biaya hanya listrik & air).
+    const manualDialog = document.getElementById('pomec-manual-panel');
+    if (manualDialog) {
+        const form = document.getElementById('pomec-manual-form');
+        const typeSelect = document.getElementById('pomec-manual-type');
+        const meterSelect = document.getElementById('pomec-manual-meter');
+        const errorBox = document.getElementById('pomec-manual-error');
+        const meters = JSON.parse(manualDialog.dataset.meters);
+        const showError = (text) => {
+            errorBox.textContent = text || '';
+            errorBox.classList.toggle('hidden', !text);
+        };
+        const syncFields = () => {
+            const type = typeSelect.value;
+            const option = typeSelect.selectedOptions[0];
+            meterSelect.innerHTML = meters[type].map((m) => `<option>${escapeHtml(m)}</option>`).join('');
+            document.getElementById('pomec-manual-unit').textContent = option.dataset.unit;
+            const show = { electricity: type === 'electricity', usage: type !== 'electricity', cost: option.dataset.cost === '1' };
+            form.querySelectorAll('[data-manual-for]').forEach((label) => {
+                const on = show[label.dataset.manualFor];
+                label.classList.toggle('hidden', !on);
+                const input = label.querySelector('input');
+                input.required = on;
+                input.disabled = !on;
+            });
+        };
+        typeSelect.addEventListener('change', syncFields);
+        manualDialog.querySelectorAll('[data-pomec-manual-close]').forEach((b) => b.addEventListener('click', () => manualDialog.close()));
+
+        const replaceInput = form.querySelector('[name="replace_report_id"]');
+        const fixNote = document.getElementById('pomec-manual-fix-note');
+        const setFixMode = (rpt) => {
+            replaceInput.value = rpt ? rpt.id : '';
+            fixNote.classList.toggle('hidden', !rpt);
+            if (rpt) {
+                fixNote.innerHTML = `<strong>${IS_EN ? 'Fixing' : 'Memperbaiki'} ${escapeHtml(rpt.report_code)}.</strong> `
+                    + (rpt.review_note ? `${IS_EN ? 'Note' : 'Catatan'}: ${escapeHtml(rpt.review_note)}` : '');
+            }
+            // Draft tidak dipakai untuk perbaikan: hasilnya langsung dikirim ulang ke HOD.
+            form.querySelector('button[value="draft"]')?.classList.toggle('hidden', !!rpt);
+        };
+
+        // Perbaiki laporan input manual yang dikembalikan HOD/GM: form terisi nilai lama.
+        window.openPomecManualFix = function (rpt) {
+            const record = POMEC_RECORDS.find((r) => r.pomec_import_id === rpt.pomec_import_id);
+            if (!record) return window.showToast(IS_EN ? 'Data for this report was not found.' : 'Data laporan ini tidak ditemukan.', 'error');
+            form.reset();
+            typeSelect.value = record.utility_type;
+            syncFields();
+            meterSelect.value = record.meter_name;
+            const set = (name, value) => { const el = form.elements[name]; if (el && value !== null && value !== undefined) el.value = value; };
+            set('reading_date', String(record.reading_date).slice(0, 10));
+            set('lwbp_value', record.lwbp_value);
+            set('wbp_value', record.wbp_value);
+            set('total_usage', record.total_usage);
+            set('cost', record.cost === null ? null : Math.round(record.cost));
+            set('notes', record.notes);
+            setFixMode(rpt);
+            showError('');
+            manualDialog.showModal();
+        };
+
+        document.getElementById('pomec-manual-toggle')?.addEventListener('click', () => {
+            form.reset();
+            setFixMode(null);
+            // Mulai dari utilitas yang sedang dibuka, kalau ada.
+            if (POMEC_TYPES[pomecType]) typeSelect.value = pomecType;
+            syncFields();
+            showError('');
+            manualDialog.showModal();
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const buttons = form.querySelectorAll('button[type="submit"]');
+            const body = new FormData(form);
+            body.set('intent', e.submitter?.value || 'submit');
+            buttons.forEach((b) => { b.disabled = true; });
+            showError('');
+            try {
+                const res = await fetch('/pomec/manual', { method: 'POST', headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' }, body });
+                const data = await res.json();
+                if (!res.ok) return showError(extractErrorMessage(data, T.saveFailed));
+                manualDialog.close();
+                applyPomecCommit(data);
+            } catch {
+                showError(T.networkError);
+            } finally {
+                buttons.forEach((b) => { b.disabled = false; });
+            }
+        });
+    }
 
     // -------------------------------------------------------------------------
     // 7. Topology, Profile Password & Admin Controls
@@ -3596,7 +4800,9 @@ function initWorkspace() {
         );
 
         const actionCss = {
-            reviewed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            returned_by_gm: 'bg-rose-50 text-crimson-dark border-rose-200',
+            reviewed: 'bg-cyan-50 text-teal border-cyan-200',
             submitted: 'bg-amber-50 text-amber-800 border-amber-200',
             returned: 'bg-rose-50 text-crimson-dark border-rose-200',
             in_review: 'bg-cyan-50 text-teal border-cyan-200',
@@ -4541,118 +5747,25 @@ function initWorkspace() {
         const gmData = boot.gmCharts;
         if (!gmData) return;
 
-        const pomecCanvas = document.getElementById('gm-chart-pomec-trend');
-        if (pomecCanvas && gmData.pomec) {
-            Chart.getChart(pomecCanvas)?.destroy();
-            new Chart(pomecCanvas, {
-                type: 'bar',
-                data: {
-                    labels: gmData.pomec.labels || [],
-                    datasets: [
-                        {
-                            label: 'LWBP (kWh)',
-                            data: gmData.pomec.lwbp || [],
-                            backgroundColor: chartLwbpBarColor(),
-                            borderRadius: { topLeft: 4, topRight: 4 },
-                            stack: 'elec',
-                            yAxisID: 'y',
-                            barPercentage: 0.65,
-                            categoryPercentage: 0.72,
-                            maxBarThickness: 28,
-                            order: 2,
-                        },
-                        {
-                            label: 'WBP (kWh)',
-                            data: gmData.pomec.wbp || [],
-                            backgroundColor: '#F59E0B',
-                            borderRadius: { topLeft: 4, topRight: 4 },
-                            stack: 'elec',
-                            yAxisID: 'y',
-                            barPercentage: 0.65,
-                            categoryPercentage: 0.72,
-                            maxBarThickness: 28,
-                            order: 2,
-                        },
-                        {
-                            type: 'line',
-                            label: IS_EN ? 'PDAM Water (m³)' : 'Air PDAM (m³)',
-                            data: gmData.pomec.water || [],
-                            borderColor: '#1E6B7B',
-                            backgroundColor: makeChartAreaGradient('rgba(30, 107, 123, 0.16)', 'rgba(30, 107, 123, 0.0)'),
-                            fill: true,
-                            borderWidth: 2.25,
-                            pointRadius: 3,
-                            pointBackgroundColor: '#1E6B7B',
-                            pointBorderColor: chartPointBorderColor(),
-                            pointBorderWidth: 1.5,
-                            pointHoverRadius: 5.5,
-                            pointHoverBorderWidth: 2,
-                            tension: 0.38,
-                            yAxisID: 'y1',
-                            order: 0,
-                        },
-                    ],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    animation: chartStagger(18, 200),
-                    interaction: { mode: 'index', intersect: false },
-                    plugins: {
-                        legend: {
-                            position: 'top',
-                            align: 'end',
-                            labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } },
-                        },
-                    },
-                    scales: {
-                        x: {
-                            stacked: true,
-                            grid: { display: false },
-                            border: { display: false },
-                            ticks: { font: { size: 11 } },
-                        },
-                        y: {
-                            stacked: true,
-                            position: 'left',
-                            grid: { color: chartGridColor() },
-                            border: { display: false },
-                            ticks: {
-                                font: { size: 11 },
-                                callback: (v) => `${Number(v).toLocaleString('id-ID')} kWh`,
-                            },
-                        },
-                        y1: {
-                            position: 'right',
-                            grid: { drawOnChartArea: false },
-                            border: { display: false },
-                            ticks: {
-                                font: { size: 11 },
-                                callback: (v) => `${v} m³`,
-                            },
-                        },
-                    },
-                },
-            });
-        }
-
+        // Grafik POMEC di dashboard GM digambar renderPomecSummaries(), sama dengan ringkasan POMEC.
         const statusCanvas = document.getElementById('gm-chart-report-status');
         if (statusCanvas && gmData.reportStatus) {
             Chart.getChart(statusCanvas)?.destroy();
             const rs = gmData.reportStatus;
-            const hasAny = (rs.reviewed + rs.submitted + rs.returned + rs.draft) > 0;
+            const hasAny = (rs.approved + rs.reviewed + rs.submitted + rs.returned + rs.draft) > 0;
             new Chart(statusCanvas, {
                 type: 'doughnut',
                 data: {
                     labels: [
-                        IS_EN ? 'Reviewed' : 'Disetujui HOD',
-                        IS_EN ? 'Submitted' : 'Menunggu Review',
-                        IS_EN ? 'Returned' : 'Perlu Revisi',
+                        IS_EN ? 'Final (GM)' : 'Final (GM)',
+                        IS_EN ? 'Awaiting GM' : 'Menunggu GM',
+                        IS_EN ? 'Awaiting HOD' : 'Menunggu HOD',
+                        IS_EN ? 'Returned' : 'Dikembalikan',
                         'Draft',
                     ],
                     datasets: [{
-                        data: hasAny ? [rs.reviewed, rs.submitted, rs.returned, rs.draft] : [1],
-                        backgroundColor: hasAny ? ['#059669', '#D97706', '#F04E30', isDarkTheme() ? '#475569' : '#CBD5E1'] : chartEmptyTrackColor(),
+                        data: hasAny ? [rs.approved, rs.reviewed, rs.submitted, rs.returned, rs.draft] : [1],
+                        backgroundColor: hasAny ? ['#059669', '#0891B2', '#D97706', '#F04E30', isDarkTheme() ? '#475569' : '#CBD5E1'] : chartEmptyTrackColor(),
                         borderWidth: 0,
                         borderRadius: hasAny ? 4 : 0,
                         spacing: hasAny ? 2 : 0,
@@ -4762,7 +5875,9 @@ function initWorkspace() {
         );
 
         const actionClasses = {
-            reviewed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            returned_by_gm: 'bg-rose-50 text-crimson-dark border-rose-200',
+            reviewed: 'bg-cyan-50 text-teal border-cyan-200',
             in_review: 'bg-cyan-50 text-teal border-cyan-200',
             returned: 'bg-rose-50 text-crimson-dark border-rose-200',
             submitted: 'bg-amber-50 text-amber-800 border-amber-200',

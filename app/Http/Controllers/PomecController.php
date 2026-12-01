@@ -76,19 +76,59 @@ class PomecController extends Controller
             $intent = $data['intent'] ?? 'submit';
             $import = $service->commitPreview($preview, $user, $intent, $replace);
             session()->forget($sessionKey);
-            $report = $import->report()->with(['department', 'template', 'creator', 'reviewer', 'histories.user'])->first();
 
-            // Kode batch tetap tercatat di riwayat & audit log; popup cukup bahasa sehari-hari.
-            return response()->json([
-                'message' => "{$import->total_rows} data {$this->describe($import)} "
-                    .($intent === 'draft' && ! $replace ? 'disimpan sebagai draft.' : "dikirim ke HOD ({$report->report_code})."),
-                'import' => $import->load(['uploader:id,name', 'records', 'report:id,pomec_import_id,report_code,status']),
-                'report' => $report,
-                'replaced_import_id' => $oldImportId,
-            ], 201);
+            return $this->committed($import, $intent === 'draft' && ! $replace, $oldImportId);
         } catch (\RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
+    }
+
+    /** Tambah satu baris tanpa Excel; tetap jadi laporan yang disetujui HOD. */
+    public function manual(Request $request, PomecExcelService $service): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user()->load('extraPermissions');
+        abort_unless($user->canModifyPomec(), 403);
+
+        $type = (string) $request->input('utility_type');
+        $isElec = $type === 'electricity';
+        $data = $request->validate([
+            'utility_type' => ['required', Rule::in(array_keys(PomecRecord::TYPES))],
+            'reading_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'meter_name' => ['required', Rule::in(PomecRecord::METERS[$type] ?? [])],
+            'lwbp_value' => [Rule::requiredIf($isElec), 'nullable', 'numeric', 'min:0'],
+            'wbp_value' => [Rule::requiredIf($isElec), 'nullable', 'numeric', 'min:0'],
+            'total_usage' => [Rule::requiredIf(! $isElec), 'nullable', 'numeric', 'min:0'],
+            'cost' => [Rule::requiredIf((bool) (PomecRecord::TYPES[$type]['cost'] ?? false)), 'nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:255'],
+            'intent' => ['nullable', Rule::in(['draft', 'submit'])],
+            // Perbaikan laporan yang dikembalikan HOD/GM: data lama diganti, laporan dikirim ulang ke HOD.
+            'replace_report_id' => ['nullable', 'integer'],
+        ]);
+
+        try {
+            $intent = $data['intent'] ?? 'submit';
+            $replace = $this->replaceTarget($data['replace_report_id'] ?? null, $user);
+            $oldImportId = $replace?->pomec_import_id;
+
+            return $this->committed($service->manualEntry($data, $user, $intent, $replace), $intent === 'draft' && ! $replace, $oldImportId);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    private function committed(PomecImport $import, bool $draft, ?int $replacedImportId = null): JsonResponse
+    {
+        $report = $import->report()->with(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user'])->first();
+
+        // Kode batch tetap tercatat di riwayat & audit log; popup cukup bahasa sehari-hari.
+        return response()->json([
+            'message' => "{$import->total_rows} data {$this->describe($import)} "
+                .($draft ? 'disimpan sebagai draft.' : "dikirim ke HOD ({$report->report_code})."),
+            'import' => $import->load(['uploader:id,name', 'records', 'report:id,pomec_import_id,report_code,status']),
+            'report' => $report,
+            'replaced_import_id' => $replacedImportId,
+        ], 201);
     }
 
     public function destroy(Request $request, PomecImport $import, PomecExcelService $service): JsonResponse
@@ -119,6 +159,12 @@ class PomecController extends Controller
     }
 
     /** Contoh: "Listrik 26 November 2026" atau "Listrik 1–25 Oktober 2026" (unggahan harian). */
+    /** GM dan user read-only hanya mendapat data yang sudah disetujui HOD, sama seperti di halaman. */
+    private function reviewedOnly(User $user): bool
+    {
+        return ! $user->canModifyPomec();
+    }
+
     private function describe(PomecImport $import): string
     {
         $first = $import->records()->min('reading_date');
@@ -132,28 +178,33 @@ class PomecController extends Controller
     public function exportExcel(Request $request, string $utilityType, PomecExcelService $service): StreamedResponse
     {
         abort_unless($request->user()->canAccessPomec(), 403);
-        abort_unless(isset(PomecRecord::TYPES[$utilityType]), 404);
+        abort_unless($utilityType === 'all' || isset(PomecRecord::TYPES[$utilityType]), 404);
         $request->validate(['period_month' => ['nullable', 'date_format:Y-m']]);
 
-        return $service->exportExcel($utilityType, $request->query('period_month'));
+        return $service->exportExcel($utilityType, $request->query('period_month'), $this->reviewedOnly($request->user()));
     }
 
     public function exportPdf(Request $request, string $utilityType): Response
     {
         abort_unless($request->user()->canAccessPomec(), 403);
-        abort_unless(isset(PomecRecord::TYPES[$utilityType]), 404);
+        abort_unless($utilityType === 'all' || isset(PomecRecord::TYPES[$utilityType]), 404);
         $request->validate(['period_month' => ['nullable', 'date_format:Y-m']]);
 
         $periodMonth = $request->query('period_month');
-        $records = PomecRecord::with('import')
-            ->where('utility_type', $utilityType)
-            ->when($periodMonth, fn ($query) => $query->whereHas('import', fn ($q) => $q->where('period_month', $periodMonth)))
-            ->orderBy('reading_date')
-            ->get();
+        // 'all' = satu bagian per utilitas; utilitas tanpa data dilewati.
+        $sections = collect($utilityType === 'all' ? array_keys(PomecRecord::TYPES) : [$utilityType])
+            ->mapWithKeys(fn (string $type) => [$type => PomecRecord::with('import')
+                ->where('utility_type', $type)
+                ->when($this->reviewedOnly($request->user()), fn ($query) => $query->whereHas('import.report', fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED)))
+                ->when($periodMonth, fn ($query) => $query->whereHas('import', fn ($q) => $q->where('period_month', $periodMonth)))
+                ->orderBy('reading_date')
+                ->get()])
+            ->filter(fn ($records) => $utilityType !== 'all' || $records->isNotEmpty());
 
         $pdf = Pdf::loadView('exports.pomec-pdf', [
             'utilityType' => $utilityType,
-            'records' => $records,
+            'sections' => $sections,
+            'periodMonth' => $periodMonth,
             'generatedBy' => $request->user(),
         ])->setPaper('a4', 'portrait');
 

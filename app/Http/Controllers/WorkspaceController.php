@@ -39,7 +39,7 @@ class WorkspaceController extends Controller
             ->orderBy('department_id')
             ->get();
 
-        $reportsQuery = DepartmentReport::with(['department', 'template', 'creator', 'reviewer', 'histories.user'])
+        $reportsQuery = DepartmentReport::with(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user'])
             ->latest('period_date')
             ->latest('id');
 
@@ -55,36 +55,33 @@ class WorkspaceController extends Controller
             DepartmentReport::STATUS_IN_REVIEW,
         ])->count();
         $returnedCount = $reports->where('status', DepartmentReport::STATUS_RETURNED)->count();
-        $reviewedCount = $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count();
+        // Final = disetujui GM; "reviewed" kini berarti disetujui HOD dan menunggu GM.
+        $reviewedCount = $reports->where('status', DepartmentReport::STATUS_APPROVED)->count();
+        $awaitingGmCount = $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count();
 
         // POMEC Data (scoped)
         $canPomec = $user->canAccessPomec();
+        // Alur POMEC: staf menginput, HOD menyetujui, GM (read-only) hanya melihat yang sudah disetujui.
+        $pomecReadOnly = $canPomec && ! $user->canModifyPomec();
+        $pomecInputOnly = $user->canModifyPomec() && ! $user->canDeletePomec();
+        // GM (read-only di POMEC) hanya melihat data final.
+        $reviewed = fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED);
         $pomecImports = $canPomec
             // Hanya nama pengunggah: data akun lain (email, IP login) tidak boleh ikut ke halaman.
-            ? PomecImport::with('uploader:id,name')->latest('committed_at')->get()
+            ? PomecImport::with('uploader:id,name')
+                ->when($pomecReadOnly, fn ($q) => $q->whereHas('report', $reviewed))
+                ->latest('committed_at')->get()
             : collect();
         // Bulan harus utuh karena total per bulan dihitung di browser.
         // ponytail: 13 bulan terakhir (~3.000 baris); ringkas di server kalau datanya membengkak.
-        $latestPomecDate = $canPomec ? PomecRecord::max('reading_date') : null;
+        $pomecQuery = fn () => PomecRecord::query()->when($pomecReadOnly, fn ($q) => $q->whereHas('import.report', $reviewed));
+        $latestPomecDate = $canPomec ? $pomecQuery()->max('reading_date') : null;
         $pomecRecords = $latestPomecDate
-            ? PomecRecord::whereDate('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
+            ? $pomecQuery()->whereDate('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
                 ->latest('reading_date')
                 // Hanya kolom yang dipakai grafik dan tabel; semuanya dikirim ke browser.
-                ->get(['id', 'pomec_import_id', 'utility_type', 'reading_date', 'meter_name', 'lwbp_value', 'wbp_value', 'water_m3', 'total_usage', 'cost', 'notes', ...PomecRecord::GAS_STOCK])
+                ->get(['id', 'pomec_import_id', 'utility_type', 'reading_date', 'meter_name', 'lwbp_value', 'wbp_value', 'water_m3', 'total_usage', 'cost', 'lwbp_cost', 'wbp_cost', 'notes', ...PomecRecord::GAS_STOCK])
             : collect();
-
-        $electricityTotal = $canPomec
-            ? (float) PomecRecord::where('utility_type', 'electricity')->sum('total_usage')
-            : 0.0;
-        $electricityLwbp = $canPomec
-            ? (float) PomecRecord::where('utility_type', 'electricity')->sum('lwbp_value')
-            : 0.0;
-        $electricityWbp = $canPomec
-            ? (float) PomecRecord::where('utility_type', 'electricity')->sum('wbp_value')
-            : 0.0;
-        $waterTotal = $canPomec
-            ? (float) PomecRecord::where('utility_type', 'water')->sum('water_m3')
-            : 0.0;
 
         // Topology (IT Admin full control & GM Read-Only)
         $topologyComponents = $user->canViewTopology()
@@ -104,7 +101,7 @@ class WorkspaceController extends Controller
             : [];
 
         $gmCharts = $user->canViewExecutiveDashboard()
-            ? $this->buildGmCharts($reports, $pomecRecords, $hotelPulse)
+            ? $this->buildGmCharts($reports, $hotelPulse)
             : null;
 
         // Admin User, Template & Audit Data (IT Admin only)
@@ -203,12 +200,11 @@ class WorkspaceController extends Controller
             'returnedCount' => $returnedCount,
             'reviewedCount' => $reviewedCount,
             'canPomec' => $canPomec,
+            'awaitingGmCount' => $awaitingGmCount,
+            'pomecReadOnly' => $pomecReadOnly,
+            'pomecInputOnly' => $pomecInputOnly,
             'pomecImports' => $pomecImports,
             'pomecRecords' => $pomecRecords,
-            'electricityTotal' => $electricityTotal,
-            'electricityLwbp' => $electricityLwbp,
-            'electricityWbp' => $electricityWbp,
-            'waterTotal' => $waterTotal,
             'topologyComponents' => $topologyComponents,
             'departmentMatrix' => $departmentMatrix,
             'hotelPulse' => $hotelPulse,
@@ -249,7 +245,8 @@ class WorkspaceController extends Controller
                     ? $latestTs->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA'
                     : null,
                 'total_count' => $deptReports->count(),
-                'reviewed_count' => $deptReports->where('status', DepartmentReport::STATUS_REVIEWED)->count(),
+                'reviewed_count' => $deptReports->where('status', DepartmentReport::STATUS_APPROVED)->count(),
+                'awaiting_gm_count' => $deptReports->where('status', DepartmentReport::STATUS_REVIEWED)->count(),
                 'pending_count' => $deptReports->where('status', DepartmentReport::STATUS_SUBMITTED)->count(),
                 'returned_count' => $deptReports->where('status', DepartmentReport::STATUS_RETURNED)->count(),
             ];
@@ -390,39 +387,13 @@ class WorkspaceController extends Controller
     /**
      * Prepare clean time-series and distribution datasets for GM Executive Dashboard charts.
      */
-    private function buildGmCharts($reports, $pomecRecords, array $hotelPulse): array
+    private function buildGmCharts($reports, array $hotelPulse): array
     {
-        // Grafik ini hanya Listrik dan Air; tanggal gas/solar tidak boleh ikut mengisi slot (jadi batang nol).
-        $byDate = $pomecRecords
-            ->whereIn('utility_type', ['electricity', 'water'])
-            ->groupBy(fn (PomecRecord $rec) => $rec->reading_date->format('Y-m-d'))
-            ->sortKeys()
-            ->slice(-10);
-
-        $pomecLabels = [];
-        $pomecLwbp = [];
-        $pomecWbp = [];
-        $pomecWater = [];
-
-        foreach ($byDate as $dateKey => $dayRecords) {
-            $pomecLabels[] = Carbon::parse($dateKey)->format('d M');
-            $elecRows = $dayRecords->where('utility_type', 'electricity');
-            $waterRows = $dayRecords->where('utility_type', 'water');
-            $pomecLwbp[] = round((float) $elecRows->sum('lwbp_value'), 1);
-            $pomecWbp[] = round((float) $elecRows->sum('wbp_value'), 1);
-            $pomecWater[] = round((float) $waterRows->sum('water_m3'), 1);
-        }
-
         $hk = $hotelPulse['hk'] ?? [];
 
         return [
-            'pomec' => [
-                'labels' => $pomecLabels,
-                'lwbp' => $pomecLwbp,
-                'wbp' => $pomecWbp,
-                'water' => $pomecWater,
-            ],
             'reportStatus' => [
+                'approved' => $reports->where('status', DepartmentReport::STATUS_APPROVED)->count(),
                 'reviewed' => $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count(),
                 'submitted' => $reports->whereIn('status', [DepartmentReport::STATUS_SUBMITTED, DepartmentReport::STATUS_IN_REVIEW])->count(),
                 'returned' => $reports->where('status', DepartmentReport::STATUS_RETURNED)->count(),
