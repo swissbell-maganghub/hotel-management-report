@@ -99,6 +99,20 @@ class WorkspaceController extends Controller
                 ->latest('period_month')->latest('id')->get()
             : collect();
         $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
+        // Baris harian untuk grafik dan tabel di browser (seperti pomecRecords); kecil, ~1 baris per hari.
+        $wastageRecordsPayload = $wastageReports->flatMap(fn (WastageReport $rep) => $rep->records->map(fn (WastageRecord $rec) => [
+            'id' => $rec->id,
+            'wastage_report_id' => $rep->id,
+            'record_code' => $rec->record_code,
+            'reading_date' => $rec->record_date?->format('Y-m-d'),
+            ...collect(WastageRecord::WASTE_FIELDS)->keys()->mapWithKeys(fn ($k) => [$k => (float) $rec->{$k}])->all(),
+            'total_kg' => (float) $rec->total_kg,
+            'covers' => (int) $rec->covers,
+            'kg_per_cover' => (float) $rec->kg_per_cover,
+            'ytd_kg' => (float) $rec->ytd_kg,
+            'ytd_cover' => (int) $rec->ytd_cover,
+            'notes' => $rec->notes,
+        ]))->sortBy('reading_date')->values()->all();
 
         $allWastageDailyRecords = $wastageReports
             ->flatMap(function (WastageReport $rep) {
@@ -391,6 +405,7 @@ class WorkspaceController extends Controller
             'canModifyWastage' => $canModifyWastage,
             'canReviewWastage' => $canReviewWastage,
             'wastageReadOnly' => $wastageReadOnly,
+            'wastageRecordsPayload' => $wastageRecordsPayload,
             'wastageInputOnly' => $wastageInputOnly,
             'canDeleteWastage' => $user->canDeleteWastage(),
             'wastageReports' => $wastageReports,
