@@ -47,8 +47,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/wastage/daily', [WastageReportController::class, 'storeDaily'])->name('wastage.daily');
     Route::get('/wastage/template', [WastageReportController::class, 'template'])->name('wastage.template');
     Route::get('/wastage/export/monthly/pdf', [WastageReportController::class, 'exportMonthlyPdf'])->name('wastage.export.monthly.pdf');
-    Route::get('/wastage/{report}/export', [WastageReportController::class, 'export'])->name('wastage.export');
-    Route::delete('/wastage/{report}', [WastageReportController::class, 'destroy'])->name('wastage.destroy');
+    Route::get('/wastage/records/{record}/pdf', [WastageReportController::class, 'exportRecordPdf'])->name('wastage.records.pdf');
+    Route::post('/wastage/{report}/status', [WastageReportController::class, 'updateStatus'])->name('wastage.status');
     // [WASTAGE-REPORT] END
 
     // System Topology (GM Read-Only & IT Admin Edit/Healthcheck)

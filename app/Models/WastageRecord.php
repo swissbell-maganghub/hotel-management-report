@@ -25,6 +25,7 @@ class WastageRecord extends Model
 
     protected $fillable = [
         'wastage_report_id',
+        'record_code',
         'record_date',
         'buffet_lunch',
         'buffet_dinner',
@@ -42,6 +43,43 @@ class WastageRecord extends Model
         'kg_per_cover',
         'notes',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (WastageRecord $record): void {
+            if (empty($record->record_code)) {
+                $record->record_code = self::generateCode($record->record_date ?? now());
+            }
+        });
+    }
+
+    public static function generateCode(string|\DateTimeInterface $recordDate): string
+    {
+        $ymd = $recordDate instanceof \DateTimeInterface
+            ? $recordDate->format('Ymd')
+            : str_replace('-', '', substr((string) $recordDate, 0, 10));
+        if (! preg_match('/^\d{8}$/', $ymd)) {
+            $ymd = date('Ymd');
+        }
+
+        $prefix = "WST-{$ymd}-";
+        $latest = self::where('record_code', 'like', "{$prefix}%")
+            ->orderByDesc('record_code')
+            ->value('record_code');
+
+        $seq = 1;
+        if ($latest && preg_match('/(\d+)$/', $latest, $m)) {
+            $seq = (int) $m[1] + 1;
+        }
+
+        $code = sprintf('%s%03d', $prefix, $seq);
+        while (self::where('record_code', $code)->exists()) {
+            $seq++;
+            $code = sprintf('%s%03d', $prefix, $seq);
+        }
+
+        return $code;
+    }
 
     protected function casts(): array
     {

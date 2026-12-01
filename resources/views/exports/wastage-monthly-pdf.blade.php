@@ -3,7 +3,12 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Laporan Food Waste Bulanan — {{ $periodLabel }}</title>
+    @php
+        $isSingleRecord = (bool) ($isSingleRecord ?? false);
+        $recordCode = (string) ($recordCode ?? ($records->first()?->record_code ?? ''));
+        $dateLabel = (string) ($dateLabel ?? $periodLabel);
+    @endphp
+    <title>{{ $isSingleRecord ? "Laporan Food Waste Harian — {$recordCode} ({$dateLabel})" : "Laporan Food Waste Bulanan — {$periodLabel}" }}</title>
     <style>
         @page { margin: 18px 20px; }
         body { font-family: DejaVu Sans, sans-serif; font-size: 9px; color: #0F172A; margin: 0; }
@@ -48,9 +53,19 @@
                 @endif
                 <td style="vertical-align: middle;">
                     <div class="brand">Swiss-Belhotel Waterfront Makassar &bull; F&amp;B Wastage Report</div>
-                    <h1>Laporan Food Waste Bulanan &mdash; {{ $periodLabel }} ({{ $period }})</h1>
+                    @if ($isSingleRecord)
+                        <h1>Laporan Food Waste Harian &mdash; {{ $dateLabel }} ({{ $recordCode }})</h1>
+                    @else
+                        <h1>Laporan Food Waste Bulanan &mdash; {{ $periodLabel }} ({{ $period }})</h1>
+                    @endif
+                    @php
+                        $batchCodes = $records->map(fn ($r) => $r->report?->report_code)->filter()->unique()->values()->implode(', ');
+                    @endphp
                     <div class="meta">
-                        Dicetak oleh: {{ $generatedBy->name }} &bull; {{ now()->timezone('Asia/Makassar')->format('d M Y H:i:s') }} WITA &bull; Total Baris: {{ $records->count() }} hari
+                        @if ($isSingleRecord)
+                            ID Laporan: {{ $recordCode }} &bull; Tanggal: {{ $dateLabel }} &bull;
+                        @endif
+                        Dicetak oleh: {{ $generatedBy->name }} &bull; {{ now()->timezone('Asia/Makassar')->format('d M Y H:i:s') }} WITA &bull; Total Baris: {{ $records->count() }} hari{!! $batchCodes !== '' ? ' &bull; Batch: ' . e($batchCodes) : '' !!}
                     </div>
                 </td>
             </tr>
@@ -60,8 +75,13 @@
     <table class="kpi">
         <tr>
             <td>
-                <span class="kpi-label">Periode Bulan Masehi</span>
-                <span class="kpi-val">{{ $periodLabel }} ({{ $period }})</span>
+                @if ($isSingleRecord)
+                    <span class="kpi-label">ID Laporan &amp; Tanggal</span>
+                    <span class="kpi-val">{{ $recordCode }} ({{ $dateLabel }})</span>
+                @else
+                    <span class="kpi-label">Periode Bulan Masehi</span>
+                    <span class="kpi-val">{{ $periodLabel }} ({{ $period }})</span>
+                @endif
             </td>
             <td>
                 <span class="kpi-label">Total Wastage</span>
@@ -81,9 +101,10 @@
     <table class="data">
         <thead>
             <tr class="banner">
-                <th colspan="15">FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR &mdash; {{ strtoupper($periodLabel) }}</th>
+                <th colspan="16">FOOD WASTE SWISS-BELHOTEL WATERFRONT MAKASSAR &mdash; {{ $isSingleRecord ? strtoupper($dateLabel) . " ({$recordCode})" : strtoupper($periodLabel) }}</th>
             </tr>
             <tr>
+                <th rowspan="2" style="width: 78px;">ID Laporan</th>
                 <th rowspan="2" style="width: 64px;">Date</th>
                 <th colspan="3">Buffet Lunch, Dinner, Gravity</th>
                 <th colspan="4">Preparation</th>
@@ -108,6 +129,7 @@
         <tbody>
             @forelse ($records as $rec)
                 <tr>
+                    <td class="date-col">{{ $rec->record_code ?: ($rec->report?->report_code ?? '-') }}</td>
                     <td class="date-col">{{ $rec->record_date?->format('M j, Y') ?? '-' }}</td>
                     <td class="num">{{ $fmtVal($rec->buffet_lunch) }}</td>
                     <td class="num">{{ $fmtVal($rec->buffet_dinner) }}</td>
@@ -126,14 +148,19 @@
                 </tr>
             @empty
                 <tr>
-                    <td colspan="15" class="empty">Belum ada data catatan food waste untuk periode {{ $periodLabel }}.</td>
+                    <td colspan="16" class="empty">Belum ada data catatan food waste untuk periode {{ $periodLabel }}.</td>
                 </tr>
             @endforelse
         </tbody>
         @if ($records->isNotEmpty())
+            @php
+                $lastRec = $records->last();
+                $footerYtdKg = ($lastRec && (float) $lastRec->ytd_kg > 0) ? (float) $lastRec->ytd_kg : $totalKg;
+                $footerYtdCover = ($lastRec && (int) $lastRec->ytd_cover > 0) ? (int) $lastRec->ytd_cover : $totalCover;
+            @endphp
             <tfoot>
                 <tr>
-                    <td class="date-col">TOTAL / SUMMARY</td>
+                    <td colspan="2" class="date-col">TOTAL / SUMMARY</td>
                     <td class="num">{{ $fmtVal($records->sum('buffet_lunch')) }}</td>
                     <td class="num">{{ $fmtVal($records->sum('buffet_dinner')) }}</td>
                     <td class="num">{{ $fmtVal($records->sum('buffet_gravity')) }}</td>
@@ -145,8 +172,8 @@
                     <td class="num">{{ $fmtVal($records->sum('breakfast_cafe')) }}</td>
                     <td class="num">{{ $fmtVal($totalKg) }}</td>
                     <td class="num">{{ number_format($totalCover, 0, ',', '.') }}</td>
-                    <td class="num">{{ number_format($totalKg, 1, ',', '.') }}</td>
-                    <td class="num">{{ number_format($totalCover, 0, ',', '.') }}</td>
+                    <td class="num">{{ number_format($footerYtdKg, 1, ',', '.') }}</td>
+                    <td class="num">{{ number_format($footerYtdCover, 0, ',', '.') }}</td>
                     <td class="num">{{ number_format($kgPerCover, 3, ',', '.') }}</td>
                 </tr>
             </tfoot>

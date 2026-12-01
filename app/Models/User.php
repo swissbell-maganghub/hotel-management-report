@@ -259,6 +259,17 @@ class User extends Authenticatable
         return $fnbId ? $this->canInputDepartment((int) $fnbId) : false;
     }
 
+    public function canReviewWastage(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+
+        return $fnbId ? $this->canReviewDepartment((int) $fnbId) : false;
+    }
+
     /**
      * Hapus batch impor POMEC: level review di Engineering (HOD Engineering dan IT Admin).
      */
