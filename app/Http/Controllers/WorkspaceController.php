@@ -90,8 +90,13 @@ class WorkspaceController extends Controller
         $canWastage = $user->canAccessWastage();
         $canModifyWastage = $user->canModifyWastage();
         $canReviewWastage = $user->canReviewWastage();
+        // Sama seperti POMEC: GM (read-only) hanya data final; staf input tanpa hak hapus melihat halaman input saja.
+        $wastageReadOnly = $canWastage && ! $canModifyWastage;
+        $wastageInputOnly = $canModifyWastage && ! $user->canDeleteWastage();
         $wastageReports = $canWastage
-            ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'records'])->latest('period_month')->latest('id')->get()
+            ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,wastage_report_id', 'records'])
+                ->when($wastageReadOnly, fn ($q) => $q->where('status', WastageReport::STATUS_APPROVED))
+                ->latest('period_month')->latest('id')->get()
             : collect();
         $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
 
@@ -385,6 +390,9 @@ class WorkspaceController extends Controller
             'canWastage' => $canWastage,
             'canModifyWastage' => $canModifyWastage,
             'canReviewWastage' => $canReviewWastage,
+            'wastageReadOnly' => $wastageReadOnly,
+            'wastageInputOnly' => $wastageInputOnly,
+            'canDeleteWastage' => $user->canDeleteWastage(),
             'wastageReports' => $wastageReports,
             'wastageReportSummaries' => $wastageReportSummaries,
             'activeWastageReport' => $activeWastageReport,

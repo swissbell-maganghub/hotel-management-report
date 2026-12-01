@@ -71,6 +71,15 @@ class DemoDataSeeder extends Seeder
                 'is_active' => true,
                 'locale' => 'id',
             ]),
+            // HOD F&B: memeriksa Wastage Report sebelum diteruskan ke GM.
+            'hod_fnb' => User::firstOrCreate(['email' => 'hod.fnb@swissbel.local'], [
+                'name' => 'Bayu Saputra',
+                'password' => $password,
+                'role' => User::ROLE_HOD,
+                'department_id' => $departments['FNB']->id,
+                'is_active' => true,
+                'locale' => 'id',
+            ]),
             'it_admin' => User::firstOrCreate(['email' => 'it.admin@swissbel.local'], [
                 'name' => 'Rizky Wijaya',
                 'password' => $password,

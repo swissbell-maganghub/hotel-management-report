@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\DepartmentReportExportService;
 use App\Services\DepartmentReportService;
 use App\Services\PomecExcelService;
+use App\Services\WastageExcelService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -293,11 +294,21 @@ class DepartmentReportController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, DepartmentReport $report, PomecExcelService $pomec): JsonResponse
+    public function destroy(Request $request, DepartmentReport $report, PomecExcelService $pomec, WastageExcelService $wastage): JsonResponse
     {
         $this->authorize('delete', $report);
 
         $code = $report->report_code;
+        // Draft Wastage: batch dan barisnya ikut dihapus bersama laporannya.
+        if ($report->wastageReport) {
+            $wastageId = $report->wastage_report_id;
+            $wastage->deleteReport($report->wastageReport, $request->user());
+
+            return response()->json([
+                'message' => session('locale', 'id') === 'en' ? "Draft {$code} deleted." : "Draft {$code} berhasil dihapus.",
+                'wastage_report_id' => $wastageId,
+            ]);
+        }
         // Draft POMEC: unggahannya ikut dihapus (file diarsipkan, laporan terhapus bersama batch).
         if ($report->pomecImport) {
             $pomec->deleteImport($report->pomecImport, $request->user());

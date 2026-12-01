@@ -27,6 +27,7 @@ class DepartmentReport extends Model
         'department_id',
         'report_template_id',
         'pomec_import_id',
+        'wastage_report_id',
         'title',
         'period_type',
         'period_date',
@@ -43,6 +44,19 @@ class DepartmentReport extends Model
         'approved_by',
         'approved_at',
     ];
+
+    protected static function booted(): void
+    {
+        // Status Laporan Departemen adalah sumber kebenaran; laporan Wastage mencerminkannya
+        // supaya kode Wastage yang membaca kolom status sendiri tetap benar.
+        static::saved(function (DepartmentReport $report): void {
+            if ($report->wastage_report_id) {
+                WastageReport::whereKey($report->wastage_report_id)->update($report->only([
+                    'status', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note', 'approved_by', 'approved_at',
+                ]));
+            }
+        });
+    }
 
     protected function casts(): array
     {
@@ -74,6 +88,11 @@ class DepartmentReport extends Model
     }
 
     /** Isi laporan ini berasal dari file Excel POMEC, bukan dari form. */
+    public function wastageReport(): BelongsTo
+    {
+        return $this->belongsTo(WastageReport::class);
+    }
+
     public function pomecImport(): BelongsTo
     {
         return $this->belongsTo(PomecImport::class);
@@ -116,8 +135,8 @@ class DepartmentReport extends Model
             return false;
         }
 
-        // Form manual dimatikan: laporan lama hanya bisa dilihat dan diperiksa. Laporan POMEC tetap berjalan.
-        if (! $this->pomec_import_id && ! config('hotel.manual_reports')) {
+        // Form manual dimatikan: laporan lama hanya bisa dilihat dan diperiksa. Laporan POMEC dan Wastage tetap berjalan.
+        if (! $this->pomec_import_id && ! $this->wastage_report_id && ! config('hotel.manual_reports')) {
             return false;
         }
 
