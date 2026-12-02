@@ -41,7 +41,6 @@
     $greeting = $isEn
         ? ($hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening'))
         : ($hour < 11 ? 'Selamat pagi' : ($hour < 15 ? 'Selamat siang' : ($hour < 18 ? 'Selamat sore' : 'Selamat malam')));
-    $firstName = \Illuminate\Support\Str::of($user->name)->before(' ');
 
     $rp = fn ($v) => 'Rp '.number_format(((float) $v) / 1000000, 1, ',', '.').' Jt';
     $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)]';
@@ -95,7 +94,7 @@
                 <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">
                     {{ $user->isItAdmin() ? 'Executive Dashboard • Preview IT Admin' : 'General Manager Executive View' }}
                 </p>
-                <h2 class="text-2xl font-heading font-extrabold text-navy">{{ $greeting }}, {{ $firstName }}</h2>
+                <h2 class="text-2xl font-heading font-extrabold text-navy">{{ $greeting }}, {{ $user->name }}</h2>
                 <p class="text-sm text-slate-500">
                     Swiss-Belhotel Waterfront Makassar ·
                     <span id="gm-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
