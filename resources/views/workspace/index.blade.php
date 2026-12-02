@@ -379,7 +379,8 @@
             @php
                 // Ringkasan semua departemen: hanya kalau ada lebih dari satu departemen dan belum memilih salah satu.
                 $showOverview = ($accessibleDepts ?? collect())->count() > 1 && ($activeReportDept ?? '') === '';
-                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || $activeTab === 'lost_breakage' || ($activeTab === 'reports' && ! $showOverview);
+                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || $activeTab === 'lost_breakage' || ($activeTab === 'reports' && ! $showOverview)
+                    || $activeTab === 'executive' || ($activeTab === 'dashboard' && ($user->isItAdmin() || $user->isGm())); // dashboard IT & executive punya ringkasan sendiri
             @endphp
             <section id="report-kpi-row" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 {{ $hideKpi ? 'hidden' : '' }}">
                 <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
