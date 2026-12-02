@@ -15,213 +15,304 @@
     @php
         $topo = $topologySummary ?? ['total' => 0, 'healthy' => 0, 'warning' => 0, 'degraded' => 0, 'last_checked_wita' => null];
         $db = $databaseStats ?? ['connection' => 'SQLITE', 'database' => 'database.sqlite', 'size_human' => '-', 'total_tables' => 0, 'total_rows' => 0];
+        $backupCount = count($backupFiles ?? []);
         $latestBackup = ($backupFiles ?? [])[0] ?? null;
         $totalUsersCount = $managedUsers->count();
         $activeUsersCount = $managedUsers->where('is_active', true)->count();
         $activeSessionsCount = $managedUsers->sum('active_sessions_count');
         $delegatedUsersCount = $managedUsers->filter(fn ($u) => $u->is_read_only || ($u->extraPermissions && $u->extraPermissions->isNotEmpty()))->count();
         $activeTemplatesCount = ($allTemplates ?? collect())->where('is_active', true)->count();
+
+        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+        $wita = fn ($dt) => $dt?->copy()->timezone('Asia/Makassar');
+
+        // Cincin kesehatan: proporsi healthy / warning / degraded dalam satu conic-gradient.
+        $topoTotal = max(1, (int) ($topo['total'] ?? 0));
+        $pctHealthy = round(($topo['healthy'] ?? 0) / $topoTotal * 100);
+        $pctWarning = round(($topo['warning'] ?? 0) / $topoTotal * 100);
+        $ringStops = "#059669 0 {$pctHealthy}%, #d97706 {$pctHealthy}% ".($pctHealthy + $pctWarning)."%, #e11d48 ".($pctHealthy + $pctWarning).'% 100%';
+        $overall = ($topo['degraded'] ?? 0) > 0 ? 'degraded' : (($topo['warning'] ?? 0) > 0 ? 'warning' : 'healthy');
+
+        $statusUi = [
+            'healthy' => ['dot' => 'bg-emerald-500', 'pill' => 'bg-emerald-50 text-emerald-700 border-emerald-200', 'label' => $isEn ? 'Healthy' : 'Sehat'],
+            'warning' => ['dot' => 'bg-amber-500', 'pill' => 'bg-amber-50 text-amber-800 border-amber-200', 'label' => 'Warning'],
+            'degraded' => ['dot' => 'bg-rose-500', 'pill' => 'bg-rose-50 text-crimson-dark border-rose-200', 'label' => 'Degraded'],
+        ];
+        $overallText = [
+            'healthy' => $isEn ? 'All systems operational' : 'Semua sistem berjalan normal',
+            'warning' => $isEn ? 'Some components need attention' : 'Beberapa komponen perlu perhatian',
+            'degraded' => $isEn ? 'Service disruption detected' : 'Ada gangguan layanan',
+        ][$overall];
+
+        // Diagram alur jaringan: zona diurutkan dari luar (perimeter) ke dalam (backup); zona lain ditaruh di akhir.
+        $zoneOrder = ['Perimeter Zone', 'Application Zone', 'Data Zone', 'File Zone', 'Backup Zone'];
+        $zoneLabel = [
+            'Perimeter Zone' => ['Perimeter', $isEn ? 'Network entry' : 'Pintu jaringan'],
+            'Application Zone' => [$isEn ? 'Application' : 'Aplikasi', $isEn ? 'App & web server' : 'Server aplikasi & web'],
+            'Data Zone' => ['Data', 'Database'],
+            'File Zone' => ['File', $isEn ? 'Private storage' : 'Penyimpanan privat'],
+            'Backup Zone' => ['Backup', $isEn ? 'Recovery target' : 'Target pemulihan'],
+        ];
+        $zones = $topologyComponents->groupBy('zone')
+            ->sortBy(fn ($items, $zone) => ($i = array_search($zone, $zoneOrder, true)) === false ? 99 : $i);
+        $attention = $topologyComponents->where('status', '!=', 'healthy')
+            ->sortBy(fn ($c) => $c->status === 'degraded' ? 0 : 1)->values();
+
+        $moduleTone = [
+            'Auth' => 'bg-navy/8 text-navy border-slate-200',
+            'RBAC' => 'bg-amber-50 text-amber-800 border-amber-200',
+            'Database' => 'bg-cyan-50 text-teal border-cyan-200',
+            'Topology' => 'bg-cyan-50 text-teal border-cyan-200',
+            'Reports' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            'POMEC' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+            'Wastage Report' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        ];
     @endphp
 
-    <div class="space-y-5">
-        <!-- IT Administrator Dedicated System Control Header -->
-        <section class="bg-white border border-slate-200/80 rounded-2xl px-5 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+    <div class="space-y-5" data-own-kpis>
+        <!-- Header: judul + aksi cepat -->
+        <section class="{{ $card }} px-5 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-2.5 py-0.5 rounded-full bg-crimson text-white text-[10px] font-mono-num font-bold tracking-wider uppercase shadow-2xs">
+                    <span class="px-2.5 py-0.5 rounded-full bg-crimson text-white text-[10px] font-mono-num font-bold tracking-wider uppercase">
                         IT Administrator • System Control Center
                     </span>
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-mono-num font-semibold">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span id="it-wita-live-clock" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold {{ $statusUi[$overall]['pill'] }}">
+                        <span class="w-1.5 h-1.5 rounded-full {{ $statusUi[$overall]['dot'] }} animate-pulse"></span>
+                        {{ $overallText }}
                     </span>
                 </div>
                 <h2 class="text-base sm:text-lg font-heading font-extrabold text-navy">
-                    {{ $isEn ? 'System Governance, Infrastructure & Security Overview' : 'Kendali Sistem, Infrastruktur & Keamanan Operasional' }}
+                    {{ $isEn ? 'System Governance, Infrastructure & Security' : 'Kendali Sistem, Infrastruktur & Keamanan' }}
                 </h2>
+                <p class="text-xs text-slate-500 font-mono-num">
+                    <span id="it-wita-live-clock" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button type="button" onclick="switchWorkspaceTab('executive')" class="px-3 py-1.5 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
-                    Executive Dashboard
-                </button>
-                <button type="button" onclick="runTopologyHealthCheck()" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-teal text-xs font-semibold transition cursor-pointer">
+                <button type="button" onclick="runTopologyHealthCheck()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                     {{ $isEn ? 'Run Health Check' : 'Cek Kesehatan Sistem' }}
                 </button>
-                <button type="button" onclick="switchWorkspaceTab('admin')" class="px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
+                <button type="button" onclick="switchWorkspaceTab('admin')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     User Management
                 </button>
-                <button type="button" onclick="switchWorkspaceTab('audit')" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                <button type="button" onclick="switchWorkspaceTab('audit')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     Audit Trail
+                </button>
+                <button type="button" onclick="switchWorkspaceTab('executive')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                    Executive Dashboard
                 </button>
             </div>
         </section>
 
-        <!-- 4 System & Governance Health Cards -->
+        <!-- Ringkasan: kesehatan sistem, pengguna, database, backup -->
         <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-                <div class="space-y-1.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-mono-num font-bold tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">SYSTEM TOPOLOGY</span>
-                        <button type="button" onclick="switchWorkspaceTab('topology')" class="text-[11px] font-semibold text-teal hover:underline cursor-pointer">Detail &rarr;</button>
-                    </div>
-                    <div class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ $topo['healthy'] ?? 0 }}/{{ $topo['total'] ?? 0 }} <span class="text-xs font-semibold text-emerald-700">Healthy</span>
-                    </div>
-                    <div class="text-[11px] font-mono-num text-slate-500">
-                        Warning: {{ $topo['warning'] ?? 0 }} &bull; Degraded: {{ $topo['degraded'] ?? 0 }}
+            <button type="button" onclick="switchWorkspaceTab('topology')" class="{{ $card }} p-4 flex items-center gap-4 text-left hover:border-slate-300 transition cursor-pointer">
+                <div class="relative w-20 h-20 shrink-0 rounded-full" style="background: conic-gradient({{ $ringStops }});" role="img"
+                    aria-label="{{ $topo['healthy'] ?? 0 }} / {{ $topo['total'] ?? 0 }} {{ $statusUi['healthy']['label'] }}">
+                    <div class="absolute inset-[9px] rounded-full bg-white flex flex-col items-center justify-center">
+                        <span class="text-lg font-heading font-extrabold font-mono-num text-navy leading-none">{{ $topo['healthy'] ?? 0 }}/{{ $topo['total'] ?? 0 }}</span>
+                        <span class="text-[10px] text-slate-500">{{ $statusUi['healthy']['label'] }}</span>
                     </div>
                 </div>
-                <div class="pt-2 border-t border-slate-100 text-[10px] font-mono-num text-slate-400 truncate">
-                    {{ $topo['last_checked_wita'] ?? '-' }}
+                <div class="min-w-0 space-y-1.5">
+                    <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'System Health' : 'Kesehatan Sistem' }}</div>
+                    <ul class="space-y-0.5 text-xs">
+                        @foreach (['healthy', 'warning', 'degraded'] as $st)
+                            <li class="flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full {{ $statusUi[$st]['dot'] }}"></span>
+                                <span class="text-slate-600">{{ $statusUi[$st]['label'] }}</span>
+                                <span class="font-mono-num font-bold text-navy">{{ $topo[$st] ?? 0 }}</span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            </button>
+
+            <div class="{{ $card }} p-4 flex flex-col justify-between gap-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Users & Sessions' : 'Pengguna & Sesi' }}</span>
+                    <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Manage' : 'Kelola' }} &rarr;</button>
+                </div>
+                <div class="flex items-baseline gap-2">
+                    <span class="text-3xl font-heading font-extrabold font-mono-num text-navy">{{ $activeUsersCount }}</span>
+                    <span class="text-sm text-slate-500">/ {{ $totalUsersCount }} {{ $isEn ? 'active accounts' : 'akun aktif' }}</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div class="h-full bg-teal rounded-full" style="width: {{ $totalUsersCount ? round($activeUsersCount / $totalUsersCount * 100) : 0 }}%"></div>
+                </div>
+                <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
+                    <span><strong class="font-mono-num text-navy">{{ $activeSessionsCount }}</strong> {{ $isEn ? 'sessions' : 'sesi login' }}</span>
+                    <span><strong class="font-mono-num text-navy">{{ $delegatedUsersCount }}</strong> {{ $isEn ? 'custom RBAC' : 'delegasi' }}</span>
+                    <span><strong class="font-mono-num text-navy">{{ $activeTemplatesCount }}/{{ ($allTemplates ?? collect())->count() }}</strong> {{ $isEn ? 'templates' : 'template' }}</span>
                 </div>
             </div>
 
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-                <div class="space-y-1.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-mono-num font-bold tracking-wider text-navy bg-navy/8 px-2 py-0.5 rounded-md">USERS &amp; SESSIONS</span>
-                        <button type="button" onclick="switchWorkspaceTab('admin')" class="text-[11px] font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Manage' : 'Kelola' }} &rarr;</button>
-                    </div>
-                    <div class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ $activeUsersCount }}/{{ $totalUsersCount }} <span class="text-xs font-normal text-slate-500">{{ $isEn ? 'Active' : 'Aktif' }}</span>
-                    </div>
-                    <div class="text-[11px] font-mono-num text-slate-500">
-                        <strong class="text-teal">{{ $activeSessionsCount }}</strong> {{ $isEn ? 'active sessions' : 'sesi login aktif' }} &bull; {{ $delegatedUsersCount }} {{ $isEn ? 'custom RBAC' : 'delegasi' }}
-                    </div>
+            <div class="{{ $card }} p-4 flex flex-col justify-between gap-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-500">Database</span>
+                    <span class="px-2 py-0.5 rounded-md bg-cyan-50 text-teal text-[11px] font-mono-num font-bold">{{ strtoupper($db['connection']) }}</span>
                 </div>
-                <div class="pt-2 border-t border-slate-100 text-[10px] font-mono-num text-slate-400">
-                    {{ $activeTemplatesCount }}/{{ ($allTemplates ?? collect())->count() }} {{ $isEn ? 'templates active' : 'template aktif' }}
-                </div>
-            </div>
-
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-                <div class="space-y-1.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-mono-num font-bold tracking-wider text-teal bg-teal/10 px-2 py-0.5 rounded-md">DATABASE ENGINE</span>
-                        <span class="text-[10px] font-mono-num font-semibold text-navy">{{ $db['connection'] }}</span>
+                <div class="text-3xl font-heading font-extrabold font-mono-num text-navy">{{ $db['size_human'] }}</div>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="rounded-lg bg-slate-50 px-2.5 py-1.5">
+                        <div class="font-mono-num font-bold text-navy">{{ $db['total_tables'] }}</div>
+                        <div class="text-slate-500">{{ $isEn ? 'tables' : 'tabel' }}</div>
                     </div>
-                    <div class="text-2xl font-heading font-extrabold font-mono-num text-navy">{{ $db['size_human'] }}</div>
-                    <div class="text-[11px] font-mono-num text-slate-500">
-                        {{ $db['total_tables'] }} {{ $isEn ? 'tables' : 'tabel' }} &bull; {{ number_format($db['total_rows'], 0, ',', '.') }} {{ $isEn ? 'rows' : 'baris' }}
+                    <div class="rounded-lg bg-slate-50 px-2.5 py-1.5">
+                        <div class="font-mono-num font-bold text-navy">{{ number_format($db['total_rows'], 0, ',', '.') }}</div>
+                        <div class="text-slate-500">{{ $isEn ? 'rows' : 'baris' }}</div>
                     </div>
-                </div>
-                <div class="pt-2 border-t border-slate-100 text-[10px] font-mono-num text-slate-400 truncate">
-                    {{ $db['database'] }}
                 </div>
             </div>
 
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3">
-                <div class="space-y-1.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[10px] font-mono-num font-bold tracking-wider text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md">BACKUP SNAPSHOTS</span>
-                        <button type="button" onclick="switchWorkspaceTab('admin')" class="text-[11px] font-semibold text-teal hover:underline cursor-pointer">Backup &rarr;</button>
-                    </div>
-                    <div class="text-2xl font-heading font-extrabold font-mono-num text-navy">
-                        {{ count($backupFiles ?? []) }} <span class="text-xs font-normal text-slate-500">Snapshot</span>
-                    </div>
-                    <div class="text-[11px] font-mono-num text-slate-500 truncate">
-                        {{ $latestBackup ? $latestBackup['filename'] : ($isEn ? 'No snapshot yet' : 'Belum ada snapshot') }}
-                    </div>
+            <div class="{{ $card }} p-4 flex flex-col justify-between gap-3 {{ $backupCount === 0 ? 'ring-1 ring-amber-300' : '' }}">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Backup Snapshots' : 'Snapshot Backup' }}</span>
+                    <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">Backup &rarr;</button>
                 </div>
-                <div class="pt-2 border-t border-slate-100 text-[10px] font-mono-num text-slate-400 truncate">
-                    {{ $latestBackup ? $latestBackup['created_wita'] : 'storage/app/private/backups' }}
+                <div class="flex items-baseline gap-2">
+                    <span class="text-3xl font-heading font-extrabold font-mono-num {{ $backupCount === 0 ? 'text-amber-700' : 'text-navy' }}">{{ $backupCount }}</span>
+                    <span class="text-sm text-slate-500">snapshot</span>
                 </div>
+                @if ($latestBackup)
+                    <div class="text-xs text-slate-600 space-y-0.5 min-w-0">
+                        <div class="truncate font-mono-num" title="{{ $latestBackup['filename'] }}">{{ $latestBackup['filename'] }}</div>
+                        <div class="text-slate-500">{{ $latestBackup['created_wita'] }}</div>
+                    </div>
+                @else
+                    <div class="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs text-amber-800">
+                        {{ $isEn ? 'No backup yet — create one now.' : 'Belum ada backup — segera buat snapshot.' }}
+                    </div>
+                @endif
             </div>
         </section>
 
-        <!-- IT Control Split: Infrastructure Nodes + Security Audit Trail -->
-        <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <!-- Infrastructure Topology Table -->
-            <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
-                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-                    <div>
-                        <h3 class="text-sm font-heading font-bold text-navy">
-                            {{ $isEn ? 'System Infrastructure & Network Nodes' : 'Status Node Infrastruktur & Topologi Sistem' }}
-                        </h3>
-                        <p class="text-xs text-slate-500">
-                            {{ $isEn ? 'Live endpoint health and last check timestamps (WITA)' : 'Status teknis komponen server, database, storage & backup (WITA)' }}
-                        </p>
-                    </div>
-                    <button type="button" onclick="switchWorkspaceTab('topology')" class="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer">
-                        {{ $isEn ? 'Manage Topology' : 'Kelola Topologi' }} &rarr;
-                    </button>
+        <!-- Diagram topologi: alur zona dari perimeter sampai backup -->
+        <section class="{{ $card }} p-5 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Infrastructure Map' : 'Peta Infrastruktur' }}</h3>
+                    <p class="text-xs text-slate-500">
+                        {{ $isEn ? 'Request flow from network perimeter to backup. Hover a node for technical detail.' : 'Alur dari pintu jaringan sampai backup. Arahkan kursor ke node untuk detail teknis.' }}
+                        @if ($topo['last_checked_wita'] ?? null)
+                            · {{ $isEn ? 'Last check' : 'Cek terakhir' }} <span class="font-mono-num">{{ $topo['last_checked_wita'] }}</span>
+                        @endif
+                    </p>
                 </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full min-w-[640px] text-left border-collapse text-xs">
-                        <thead class="bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-500 border-b border-slate-100">
-                            <tr>
-                                <th class="py-3 px-5">{{ $isEn ? 'Component' : 'Komponen' }}</th>
-                                <th class="py-3 px-5">{{ $isEn ? 'Technical Detail' : 'Detail Teknis / Host' }}</th>
-                                <th class="py-3 px-5">{{ $isEn ? 'Checked (WITA)' : 'Cek Terakhir (WITA)' }}</th>
-                                <th class="py-3 px-5 text-right">Status</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            @foreach ($topologyComponents as $comp)
-                                @php
-                                    $tBadge = match($comp->status) {
-                                        'healthy' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
-                                        'warning' => 'bg-amber-50 text-amber-800 border-amber-200',
-                                        default => 'bg-rose-50 text-crimson-dark border-rose-200',
-                                    };
-                                @endphp
-                                <tr class="hover:bg-slate-50/70 transition">
-                                    <td class="py-3.5 px-5 whitespace-nowrap">
-                                        <div class="font-semibold text-navy">{{ $isEn ? $comp->name_en : $comp->name }}</div>
-                                        <div class="text-[10px] font-mono-num text-slate-400 uppercase">{{ $comp->zone }}</div>
-                                    </td>
-                                    <td class="py-3.5 px-5 min-w-[220px]">
-                                        <div class="text-slate-700 leading-snug">{{ $comp->it_technical_detail }}</div>
-                                        @if ($comp->host_or_endpoint)
-                                            <div class="text-[10px] font-mono-num text-teal mt-0.5">{{ $comp->host_or_endpoint }}</div>
-                                        @endif
-                                    </td>
-                                    <td class="py-3.5 px-5 font-mono-num text-[11px] text-slate-500 whitespace-nowrap">
-                                        {{ $comp->last_checked_at ? $comp->last_checked_at->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA' : '-' }}
-                                    </td>
-                                    <td class="py-3.5 px-5 text-right whitespace-nowrap">
-                                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border {{ $tBadge }}">{{ strtoupper($comp->status) }}</span>
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
+                <button type="button" onclick="switchWorkspaceTab('topology')" class="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer">
+                    {{ $isEn ? 'Manage Topology' : 'Kelola Topologi' }} &rarr;
+                </button>
             </div>
 
-            <!-- Security Audit Trail Snapshot -->
-            <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col">
+            <div class="flex flex-col lg:flex-row lg:items-stretch gap-2">
+                @foreach ($zones as $zone => $nodes)
+                    @php
+                        [$zTitle, $zSub] = $zoneLabel[$zone] ?? [$zone, ''];
+                        $zState = $nodes->contains('status', 'degraded') ? 'degraded' : ($nodes->contains('status', 'warning') ? 'warning' : 'healthy');
+                    @endphp
+                    @if (! $loop->first)
+                        <div class="flex items-center justify-center text-slate-300 shrink-0" aria-hidden="true">
+                            <svg class="w-5 h-5 rotate-90 lg:rotate-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"/></svg>
+                        </div>
+                    @endif
+                    <div class="flex-1 min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="text-[11px] font-mono-num font-bold uppercase tracking-wider text-navy">{{ $zTitle }}</div>
+                                <div class="text-[11px] text-slate-500 truncate">{{ $zSub }}</div>
+                            </div>
+                            <span class="w-2.5 h-2.5 rounded-full shrink-0 {{ $statusUi[$zState]['dot'] }}" title="{{ $statusUi[$zState]['label'] }}"></span>
+                        </div>
+                        @foreach ($nodes as $node)
+                            @php $ui = $statusUi[$node->status] ?? $statusUi['degraded']; @endphp
+                            <div class="rounded-lg bg-white border border-slate-200/80 px-3 py-2 space-y-1 {{ $node->status !== 'healthy' ? 'border-l-4 '.($node->status === 'warning' ? 'border-l-amber-400' : 'border-l-rose-500') : '' }}"
+                                title="{{ $node->it_technical_detail }}">
+                                <div class="flex items-start gap-2">
+                                    <span class="mt-1 w-2 h-2 rounded-full shrink-0 {{ $ui['dot'] }}" aria-hidden="true"></span>
+                                    <span class="text-xs font-semibold text-navy leading-snug">{{ $isEn ? $node->name_en : $node->name }}</span>
+                                </div>
+                                @if ($node->host_or_endpoint)
+                                    <div class="pl-4 text-[11px] font-mono-num text-slate-500 truncate">{{ $node->host_or_endpoint }}</div>
+                                @endif
+                                @if ($node->status !== 'healthy')
+                                    <div class="pl-4"><span class="inline-block px-1.5 py-px rounded-full border text-[10px] font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span></div>
+                                @else
+                                    <span class="sr-only">{{ $ui['label'] }}</span>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                @endforeach
+            </div>
+        </section>
+
+        <!-- Perlu perhatian + audit trail -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div class="lg:col-span-5 {{ $card }} overflow-hidden flex flex-col">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div>
-                        <h3 class="text-sm font-heading font-bold text-navy">
-                            {{ $isEn ? 'Latest Security & System Audit Trail' : 'Audit Trail Keamanan & Aktivitas Terbaru' }}
-                        </h3>
-                        <p class="text-xs text-slate-500">
-                            {{ $isEn ? 'Recent Auth, RBAC, Backup & Report events' : 'Aktivitas Auth, RBAC, Backup, dan Laporan (WITA)' }}
-                        </p>
+                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Needs Attention' : 'Perlu Perhatian' }}</h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Components that are not healthy, worst first' : 'Komponen yang tidak sehat, paling parah di atas' }}</p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full border text-xs font-mono-num font-bold {{ $attention->isEmpty() ? $statusUi['healthy']['pill'] : $statusUi[$attention->first()->status]['pill'] }}">{{ $attention->count() }}</span>
+                </div>
+                <ul class="divide-y divide-slate-100 flex-1">
+                    @forelse ($attention as $comp)
+                        @php $ui = $statusUi[$comp->status] ?? $statusUi['degraded']; @endphp
+                        <li class="px-5 py-3.5 flex gap-3">
+                            <span class="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 {{ $ui['dot'] }}"></span>
+                            <div class="min-w-0 space-y-0.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="text-sm font-semibold text-navy">{{ $isEn ? $comp->name_en : $comp->name }}</span>
+                                    <span class="px-1.5 py-px rounded-full border text-[10px] font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span>
+                                </div>
+                                <p class="text-xs text-slate-600 leading-relaxed">{{ $comp->it_technical_detail }}</p>
+                                <p class="text-[11px] text-slate-400">{{ $comp->zone }}</p>
+                            </div>
+                        </li>
+                    @empty
+                        <li class="px-5 py-10 text-center">
+                            <div class="text-sm font-semibold text-emerald-700">{{ $isEn ? 'All components healthy' : 'Semua komponen sehat' }}</div>
+                            <div class="text-xs text-slate-500">{{ $isEn ? 'Nothing needs action right now.' : 'Tidak ada yang perlu ditindaklanjuti.' }}</div>
+                        </li>
+                    @endforelse
+                </ul>
+            </div>
+
+            <div class="lg:col-span-7 {{ $card }} overflow-hidden flex flex-col">
+                <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Latest Audit Activity' : 'Aktivitas Audit Terbaru' }}</h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Auth, RBAC, backup & report events (WITA)' : 'Aktivitas Auth, RBAC, backup, dan laporan (WITA)' }}</p>
                     </div>
                     <button type="button" onclick="switchWorkspaceTab('audit')" class="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer">
                         {{ $isEn ? 'All Logs' : 'Semua Log' }} &rarr;
                     </button>
                 </div>
-
-                <div class="divide-y divide-slate-100 flex-1 overflow-y-auto max-h-[380px]">
+                <ul class="divide-y divide-slate-100 flex-1 overflow-y-auto max-h-[420px]">
                     @forelse ($auditLogs->take(8) as $log)
-                        <div class="p-4 text-xs space-y-1">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-mono-num font-semibold text-navy">{{ $log->event }}</span>
-                                <span class="font-mono-num text-[10px] text-slate-400 shrink-0">{{ $log->created_at?->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA' }}</span>
+                        @php $at = $wita($log->created_at); @endphp
+                        <li class="px-5 py-3 flex items-start gap-3 hover:bg-slate-50/70 transition">
+                            <span class="shrink-0 w-20 text-center px-1.5 py-0.5 rounded-md border text-[10px] font-semibold truncate {{ $moduleTone[$log->module] ?? 'bg-slate-50 text-slate-700 border-slate-200' }}">{{ $log->module }}</span>
+                            <div class="min-w-0 grow">
+                                <p class="text-xs text-navy leading-snug">{{ $log->description }}</p>
+                                <p class="text-[11px] text-slate-500 truncate">
+                                    <span class="font-semibold">{{ $log->user?->name ?? 'System' }}</span>
+                                    · <span class="font-mono-num">{{ $log->event }}</span>
+                                    · <span class="font-mono-num">{{ $log->ip_address ?? '-' }}</span>
+                                </p>
                             </div>
-                            <p class="text-slate-600 leading-snug">{{ $log->description }}</p>
-                            <div class="text-[11px] text-slate-400">
-                                {{ $log->user?->name ?? 'System' }} &bull; {{ $log->module }} &bull; {{ $log->ip_address ?? '-' }}
-                            </div>
-                        </div>
+                            <time class="shrink-0 text-right text-[11px] font-mono-num text-slate-500" datetime="{{ $at?->toIso8601String() }}" title="{{ $at?->format('d M Y, H:i:s') }} WITA">
+                                {{ $at?->locale($locale)->diffForHumans(short: true) }}
+                            </time>
+                        </li>
                     @empty
-                        <div class="p-6 text-center text-xs text-slate-400">-</div>
+                        <li class="px-5 py-10 text-center text-xs text-slate-400">{{ $isEn ? 'No audit activity yet.' : 'Belum ada aktivitas audit.' }}</li>
                     @endforelse
-                </div>
+                </ul>
             </div>
         </section>
     </div>
