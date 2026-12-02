@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\DepartmentReportController;
+use App\Http\Controllers\LostBreakageReportController; // [LOST-BREAKAGE]
 use App\Http\Controllers\PomecController;
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\WastageReportController; // [WASTAGE-REPORT]
@@ -54,6 +55,14 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     // Persetujuan Wastage lewat alur laporan bersama (/reports/{id}/submit|review|approve); hapus batch untuk HOD F&B dan IT.
     Route::delete('/wastage/{report}', [WastageReportController::class, 'destroy'])->name('wastage.destroy');
     // [WASTAGE-REPORT] END
+
+    // [LOST-BREAKAGE] START: Lost & Breakage Management (Excel Import + Manual Entry)
+    Route::post('/lost-breakage/preview', [LostBreakageReportController::class, 'preview'])->name('lost_breakage.preview');
+    Route::post('/lost-breakage/commit', [LostBreakageReportController::class, 'commit'])->name('lost_breakage.commit');
+    Route::post('/lost-breakage/daily', [LostBreakageReportController::class, 'storeDaily'])->name('lost_breakage.daily');
+    Route::get('/lost-breakage/template', [LostBreakageReportController::class, 'template'])->name('lost_breakage.template');
+    Route::delete('/lost-breakage/{report}', [LostBreakageReportController::class, 'destroy'])->name('lost_breakage.destroy');
+    // [LOST-BREAKAGE] END
 
     // System Topology (GM Read-Only & IT Admin Edit/Healthcheck)
     Route::post('/topology/healthcheck', [TopologyController::class, 'runHealthCheck'])->name('topology.healthcheck');

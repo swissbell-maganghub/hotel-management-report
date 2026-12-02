@@ -7,6 +7,8 @@ use App\Models\ChatbotKnowledge;
 use App\Models\ChatbotTurn;
 use App\Models\Department;
 use App\Models\DepartmentReport;
+use App\Models\LostBreakageRecord; // [LOST-BREAKAGE]
+use App\Models\LostBreakageReport; // [LOST-BREAKAGE]
 use App\Models\PomecImport;
 use App\Models\PomecRecord;
 use App\Models\ReportHistory;
@@ -262,6 +264,61 @@ class WorkspaceController extends Controller
             : null;
         // [WASTAGE-REPORT] END
 
+        // [LOST-BREAKAGE] START: Data batch & catatan Lost & Breakage F&B (GM/Read-only hanya lihat yang Final)
+        $canLostBreakage = $user->canAccessLostBreakage();
+        $canModifyLostBreakage = $user->canModifyLostBreakage();
+        $canReviewLostBreakage = $user->canReviewLostBreakage();
+        $lostBreakageReadOnly = $canLostBreakage && ! $canModifyLostBreakage;
+        $lostBreakageInputOnly = $canModifyLostBreakage && ! $user->canDeleteLostBreakage();
+        $canDeleteLostBreakage = $user->canDeleteLostBreakage();
+
+        $lostBreakageReports = $canLostBreakage
+            ? LostBreakageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,report_code', 'records'])
+                ->when($lostBreakageReadOnly, fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED))
+                ->latest('period_month')
+                ->latest('id')
+                ->get()
+            : collect();
+
+        $lostBreakageReportSummaries = $lostBreakageReports
+            ->map(fn (LostBreakageReport $rep): array => $rep->toSummaryArray())
+            ->values()
+            ->all();
+
+        $lostBreakageRecordsPayload = $lostBreakageReports
+            ->flatMap(fn (LostBreakageReport $rep) => $rep->records->map(fn (LostBreakageRecord $rec): array => [
+                'id' => $rec->id,
+                'lost_breakage_report_id' => $rec->lost_breakage_report_id,
+                'record_code' => $rec->record_code,
+                'record_date' => $rec->record_date?->format('Y-m-d'),
+                'department_name' => $rec->department_name ?: 'F&B',
+                'location' => $rec->location ?: $rec->outlet,
+                'item_code' => $rec->item_code,
+                'category' => $rec->category,
+                'outlet' => $rec->outlet ?: $rec->location,
+                'item_name' => $rec->item_name,
+                'lost_qty' => (int) $rec->lost_qty,
+                'breakage_qty' => (int) $rec->breakage_qty,
+                'total_qty' => (int) $rec->total_qty,
+                'qty' => (int) $rec->total_qty,
+                'unit_price' => (float) $rec->unit_price,
+                'total_value' => (float) $rec->total_value,
+                'cause' => $rec->cause,
+                'lb_by' => $rec->lb_by,
+                'reported_by' => $rec->reported_by,
+                'verified_by' => $rec->verified_by,
+                'action' => $rec->action,
+                'remarks' => $rec->remarks ?: $rec->notes,
+                'month_label' => $rec->month_label,
+                'notes' => $rec->notes,
+                'status' => $rep->status ?: DepartmentReport::STATUS_SUBMITTED,
+                'report_code' => $rep->report_code,
+            ]))
+            ->sortByDesc(fn (array $row) => [$row['record_date'] ?? '', $row['id']])
+            ->values()
+            ->all();
+        // [LOST-BREAKAGE] END
+
         // Topology (IT Admin full control & GM Read-Only)
         $topologyComponents = $user->canViewTopology()
             ? TopologyComponent::orderBy('sort_order')->get()
@@ -349,6 +406,11 @@ class WorkspaceController extends Controller
             $allowedTabs[] = 'wastage';
         }
 
+        // [LOST-BREAKAGE] Submenu Lost & Breakage di bawah F&B
+        if ($canLostBreakage) {
+            $allowedTabs[] = 'lost_breakage';
+        }
+
         $activeTab = $request->query('tab', 'dashboard');
         if (! in_array($activeTab, $allowedTabs, true)) {
             $activeTab = 'dashboard';
@@ -425,6 +487,16 @@ class WorkspaceController extends Controller
             'overallKgPerCover' => $overallKgPerCover,
             'wastageCharts' => $wastageCharts,
             // [WASTAGE-REPORT] END
+            // [LOST-BREAKAGE] START
+            'canLostBreakage' => $canLostBreakage,
+            'canModifyLostBreakage' => $canModifyLostBreakage,
+            'canReviewLostBreakage' => $canReviewLostBreakage,
+            'canDeleteLostBreakage' => $canDeleteLostBreakage,
+            'lostBreakageReadOnly' => $lostBreakageReadOnly,
+            'lostBreakageInputOnly' => $lostBreakageInputOnly,
+            'lostBreakageReports' => $lostBreakageReportSummaries,
+            'lostBreakageRecords' => $lostBreakageRecordsPayload,
+            // [LOST-BREAKAGE] END
             // Chatbot knowledge base + usage insights (IT Admin): the loop that makes the assistant better over time.
             'chatbotAdmin' => $user->canManageUsers() ? [
                 'knowledge' => ChatbotKnowledge::orderBy('type')->orderByDesc('priority')->orderBy('title')->get(),
