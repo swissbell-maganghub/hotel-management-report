@@ -882,7 +882,8 @@ function initWorkspace() {
 
     function updateKpiRow() {
         const shown = (id) => document.getElementById(id)?.classList.contains('hidden') === false;
-        document.getElementById('report-kpi-row')?.classList.toggle('hidden', shown('tab-panel-pomec') || shown('tab-panel-wastage') || (shown('tab-panel-reports') && !isReportsOverview()));
+        document.getElementById('report-kpi-row')?.classList.toggle('hidden', shown('tab-panel-pomec') || shown('tab-panel-wastage') || (shown('tab-panel-reports') && !isReportsOverview())
+            || [...document.querySelectorAll('[data-own-kpis]')].some((el) => !el.closest('.workspace-panel')?.classList.contains('hidden')));
     }
 
     // Satu kartu per departemen, lalu laporan yang masih menunggu.
