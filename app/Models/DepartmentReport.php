@@ -28,6 +28,7 @@ class DepartmentReport extends Model
         'report_template_id',
         'pomec_import_id',
         'wastage_report_id',
+        'lost_breakage_report_id',
         'title',
         'period_type',
         'period_date',
@@ -47,11 +48,16 @@ class DepartmentReport extends Model
 
     protected static function booted(): void
     {
-        // Status Laporan Departemen adalah sumber kebenaran; laporan Wastage mencerminkannya
-        // supaya kode Wastage yang membaca kolom status sendiri tetap benar.
+        // Status Laporan Departemen adalah sumber kebenaran; laporan Wastage / Lost & Breakage mencerminkannya
+        // supaya kode modul yang membaca kolom status sendiri tetap benar.
         static::saved(function (DepartmentReport $report): void {
             if ($report->wastage_report_id) {
                 WastageReport::whereKey($report->wastage_report_id)->update($report->only([
+                    'status', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note', 'approved_by', 'approved_at',
+                ]));
+            }
+            if ($report->lost_breakage_report_id) {
+                LostBreakageReport::whereKey($report->lost_breakage_report_id)->update($report->only([
                     'status', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note', 'approved_by', 'approved_at',
                 ]));
             }
@@ -91,6 +97,11 @@ class DepartmentReport extends Model
     public function wastageReport(): BelongsTo
     {
         return $this->belongsTo(WastageReport::class);
+    }
+
+    public function lostBreakageReport(): BelongsTo
+    {
+        return $this->belongsTo(LostBreakageReport::class);
     }
 
     public function pomecImport(): BelongsTo
@@ -135,8 +146,8 @@ class DepartmentReport extends Model
             return false;
         }
 
-        // Form manual dimatikan: laporan lama hanya bisa dilihat dan diperiksa. Laporan POMEC dan Wastage tetap berjalan.
-        if (! $this->pomec_import_id && ! $this->wastage_report_id && ! config('hotel.manual_reports')) {
+        // Form manual dimatikan: laporan lama hanya bisa dilihat dan diperiksa. Laporan POMEC, Wastage, dan Lost & Breakage tetap berjalan.
+        if (! $this->pomec_import_id && ! $this->wastage_report_id && ! $this->lost_breakage_report_id && ! config('hotel.manual_reports')) {
             return false;
         }
 

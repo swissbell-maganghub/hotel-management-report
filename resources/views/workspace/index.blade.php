@@ -22,6 +22,7 @@
         'audit' => 'Audit Trail',
         'chatbot' => $isEn ? 'AI Chatbot' : 'Chatbot AI',
         'wastage' => 'Wastage Report', // [WASTAGE-REPORT] Menu Wastage Report (English)
+        'lost_breakage' => 'Lost & Breakage', // [LOST-BREAKAGE] Submenu F&B Lost & Breakage
     ];
     $tabLabels = array_intersect_key($allTabLabels, array_flip($allowedTabs));
 
@@ -52,6 +53,11 @@
         'canReviewWastage' => $canReviewWastage ?? false, // [WASTAGE-REPORT]
         'canModifyWastage' => $canModifyWastage ?? false, // [WASTAGE-REPORT]
         'wastageRecords' => $wastageRecordsPayload ?? [],
+        'lostBreakageReports' => $lostBreakageReports ?? [], // [LOST-BREAKAGE]
+        'lostBreakageRecords' => $lostBreakageRecords ?? [], // [LOST-BREAKAGE]
+        'canModifyLostBreakage' => $canModifyLostBreakage ?? false, // [LOST-BREAKAGE]
+        'canReviewLostBreakage' => $canReviewLostBreakage ?? false, // [LOST-BREAKAGE]
+        'canDeleteLostBreakage' => $canDeleteLostBreakage ?? false, // [LOST-BREAKAGE]
         'managedUsers' => $managedUsers,
         'auditLogs' => $auditLogs,
         'backupFiles' => $backupFiles ?? [],
@@ -96,12 +102,19 @@
 
                 @php
                     // Modul milik departemen tampil sebagai submenu di bawah departemennya, bukan menu sendiri:
-                    // POMEC Control di Engineering, Wastage Report di F&B.
+                    // POMEC Control di Engineering; Wastage Report & Lost & Breakage di F&B.
                     $deptModules = collect([
-                        'ENG' => ['tab' => 'pomec', 'label' => 'POMEC Control'],
-                        'FNB' => ['tab' => 'wastage', 'label' => 'Wastage Report'],
-                    ])->filter(fn ($m) => in_array($m['tab'], $allowedTabs, true));
-                    $moduleTabs = $deptModules->pluck('tab')->all();
+                        'ENG' => [
+                            ['tab' => 'pomec', 'label' => 'POMEC Control'],
+                        ],
+                        'FNB' => [
+                            ['tab' => 'wastage', 'label' => 'Wastage Report'],
+                            ['tab' => 'lost_breakage', 'label' => 'Lost & Breakage'],
+                        ],
+                    ])
+                        ->map(fn (array $items) => array_values(array_filter($items, fn (array $m) => in_array($m['tab'], $allowedTabs, true))))
+                        ->filter(fn (array $items) => count($items) > 0);
+                    $moduleTabs = $deptModules->flatten(1)->pluck('tab')->all();
                     $onReportsArea = in_array($activeTab, ['reports', ...$moduleTabs], true);
                     $showReportsSubmenu = ($accessibleDepts ?? collect())->count() > 1
                         || ($accessibleDepts ?? collect())->contains(fn ($d) => $deptModules->has($d->code));
@@ -167,8 +180,9 @@
                             @foreach ($accessibleDepts as $subDept)
                                 @php
                                     $subCount = $reports->where('department_id', $subDept->id)->count();
-                                    $module = $deptModules->get($subDept->code);
-                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code) || ($module && $activeTab === $module['tab']);
+                                    $modules = $deptModules->get($subDept->code, []);
+                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code)
+                                        || collect($modules)->contains(fn (array $m) => $activeTab === $m['tab']);
                                     $subName = $subDept->localizedName($locale);
                                 @endphp
                                 <button type="button" data-sidebar-dept="{{ $subDept->code }}" onclick="selectReportDepartment('{{ $subDept->code }}')" title="{{ $subName }} ({{ $subCount }})"
@@ -177,19 +191,21 @@
                                     <span class="flex-1 min-w-0 truncate text-left">{{ $subName }}</span>
                                     <span data-sidebar-dept-count="{{ $subDept->code }}" class="{{ $sidebarCountBase }} {{ $isSubActive ? 'bg-navy text-white' : 'bg-white border border-slate-200 text-slate-600' }}">{{ $subCount }}</span>
                                 </button>
-                                @if ($module)
+                                @foreach ($modules as $module)
                                     @php $isModActive = $activeTab === $module['tab']; @endphp
                                     <button type="button" data-sidebar-module="{{ $module['tab'] }}" onclick="openDeptModule('{{ $module['tab'] }}')" title="{{ $module['label'] }}"
                                         class="sidebar-module-btn w-full flex items-center gap-2 ml-[1.375rem] pl-3 pr-1.5 py-1.5 border-l border-slate-200 rounded-r-lg text-[11px] leading-none transition cursor-pointer {{ $isModActive ? 'text-navy font-semibold bg-navy/5' : 'text-slate-500 font-medium hover:bg-slate-100/80 hover:text-navy' }}"
                                         style="width: calc(100% - 1.375rem)">
                                         @if ($module['tab'] === 'pomec')
                                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                        @elseif ($module['tab'] === 'lost_breakage')
+                                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/></svg>
                                         @else
                                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                                         @endif
                                         <span class="flex-1 min-w-0 truncate text-left">{{ $module['label'] }}</span>
                                     </button>
-                                @endif
+                                @endforeach
                             @endforeach
                         </div>
                     @endif
@@ -363,7 +379,7 @@
             @php
                 // Ringkasan semua departemen: hanya kalau ada lebih dari satu departemen dan belum memilih salah satu.
                 $showOverview = ($accessibleDepts ?? collect())->count() > 1 && ($activeReportDept ?? '') === '';
-                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || ($activeTab === 'reports' && ! $showOverview);
+                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || $activeTab === 'lost_breakage' || ($activeTab === 'reports' && ! $showOverview);
             @endphp
             <section id="report-kpi-row" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 {{ $hideKpi ? 'hidden' : '' }}">
                 <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-2">
@@ -466,6 +482,13 @@
             @if ($canWastage)
                 <section id="tab-panel-wastage" class="workspace-panel {{ $activeTab === 'wastage' ? '' : 'hidden' }}">
                     @include('workspace.partials.tab-wastage')
+                </section>
+            @endif
+
+            {{-- [LOST-BREAKAGE] Tab Panel Lost & Breakage --}}
+            @if ($canLostBreakage ?? false)
+                <section id="tab-panel-lost_breakage" class="workspace-panel {{ $activeTab === 'lost_breakage' ? '' : 'hidden' }}">
+                    @include('workspace.partials.tab-lost-breakage')
                 </section>
             @endif
         </main>

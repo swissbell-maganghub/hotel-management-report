@@ -284,6 +284,49 @@ class User extends Authenticatable
         return $this->canReviewWastage();
     }
 
+    // [LOST-BREAKAGE] Akses ke modul Lost & Breakage di bawah departemen F&B
+    public function canAccessLostBreakage(): bool
+    {
+        if ($this->canAccessAllDepartments()) {
+            return true;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+
+        return $fnbId ? $this->canViewDepartment((int) $fnbId) : false;
+    }
+
+    public function canModifyLostBreakage(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        if ($this->isGm()) {
+            return false;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+
+        return $fnbId ? $this->canInputDepartment((int) $fnbId) : false;
+    }
+
+    public function canReviewLostBreakage(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        $fnbId = self::fnbDepartmentId();
+
+        return $fnbId ? $this->canReviewDepartment((int) $fnbId) : false;
+    }
+
+    public function canDeleteLostBreakage(): bool
+    {
+        return $this->canReviewLostBreakage();
+    }
+
     /**
      * Hapus batch impor POMEC: level review di Engineering (HOD Engineering dan IT Admin).
      */
