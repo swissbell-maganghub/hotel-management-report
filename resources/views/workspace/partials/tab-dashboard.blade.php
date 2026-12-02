@@ -23,8 +23,12 @@
         $delegatedUsersCount = $managedUsers->filter(fn ($u) => $u->is_read_only || ($u->extraPermissions && $u->extraPermissions->isNotEmpty()))->count();
         $activeTemplatesCount = ($allTemplates ?? collect())->where('is_active', true)->count();
 
-        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)]';
         $wita = fn ($dt) => $dt?->copy()->timezone('Asia/Makassar');
+        $eyebrow = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500';
+        $btnPrimary = 'px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105';
+        $btnPrimaryStyle = 'background: #C5A059; color: #091A2B;';
+        $btnSecondary = 'px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer';
 
         // Cincin kesehatan: proporsi healthy / warning / degraded dalam satu conic-gradient.
         $topoTotal = max(1, (int) ($topo['total'] ?? 0));
@@ -69,41 +73,29 @@
         ];
     @endphp
 
-    <div class="space-y-5" data-own-kpis>
-        <!-- Header: judul + aksi cepat -->
-        <section class="{{ $card }} px-5 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div class="space-y-1.5">
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-2.5 py-0.5 rounded-full bg-crimson text-white text-[10px] font-mono-num font-bold tracking-wider uppercase">
-                        IT Administrator • System Control Center
-                    </span>
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold {{ $statusUi[$overall]['pill'] }}">
-                        <span class="w-1.5 h-1.5 rounded-full {{ $statusUi[$overall]['dot'] }} animate-pulse"></span>
-                        {{ $overallText }}
-                    </span>
-                </div>
-                <h2 class="text-base sm:text-lg font-heading font-extrabold text-navy">
-                    {{ $isEn ? 'System Governance, Infrastructure & Security' : 'Kendali Sistem, Infrastruktur & Keamanan' }}
+    <div class="space-y-5" data-own-kpis data-dash-anim>
+        <!-- Header: judul + aksi cepat (pola sama dengan Executive Dashboard) -->
+        <section class="{{ $card }} px-6 py-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-1">
+                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">IT Administrator • System Control Center</p>
+                <h2 class="text-2xl font-heading font-extrabold text-navy">
+                    {{ $isEn ? 'Infrastructure & Security' : 'Infrastruktur & Keamanan' }}
                 </h2>
-                <p class="text-xs text-slate-500 font-mono-num">
-                    <span id="it-wita-live-clock" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
+                    <span class="inline-flex items-center gap-1.5 font-semibold {{ $overall === 'healthy' ? 'text-emerald-700' : ($overall === 'warning' ? 'text-amber-700' : 'text-crimson-dark') }}">
+                        <span class="w-2 h-2 rounded-full {{ $statusUi[$overall]['dot'] }}"></span>{{ $overallText }}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span id="it-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
                 </p>
             </div>
-
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button type="button" onclick="runTopologyHealthCheck()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                <button type="button" onclick="runTopologyHealthCheck()" class="{{ $btnPrimary }}" style="{{ $btnPrimaryStyle }}">
                     {{ $isEn ? 'Run Health Check' : 'Cek Kesehatan Sistem' }}
                 </button>
-                <button type="button" onclick="switchWorkspaceTab('admin')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                    User Management
-                </button>
-                <button type="button" onclick="switchWorkspaceTab('audit')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                    Audit Trail
-                </button>
-                <button type="button" onclick="switchWorkspaceTab('executive')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                    Executive Dashboard
-                </button>
+                <button type="button" onclick="switchWorkspaceTab('admin')" class="{{ $btnSecondary }}">User Management</button>
+                <button type="button" onclick="switchWorkspaceTab('audit')" class="{{ $btnSecondary }}">Audit Trail</button>
+                <button type="button" onclick="switchWorkspaceTab('executive')" class="{{ $btnSecondary }}">Executive Dashboard</button>
             </div>
         </section>
 
@@ -118,7 +110,7 @@
                     </div>
                 </div>
                 <div class="min-w-0 space-y-1.5">
-                    <div class="text-xs font-semibold text-slate-500">{{ $isEn ? 'System Health' : 'Kesehatan Sistem' }}</div>
+                    <div class="{{ $eyebrow }}">{{ $isEn ? 'System Health' : 'Kesehatan Sistem' }}</div>
                     <ul class="space-y-0.5 text-xs">
                         @foreach (['healthy', 'warning', 'degraded'] as $st)
                             <li class="flex items-center gap-2">
@@ -133,7 +125,7 @@
 
             <div class="{{ $card }} p-4 flex flex-col justify-between gap-3">
                 <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Users & Sessions' : 'Pengguna & Sesi' }}</span>
+                    <span class="{{ $eyebrow }}">{{ $isEn ? 'Users & Sessions' : 'Pengguna & Sesi' }}</span>
                     <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Manage' : 'Kelola' }} &rarr;</button>
                 </div>
                 <div class="flex items-baseline gap-2">
@@ -141,7 +133,7 @@
                     <span class="text-sm text-slate-500">/ {{ $totalUsersCount }} {{ $isEn ? 'active accounts' : 'akun aktif' }}</span>
                 </div>
                 <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div class="h-full bg-teal rounded-full" style="width: {{ $totalUsersCount ? round($activeUsersCount / $totalUsersCount * 100) : 0 }}%"></div>
+                    <div class="h-full bg-teal rounded-full bar-grow" style="width: {{ $totalUsersCount ? round($activeUsersCount / $totalUsersCount * 100) : 0 }}%"></div>
                 </div>
                 <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
                     <span><strong class="font-mono-num text-navy">{{ $activeSessionsCount }}</strong> {{ $isEn ? 'sessions' : 'sesi login' }}</span>
@@ -152,7 +144,7 @@
 
             <div class="{{ $card }} p-4 flex flex-col justify-between gap-3">
                 <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-slate-500">Database</span>
+                    <span class="{{ $eyebrow }}">Database</span>
                     <span class="px-2 py-0.5 rounded-md bg-cyan-50 text-teal text-[11px] font-mono-num font-bold">{{ strtoupper($db['connection']) }}</span>
                 </div>
                 <div class="text-3xl font-heading font-extrabold font-mono-num text-navy">{{ $db['size_human'] }}</div>
@@ -170,7 +162,7 @@
 
             <div class="{{ $card }} p-4 flex flex-col justify-between gap-3 {{ $backupCount === 0 ? 'ring-1 ring-amber-300' : '' }}">
                 <div class="flex items-center justify-between">
-                    <span class="text-xs font-semibold text-slate-500">{{ $isEn ? 'Backup Snapshots' : 'Snapshot Backup' }}</span>
+                    <span class="{{ $eyebrow }}">{{ $isEn ? 'Backup Snapshots' : 'Snapshot Backup' }}</span>
                     <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">Backup &rarr;</button>
                 </div>
                 <div class="flex items-baseline gap-2">
@@ -193,14 +185,14 @@
         <!-- Diagram topologi: alur zona dari perimeter sampai backup -->
         <section class="{{ $card }} p-5 space-y-4">
             <div class="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Infrastructure Map' : 'Peta Infrastruktur' }}</h3>
+                <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-cyan-50 text-teal"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg></span><div>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Infrastructure Map' : 'Peta Infrastruktur' }}</h3>
                     <p class="text-xs text-slate-500">
                         {{ $isEn ? 'Request flow from network perimeter to backup. Hover a node for technical detail.' : 'Alur dari pintu jaringan sampai backup. Arahkan kursor ke node untuk detail teknis.' }}
                         @if ($topo['last_checked_wita'] ?? null)
                             · {{ $isEn ? 'Last check' : 'Cek terakhir' }} <span class="font-mono-num">{{ $topo['last_checked_wita'] }}</span>
                         @endif
-                    </p>
+                    </p></div>
                 </div>
                 <button type="button" onclick="switchWorkspaceTab('topology')" class="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer">
                     {{ $isEn ? 'Manage Topology' : 'Kelola Topologi' }} &rarr;
@@ -228,7 +220,7 @@
                         </div>
                         @foreach ($nodes as $node)
                             @php $ui = $statusUi[$node->status] ?? $statusUi['degraded']; @endphp
-                            <div class="rounded-lg bg-white border border-slate-200/80 px-3 py-2 space-y-1 {{ $node->status !== 'healthy' ? 'border-l-4 '.($node->status === 'warning' ? 'border-l-amber-400' : 'border-l-rose-500') : '' }}"
+                            <div class="rounded-lg bg-white border border-slate-200/80 px-3 py-2 space-y-1"
                                 title="{{ $node->it_technical_detail }}">
                                 <div class="flex items-start gap-2">
                                     <span class="mt-1 w-2 h-2 rounded-full shrink-0 {{ $ui['dot'] }}" aria-hidden="true"></span>
@@ -253,9 +245,9 @@
         <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div class="lg:col-span-5 {{ $card }} overflow-hidden flex flex-col">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-                    <div>
-                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Needs Attention' : 'Perlu Perhatian' }}</h3>
-                        <p class="text-xs text-slate-500">{{ $isEn ? 'Components that are not healthy, worst first' : 'Komponen yang tidak sehat, paling parah di atas' }}</p>
+                    <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-amber-50 text-amber-700"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg></span><div>
+                        <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Needs Attention' : 'Perlu Perhatian' }}</h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Components that are not healthy, worst first' : 'Komponen yang tidak sehat, paling parah di atas' }}</p></div>
                     </div>
                     <span class="px-2 py-0.5 rounded-full border text-xs font-mono-num font-bold {{ $attention->isEmpty() ? $statusUi['healthy']['pill'] : $statusUi[$attention->first()->status]['pill'] }}">{{ $attention->count() }}</span>
                 </div>
@@ -284,9 +276,9 @@
 
             <div class="lg:col-span-7 {{ $card }} overflow-hidden flex flex-col">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-                    <div>
-                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Latest Audit Activity' : 'Aktivitas Audit Terbaru' }}</h3>
-                        <p class="text-xs text-slate-500">{{ $isEn ? 'Auth, RBAC, backup & report events (WITA)' : 'Aktivitas Auth, RBAC, backup, dan laporan (WITA)' }}</p>
+                    <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-navy/8 text-navy"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span><div>
+                        <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Latest Audit Activity' : 'Aktivitas Audit Terbaru' }}</h3>
+                        <p class="text-xs text-slate-500">{{ $isEn ? 'Auth, RBAC, backup & report events (WITA)' : 'Aktivitas Auth, RBAC, backup, dan laporan (WITA)' }}</p></div>
                     </div>
                     <button type="button" onclick="switchWorkspaceTab('audit')" class="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer">
                         {{ $isEn ? 'All Logs' : 'Semua Log' }} &rarr;
@@ -320,7 +312,7 @@
     @include('workspace.partials.executive-view')
 @else
     @php
-        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+        $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)]';
         $isStaff = ! $user->canReviewReports();
         $countOf = fn (array $statuses) => $reports->whereIn('status', $statuses)->count();
         // Alur laporan: tahap, status yang dihitung, siapa yang bertindak, warna, dan apakah ini giliran pengguna ini.
@@ -339,37 +331,39 @@
         ];
     @endphp
     <!-- Operational Dashboard (HOD & Staff) -->
-    <div class="space-y-5">
+    <div class="space-y-5" data-dash-anim>
         <!-- Header: peran dan tindakan utama -->
-        <section class="{{ $card }} px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div class="flex flex-wrap items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-full {{ $user->isHod() ? 'bg-navy text-white' : 'bg-teal text-white' }} text-[10px] font-mono-num font-bold tracking-wider uppercase">
-                    {{ $user->roleLabel($locale) }}
-                </span>
-                <span class="text-sm font-heading font-bold text-navy">{{ $user->scopeLabel($locale) }}</span>
+        <section class="{{ $card }} px-6 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div class="space-y-1">
+                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">{{ $user->roleLabel($locale) }}</p>
+                <h2 class="text-2xl font-heading font-extrabold text-navy">{{ $user->scopeLabel($locale) }}</h2>
+                <p class="text-sm text-slate-500">
+                    Swiss-Belhotel Waterfront Makassar ·
+                    <span class="font-mono-num" data-wita-clock>{{ now()->timezone('Asia/Makassar')->format('D, d M Y • H:i:s') }} WITA</span>
+                </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
                 @if ($user->canCreateReports() && config('hotel.manual_reports'))
-                    <button type="button" onclick="openReportEditor()" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="openReportEditor()" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
                         + {{ $isEn ? 'Create Report' : 'Input Laporan' }}
                     </button>
                 @endif
                 @if (! ($canPomec && $pomecInputOnly) && ($wastageInputOnly ?? false))
-                    <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
                         + {{ $isEn ? 'Input Data' : 'Input Data' }}
                     </button>
                 @endif
                 @if ($canPomec && $pomecInputOnly)
-                    <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-3.5 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
                         + {{ $isEn ? 'Input Data' : 'Input Data' }}
                     </button>
                 @endif
                 @if ($user->canReviewReports())
-                    <button type="button" onclick="openStatusList('submitted')" class="px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="openStatusList('submitted')" class="px-4 py-2 rounded-lg border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
                         {{ $isEn ? 'Review Queue' : 'Antrean Review' }} ({{ $pendingReviewCount }})
                     </button>
                 @endif
-                <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     {{ $isEn ? 'History' : 'Histori' }}
                 </button>
             </div>
