@@ -1,209 +1,389 @@
-# Hotel Management Report System
+<div align="center">
 
-**Swiss-Belhotel Waterfront Makassar** — Internal departmental reporting, POMEC Control (utility monitoring), F&B Wastage Report, three-tier approval workflow (Staff → HOD → GM), audit governance, and read-only AI operational assistant.
+# 🏨 Hotel Management Report System
 
----
+**Swiss-Belhotel Waterfront Makassar**
 
-## Core Capabilities
+Sistem pelaporan internal antar-departemen dengan alur persetujuan **Staf → HOD → GM**,<br>
+monitoring utilitas **POMEC**, **F&B Wastage Report**, audit trail, dan asisten AI **Bernie**.
 
-- **Role-Based Executive & Operational Workspaces (`RBAC`)**
-  - **General Manager (`GM`)**: Dedicated **Executive Dashboard** (`/?tab=dashboard`) with cross-departmental compliance matrix, operational pulse (FO, F&B, HK, ENG, FIN, SLS, HR), read-only System Topology, and Chart.js analytics.
-  - **Head of Department (`HOD`) & Staff**: Departmental report authoring, draft/submit/revision/review workflow, multi-department delegation support, and workflow revision history. A department page opens its module directly (Engineering → POMEC, F&B → Wastage) instead of a separate module hub.
-  - **IT Administrator**: **System Overview**, Executive Preview, **System Topology** & live health checks, **User Management** (accounts, active sessions, RBAC matrix, report templates, database backup snapshots), **Audit Trail** center, and AI Knowledge Base administration.
-- **Departmental Reports & Workflow (`Reports`)**
-  - Dynamic per-department table templates, attachment support, HOD review & revision loop, filterable searchable tables, and Excel (`.xlsx`) + PDF export (`PhpSpreadsheet` & `Dompdf`).
-  - Module reports (POMEC, Wastage) join the same Staff → HOD → GM approval pipeline, so nothing piles up inside the generic department table.
-- **POMEC Control (`POMEC`)**
-  - Engineering's dedicated module page: structured Excel preview/commit workflow (electricity LWBP/WBP and water consumption), interactive trend & split charts, and PDF/Excel export.
-- **F&B Wastage Report (`Wastage`)**
-  - F&B opens Wastage the same way Engineering opens POMEC: monthly tabs, per-day input plus Excel preview/commit, trend charts, revision history, and PDF/Excel export (monthly, per record, and full export).
-  - Each Wastage report is linked to a `department_reports` row, which owns the workflow status (`draft` → `submitted` → `in_review` → `reviewed` → `approved`); the Wastage record mirrors that status so both views always agree.
-  - Read-only users only see approved Wastage data; input-only users can add daily entries but cannot delete or approve.
-- **Dedicated Security & Workflow Audit Center (`Audit Trail`)**
-  - Sortable, multi-filter audit log viewer (`Auth`, `RBAC`, `Reports`, `POMEC`, `Wastage Report`, `Topology`, `Chatbot`, `Templates`, `Database`), JSON payload inspection modal, Workflow Approval audit view, and CSV export.
-- **Interactive AI Assistant (`Bernie`)**
-  - Read-only RBAC-scoped assistant with hybrid Knowledge Base & LLM routing (`Ollama` on-premise, `Gemini`, `OpenRouter`, `OpenAI`, or deterministic `local` fallback) and circuit-breaker protection. See [docs/chatbot.md](docs/chatbot.md).
-- **Light & Obsidian Dark Mode**
-  - Persistent Light default with optional dark mode toggle across login, workspace, Bernie chat widget, and reactive Chart.js charts.
+![PHP](https://img.shields.io/badge/PHP-8.3-777BB4?logo=php&logoColor=white)
+![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
+![Chart.js](https://img.shields.io/badge/Chart.js-4-FF6384?logo=chartdotjs&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-PHPUnit_12-366488)
+
+[Fitur](#-fitur-utama) ·
+[Arsitektur](#-arsitektur-sistem) ·
+[Alur Persetujuan](#-alur-persetujuan-laporan) ·
+[Quick Start](#-quick-start) ·
+[Tech Stack](#-tech-stack) ·
+[Panduan Tim](#-panduan-kerja-tim-di-github)
+
+</div>
 
 ---
 
-## Pintu Masuk Modul per Departemen
+## 📑 Daftar Isi
 
-| Departemen | Modul | Halaman |
+1. [Fitur Utama](#-fitur-utama)
+2. [Peran Pengguna (RBAC)](#-peran-pengguna-rbac)
+3. [Arsitektur Sistem](#-arsitektur-sistem)
+4. [Alur Persetujuan Laporan](#-alur-persetujuan-laporan)
+5. [Modul per Departemen](#-modul-per-departemen)
+6. [Quick Start](#-quick-start)
+7. [Testing & Quality Gates](#-testing--quality-gates)
+8. [Tech Stack](#-tech-stack)
+9. [Deployment Produksi](#-deployment-produksi)
+10. [Panduan Kerja Tim di GitHub](#-panduan-kerja-tim-di-github)
+
+---
+
+## ✨ Fitur Utama
+
+| | Fitur | Ringkasan |
+|:-:|---|---|
+| 📋 | **Laporan Departemen** | Template tabel dinamis per departemen, lampiran, filter & pencarian, ekspor Excel (`.xlsx`) dan PDF. |
+| ⚡ | **POMEC Control** | Modul Engineering: impor Excel (preview → commit) atau input manual listrik LWBP/WBP & air, grafik tren, ekspor PDF/Excel. |
+| 🍽️ | **F&B Wastage Report** | Modul F&B: tab bulanan, input harian, impor Excel, grafik food waste, riwayat revisi, ekspor bulanan/per record/lengkap. |
+| ✅ | **Persetujuan 3 Tingkat** | Semua laporan (termasuk POMEC & Wastage) melewati satu pipeline: Staf → HOD → GM. |
+| 📊 | **Executive Dashboard** | Matriks kepatuhan lintas departemen, operational pulse, dan grafik analitik untuk GM. |
+| 🛡️ | **Audit Trail** | Log terfilter (Auth, RBAC, Reports, POMEC, Wastage, Topology, Chatbot, Templates, Database), inspeksi JSON, ekspor CSV. |
+| 🤖 | **Bernie AI Assistant** | Asisten *read-only* sesuai RBAC: Knowledge Base + LLM (Ollama / Gemini / OpenRouter / OpenAI / `local`) dengan circuit breaker. |
+| 🌗 | **Light & Dark Mode** | Light default, toggle Obsidian Dark Mode di semua halaman termasuk grafik. |
+
+---
+
+## 👥 Peran Pengguna (RBAC)
+
+| Peran | Halaman Utama | Hak Akses |
 |---|---|---|
-| Engineering (`ENG`) | **POMEC Control** | Tab POMEC: unggah Excel / input manual, grafik listrik & air |
-| Food & Beverage (`FNB`) | **Wastage Report** | Tab Wastage: tab bulan, input harian, unggah Excel, grafik food waste |
-| Departemen lain | **Laporan Departemen** | Tab Reports: tabel dinamis sesuai template departemen |
+| **General Manager (GM)** | Executive Dashboard (`/?tab=dashboard`) | Melihat semua departemen, menyetujui / mengembalikan laporan final, topologi *read-only*. |
+| **Head of Department (HOD)** | Halaman departemen | Mereview laporan staf, mengembalikan untuk revisi, meneruskan ke GM. Mendukung delegasi multi-departemen. |
+| **Staf** | Halaman departemen | Membuat draft, mengirim laporan, memperbaiki laporan yang dikembalikan. |
+| **IT Administrator** | System Overview | User & sesi, matriks RBAC, template laporan, backup database, topologi & health check, Audit Trail, Knowledge Base AI. |
 
-Semua modul berbagi satu pipeline persetujuan: **Staff** membuat/mengirim → **HOD** mereview & merevisi → **GM** menyetujui. Laporan modul tidak lagi ditumpuk di tabel laporan departemen; tabel hanya menautkan ringkasan modulnya.
-
----
-
-## Tools & Teknologi yang Digunakan
-
-### 1. Backend & Core Framework
-
-| Kategori | Tool / Package | Versi (`lock` / Constraint) | Peran dalam Sistem |
-|---|---|---|---|
-| Runtime | **PHP** | `^8.3` (terpasang `8.3.30`) | Runtime utama aplikasi server-side |
-| Framework | **Laravel Framework** (`laravel/framework`) | `v13.43.0` | Routing, Eloquent ORM, Auth, RBAC, Validation, Scheduler |
-| Dokumen Spreadsheet | **PhpSpreadsheet** (`phpoffice/phpspreadsheet`) | `5.11.0` | Impor & preview Excel POMEC/Wastage serta ekspor laporan `.xlsx` |
-| Dokumen PDF | **Laravel Dompdf** (`barryvdh/laravel-dompdf`) | `v3.1.2` | Pembuatan & ekspor laporan PDF (Departemen, POMEC, & Wastage) |
-| CLI REPL | **Laravel Tinker** (`laravel/tinker`) | `v3.2.0` | Konsol interaktif untuk inspeksi data & debugging |
-
-### 2. Frontend, UI & Visualisasi Data
-
-| Kategori | Tool / Package | Versi (`lock` / Constraint) | Peran dalam Sistem |
-|---|---|---|---|
-| Templating | **Laravel Blade + Vanilla ES Modules** | Bawaan Laravel 13 | Struktur tampilan server-rendered & interaktivitas SPA-tab (`resources/js/workspace.js`) |
-| CSS Framework | **Tailwind CSS** (`tailwindcss`, `@tailwindcss/vite`) | `4.3.5` | Desain antarmuka responsif Light Mode & Obsidian Dark Mode |
-| Asset Bundler | **Vite** (`vite`, `laravel-vite-plugin`) | `8.3.8` / `3.2.1` | Kompilasi aset produksi & Hot Module Replacement (`npm run dev`) |
-| Grafik & Chart | **Chart.js** (`chart.js`) | `4.6.1` | Grafik analitik interaktif (Executive Dashboard, Reports, POMEC, Wastage) |
-| Tipografi Web | **Google Fonts** (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono`) | CDN Webfont | Font heading, teks antarmuka, dan angka tabular monospace |
-
-### 3. Environment Lokal, Database, Storage & Operasional
-
-| Kategori | Tool / Layanan | Keterangan / Versi | Peran dalam Sistem |
-|---|---|---|---|
-| Local Dev Stack | **Laragon** | PHP `8.3.30` & MySQL `8.4.3` (Apache/Nginx, Composer) | Lingkungan development lokal Windows untuk PHP CLI, web server, & MySQL |
-| Database Produksi | **MySQL** | Versi `8.x` (`8.4.3` lokal / VLAN internal) | Penyimpanan relasional laporan, audit log, user, sesi, & cache |
-| Database Dev / Test | **SQLite** | `database.sqlite` / `:memory:` | Database ringan untuk pengembangan lokal dan suite PHPUnit |
-| Penyimpanan File | **Laravel Local Storage** (`storage/app/private`) | Terproteksi non-publik | Lampiran laporan, file preview POMEC sementara, & snapshot backup DB |
-| Penjadwalan | **Laravel Scheduler** (`php artisan schedule:run`) | Cron / Task Scheduler | Pembersihan otomatis preview POMEC kedaluwarsa (`pomec:cleanup-temp`) |
-
-### 4. AI Assistant (`Bernie`) & Keamanan
-
-| Kategori | Provider / Komponen | Konfigurasi Default | Peran dalam Sistem |
-|---|---|---|---|
-| Local LLM (On-Premise) | **Ollama** | Model `qwen3:4b-instruct` | Pemrosesan intent & narasi AI lokal tanpa keluar jaringan hotel |
-| Cloud LLM (Opsional) | **Google Gemini / OpenRouter / OpenAI** | `gemini-3.1-flash-lite` (Gemini) | Alternatif model AI cloud dengan sanitasi data & kontrol RBAC |
-| Fallback & Guardrail | **Hybrid Keyword & Knowledge Base** | Mode `local` / Circuit Breaker | Jawaban deterministik glosarium, SOP, dan proteksi saat AI offline |
-
-### 5. IDE, Testing, Code Quality & Dev Tooling
-
-| Kategori | Tool / Package | Versi (`lock` / Keterangan) | Peran dalam Sistem |
-|---|---|---|---|
-| AI Agentic IDE | **Google Antigravity** | Desktop IDE | Pengembangan fitur, refactoring UI/UX, debugging, & verifikasi otomatis |
-| Code Editor / IDE | **Visual Studio Code (VS Code)** | Desktop Editor | Penyuntingan kode PHP, Blade, JS, konfigurasi, & manajemen Git |
-| Automated Testing | **PHPUnit** (`phpunit/phpunit`) | `12.5.44` | Menjalankan 76 unit & feature test (`php artisan test`): workflow Staf → HOD → GM, POMEC, Wastage, RBAC, & Chatbot |
-| Code Formatter | **Laravel Pint** (`laravel/pint`) | `v1.32.3` | Standarisasi gaya penulisan kode PHP |
-| Test Helper | **Faker** & **Mockery** | `^1.23` / `^1.6` | Generator data seeder/uji & mocking HTTP/layanan |
-| Dev Runner & Log | **Concurrently**, **Laravel Pail**, **Collision** | `10.0.7` / `^1.2.5` / `^8.6` | Orkestrasi proses `dev`, pemantauan log, & pelaporan error CLI |
+> [!NOTE]
+> Pengguna *read-only* hanya melihat data Wastage yang sudah **approved**. Pengguna *input-only* bisa menambah entri harian tetapi tidak bisa menghapus atau menyetujui.
 
 ---
 
-## Quick Start (Local Development)
+## 🏗️ Arsitektur Sistem
 
-1. **Install dependencies**
-   ```bash
-   composer install
-   npm install
-   ```
+```mermaid
+flowchart LR
+    subgraph Client["🖥️ Browser"]
+        UI["Blade + Tailwind<br/>workspace.js · Chart.js"]
+    end
 
-2. **Configure environment**
-   ```bash
-   cp .env.example .env
-   php artisan key:generate
-   ```
-   Update database and optional `CHATBOT_PROVIDER` settings in `.env`.
+    subgraph App["⚙️ Laravel 13"]
+        direction TB
+        C["Controllers<br/>Workspace · DepartmentReport<br/>Pomec · WastageReport<br/>Admin · Topology · Chatbot"]
+        S["Services<br/>DepartmentReportService<br/>PomecExcelService · WastageExcelService<br/>ExportService · ChatbotService<br/>DatabaseBackupService"]
+        C --> S
+    end
 
-3. **Migrate & seed initial data**
-   ```bash
-   php artisan migrate --seed
-   ```
+    subgraph Data["💾 Penyimpanan"]
+        DB[("MySQL 8<br/>(SQLite dev/test)")]
+        FS[["storage/app/private<br/>lampiran · preview · backup"]]
+    end
 
-4. **Build assets & start dev server**
-   ```bash
-   npm run build
-   php artisan serve
-   ```
-   Or run `npm run dev` alongside `php artisan serve` for live HMR.
+    subgraph AI["🤖 LLM Provider"]
+        OL["Ollama (on-premise)"]
+        CL["Gemini / OpenRouter / OpenAI"]
+    end
+
+    UI <-->|HTTP / JSON| C
+    S --> DB
+    S --> FS
+    S -.->|Bernie| OL
+    S -.->|opsional| CL
+```
+
+<details>
+<summary><b>Model data inti</b> (klik untuk membuka)</summary>
+
+```mermaid
+erDiagram
+    DEPARTMENT ||--o{ USER : anggota
+    DEPARTMENT ||--o{ REPORT_TEMPLATE : memiliki
+    DEPARTMENT ||--o{ DEPARTMENT_REPORT : memiliki
+    REPORT_TEMPLATE ||--o{ DEPARTMENT_REPORT : membentuk
+    USER ||--o{ DEPARTMENT_REPORT : membuat
+    USER ||--o{ USER_DEPARTMENT_PERMISSION : didelegasikan
+    DEPARTMENT ||--o{ USER_DEPARTMENT_PERMISSION : cakupan
+    DEPARTMENT_REPORT ||--o{ REPORT_HISTORY : mencatat
+    WASTAGE_REPORT ||--o| DEPARTMENT_REPORT : "workflow"
+    POMEC_IMPORT ||--o| DEPARTMENT_REPORT : "workflow"
+    WASTAGE_REPORT ||--o{ WASTAGE_RECORD : berisi
+    POMEC_IMPORT ||--o{ POMEC_RECORD : berisi
+    USER ||--o{ AUDIT_LOG : memicu
+```
+
+</details>
 
 ---
 
-## Verification & Quality Gates
+## 🔄 Alur Persetujuan Laporan
 
-- Run the automated feature & unit test suite (AI provider defaulted to deterministic `local` in `phpunit.xml`):
-  ```bash
-  php artisan test
-  ```
-- Optional live LLM evaluation (see [docs/chatbot.md](docs/chatbot.md)):
-  ```bash
-  php artisan chatbot:eval
-  ```
+Semua laporan — laporan departemen, **POMEC**, dan **Wastage** — memakai satu pipeline status yang sama. Status modul (mis. `WastageReport`) selalu mengikuti baris `department_reports` miliknya, jadi kedua tampilan tidak pernah berbeda.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> draft: Staf membuat
+    draft --> submitted: Staf mengirim
+    submitted --> in_review: HOD mulai review
+    in_review --> reviewed: HOD setuju
+    in_review --> returned: HOD minta revisi
+    reviewed --> approved: GM setuju
+    reviewed --> returned: GM minta revisi
+    returned --> submitted: Staf memperbaiki & kirim ulang
+    approved --> [*]
+```
+
+| Status | Arti | Pemegang Bola |
+|---|---|---|
+| `draft` | Masih disusun, belum dikirim | Staf |
+| `submitted` | Terkirim, menunggu HOD | HOD |
+| `in_review` | Sedang diperiksa HOD | HOD |
+| `returned` | Dikembalikan dengan catatan revisi | Staf |
+| `reviewed` | Disetujui HOD, menunggu GM | GM |
+| `approved` | **Final** — disetujui GM | — |
+
+Setiap perpindahan status tercatat di `report_histories` dan Audit Trail.
 
 ---
 
-## Production Deployment
+## 🧭 Modul per Departemen
 
-Refer to [DEPLOYMENT.md](DEPLOYMENT.md) for server prerequisites, HTTPS/VLAN security checklist, `APP_ENV=production` hardening, scheduler setup (`pomec:cleanup-temp`), and backup procedures.
+Halaman departemen langsung membuka modulnya — tidak ada halaman hub terpisah.
+
+```mermaid
+flowchart TD
+    L([Login]) --> R{Departemen?}
+    R -->|Engineering · ENG| P["⚡ POMEC Control<br/>unggah Excel / input manual<br/>grafik listrik & air"]
+    R -->|Food & Beverage · FNB| W["🍽️ Wastage Report<br/>tab bulan · input harian<br/>grafik food waste"]
+    R -->|Departemen lain| D["📋 Laporan Departemen<br/>tabel dinamis sesuai template"]
+    P & W & D --> A["✅ Pipeline Persetujuan<br/>Staf → HOD → GM"]
+```
+
+> [!TIP]
+> Laporan modul tidak ditumpuk di tabel laporan departemen — tabel hanya menautkan ringkasan modulnya.
 
 ---
 
-## Panduan Kerja Tim di GitHub (Agar Rapi & Tidak Bentrok)
+## 🚀 Quick Start
 
-Prinsip utamanya sederhana: branch `main` **harus selalu bersih dan siap jalan**. Jadi saat mengerjakan fitur atau memperbaiki bug, kerjakan di branch terpisah dulu, lalu gabungkan ke `main` lewat **Pull Request (PR)**.
+**Prasyarat:** PHP `8.3+`, Composer, Node.js, MySQL `8` (atau SQLite). Di Windows paling mudah memakai **Laragon**.
 
-### 1. Aturan Penamaan Branch & Pesan Commit
+```bash
+# 1. Install dependency
+composer install
+npm install
 
-| Tujuan Kerja | Format Nama Branch | Awalan Pesan Commit | Contoh |
-|---|---|---|---|
-| Bikin fitur baru | `feat/<nama-fitur>` | `feat: ...` | `feat/ekspor-audit-csv` |
-| Perbaiki bug / error | `fix/<nama-masalah>` | `fix: ...` | `fix/tombol-darkmode-login` |
-| Rapikan tampilan / kode | `refactor/<bagian>` | `refactor: ...` | `refactor/warna-darkmode` |
-| Update panduan / README | `docs/<bagian>` | `docs: ...` | `docs/panduan-tim-github` |
+# 2. Siapkan environment
+cp .env.example .env
+php artisan key:generate
+#    → isi koneksi database & (opsional) CHATBOT_PROVIDER di .env
 
-### 2. Urutan Kerja Sehari-hari (5 Langkah)
+# 3. Migrasi & seed data awal
+php artisan migrate --seed
 
-1. **Ambil update terbaru dari `main`, lalu buat branch baru** *(jangan coding langsung di `main`)*:
-   ```bash
-   git checkout main
-   git pull origin main
-   git checkout -b feat/nama-fitur
-   ```
-2. **Simpan pekerjaan secara bertahap** *(biasakan cek `git status` sebelum `git add`)*:
-   ```bash
-   git status
-   git add .
-   git commit -m "feat: jelaskan singkat apa yang baru dibuat"
-   ```
-3. **Gabungkan update terbaru dari teman (`main`) sebelum upload** *(supaya kalau ada kode bentrok, beres di laptop sendiri dulu)*:
-   ```bash
-   git fetch origin
-   git merge origin/main
-   ```
-4. **Pastikan build & tes tetap hijau sebelum upload**:
-   ```bash
-   npm run build
-   php artisan test
-   ```
-5. **Upload branch ke GitHub & buat Pull Request (PR)**:
-   ```bash
-   git push -u origin feat/nama-fitur
-   ```
-   Buka GitHub → klik **Compare & pull request** → minta minimal 1 rekan cek → klik **Merge pull request**, lalu hapus branch yang sudah selesai dipakai.
+# 4. Build aset & jalankan server
+npm run build
+php artisan serve
+```
 
-### 3. Hal yang Harus Dihindari Supaya Tidak Saling Timpa Kode
+> [!TIP]
+> Untuk development dengan hot reload, jalankan `npm run dev` berdampingan dengan `php artisan serve`.
 
-| Bagian | Aturan Sederhana |
+<details>
+<summary><b>Perintah Artisan khusus aplikasi</b></summary>
+
+| Perintah | Fungsi |
 |---|---|
-| **File Migration Database** | **Jangan edit** file migration lama yang sudah masuk ke `main`. Kalau mau tambah/ubah tabel, selalu buat file baru (`php artisan make:migration ...`). |
-| **File yang Sering Diedit Bareng** | Kabari tim dulu sebelum ubah `routes/web.php`, `resources/js/workspace.js`, `resources/css/app.css`, atau `resources/views/workspace/index.blade.php` biar tidak edit bagian yang sama bersamaan. |
-| **File Rahasia & File Sementara** | **Jangan pernah upload** `.env`, API key/password, `database/*.sqlite*`, `public/hot`, `public/build`, `storage/logs/*.log`, `vendor/`, atau `node_modules/`. |
-| **Install Package Baru** | Kalau habis jalankan `composer require` atau `npm install`, file `.lock` (`composer.lock` / `package-lock.json`) wajib ikut di-commit supaya versi laptop tim sama semua. |
+| `php artisan pomec:cleanup-temp` | Hapus file preview POMEC yang kedaluwarsa (dijadwalkan via Scheduler) |
+| `php artisan pomec:sync-reports` | Sinkronkan data POMEC ke `department_reports` |
+| `php artisan chatbot:eval` | Evaluasi kualitas jawaban Bernie terhadap fixture |
+| `php artisan chatbot:prune` | Hapus riwayat chat melewati masa retensi |
 
-### 4. Cara Mengatasi Jika Terjadi Bentrok (*Merge Conflict*)
+</details>
 
-Kalau saat menjalankan `git merge origin/main` muncul peringatan *conflict*, jangan panik:
+---
 
-1. Ketik `git status` untuk melihat file mana saja yang bentrok (biasanya bertanda merah / *both modified*).
-2. Buka file tersebut di **VS Code** atau **Antigravity**, lalu cari tanda `<<<<<<<`, `=======`, dan `>>>>>>>`.
-3. Pilih kode mana yang mau dipakai (kode kamu, kode teman, atau gabungkan keduanya), lalu **hapus semua garis tanda** `<<<<<<<`, `=======`, dan `>>>>>>>`.
-4. Simpan file, jalankan `npm run build` dan `php artisan test`, lalu selesaikan penggabungannya:
+## 🧪 Testing & Quality Gates
+
+```bash
+php artisan test        # unit & feature test (provider AI dipaksa `local` di phpunit.xml)
+php artisan chatbot:eval  # opsional: evaluasi LLM live, lihat docs/chatbot.md
+./vendor/bin/pint       # format kode PHP
+```
+
+Cakupan test: workflow Staf → HOD → GM, POMEC, Wastage, RBAC, dan Chatbot.
+
+---
+
+## 🧰 Tech Stack
+
+<table>
+<tr>
+<td valign="top" width="50%">
+
+**Backend**
+
+| Tool | Versi | Peran |
+|---|---|---|
+| PHP | `8.3` | Runtime |
+| Laravel | `13.43` | Routing, ORM, Auth, Scheduler |
+| PhpSpreadsheet | `5.11` | Impor/ekspor Excel |
+| Laravel Dompdf | `3.1` | Ekspor PDF |
+| MySQL / SQLite | `8.4` / — | Produksi / dev & test |
+
+</td>
+<td valign="top" width="50%">
+
+**Frontend**
+
+| Tool | Versi | Peran |
+|---|---|---|
+| Blade + ES Modules | — | Tampilan & SPA-tab |
+| Tailwind CSS | `4.3` | Styling, Light/Dark |
+| Vite | `8.3` | Bundler & HMR |
+| Chart.js | `4.6` | Grafik analitik |
+| Google Fonts | — | Plus Jakarta Sans, Inter, JetBrains Mono |
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**AI Assistant (Bernie)**
+
+| Komponen | Default |
+|---|---|
+| Ollama (on-premise) | `qwen3:4b-instruct` |
+| Gemini / OpenRouter / OpenAI | `gemini-3.1-flash-lite` |
+| Fallback | Keyword + Knowledge Base, circuit breaker |
+
+</td>
+<td valign="top">
+
+**Dev Tooling**
+
+| Tool | Versi |
+|---|---|
+| PHPUnit | `12.5` |
+| Laravel Pint | `1.32` |
+| Faker · Mockery | `1.23` · `1.6` |
+| Concurrently · Pail · Collision | `10.0` · `1.2` · `8.6` |
+| Laragon · VS Code · Antigravity | — |
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🌐 Deployment Produksi
+
+Lihat **[DEPLOYMENT.md](DEPLOYMENT.md)** untuk prasyarat server, checklist keamanan HTTPS/VLAN, hardening `APP_ENV=production`, penjadwalan `pomec:cleanup-temp`, dan prosedur backup.
+
+Dokumentasi tambahan:
+- [docs/chatbot.md](docs/chatbot.md) — konfigurasi & evaluasi Bernie
+
+---
+
+## 🤝 Panduan Kerja Tim di GitHub
+
+> [!IMPORTANT]
+> Branch `main` **harus selalu bersih dan siap jalan**. Kerjakan fitur/bugfix di branch terpisah, lalu gabungkan lewat **Pull Request**.
+
+### Alur kerja
+
+```mermaid
+gitGraph
+    commit id: "main terbaru"
+    branch feat/nama-fitur
+    checkout feat/nama-fitur
+    commit id: "feat: ..."
+    commit id: "fix: ..."
+    checkout main
+    commit id: "update teman"
+    checkout feat/nama-fitur
+    merge main id: "merge origin/main"
+    checkout main
+    merge feat/nama-fitur id: "PR di-merge"
+```
+
+### 1. Penamaan branch & commit
+
+| Tujuan | Branch | Commit | Contoh |
+|---|---|---|---|
+| Fitur baru | `feat/<nama>` | `feat: ...` | `feat/ekspor-audit-csv` |
+| Perbaiki bug | `fix/<nama>` | `fix: ...` | `fix/tombol-darkmode-login` |
+| Rapikan kode/tampilan | `refactor/<bagian>` | `refactor: ...` | `refactor/warna-darkmode` |
+| Dokumentasi | `docs/<bagian>` | `docs: ...` | `docs/panduan-tim-github` |
+
+### 2. Langkah sehari-hari
+
+```bash
+# ① Mulai dari main terbaru, buat branch baru (jangan coding langsung di main)
+git checkout main && git pull origin main
+git checkout -b feat/nama-fitur
+
+# ② Simpan pekerjaan bertahap (cek status dulu)
+git status
+git add .
+git commit -m "feat: jelaskan singkat apa yang dibuat"
+
+# ③ Tarik update teman sebelum upload — conflict diselesaikan di laptop sendiri
+git fetch origin
+git merge origin/main
+
+# ④ Pastikan build & test hijau
+npm run build
+php artisan test
+
+# ⑤ Upload & buat Pull Request
+git push -u origin feat/nama-fitur
+```
+
+Di GitHub: **Compare & pull request** → minta minimal 1 rekan review → **Merge** → hapus branch.
+
+### 3. Hindari saling timpa kode
+
+| Bagian | Aturan |
+|---|---|
+| 🗄️ **Migration** | **Jangan edit** migration lama yang sudah di `main`. Buat file baru: `php artisan make:migration ...` |
+| 🔀 **File rawan bentrok** | Kabari tim sebelum mengubah `routes/web.php`, `resources/js/workspace.js`, `resources/css/app.css`, `resources/views/workspace/index.blade.php` |
+| 🔒 **File rahasia/sementara** | **Jangan upload** `.env`, API key, `database/*.sqlite*`, `public/hot`, `public/build`, `storage/logs/*.log`, `vendor/`, `node_modules/` |
+| 📦 **Package baru** | Setelah `composer require` / `npm install`, **commit** `composer.lock` / `package-lock.json` |
+
+### 4. Mengatasi merge conflict
+
+<details>
+<summary><b>Langkah penyelesaian</b> (klik untuk membuka)</summary>
+
+1. `git status` → lihat file bertanda *both modified*.
+2. Buka di VS Code / Antigravity, cari penanda `<<<<<<<`, `=======`, `>>>>>>>`.
+3. Pilih kode yang dipakai (milikmu, milik teman, atau gabungan), lalu **hapus semua penanda**.
+4. Verifikasi dan selesaikan:
    ```bash
+   npm run build && php artisan test
    git add .
    git commit -m "fix: selesaikan conflict dengan main"
    git push
    ```
-   *(Kalau ragu di tengah jalan dan ingin batal dulu ke kondisi sebelum merge, ketik `git merge --abort`.)*
+
+Ragu di tengah jalan? `git merge --abort` untuk kembali ke kondisi sebelum merge.
+
+</details>
+
+---
+
+<div align="center">
+<sub>Swiss-Belhotel Waterfront Makassar · Internal use only</sub>
+</div>
