@@ -837,3 +837,47 @@ html.dark #bernie-stage {
     background: linear-gradient(180deg, #161B26 0%, #10141D 100%);
     border-color: rgba(255, 255, 255, 0.075);
 }
+
+/* Aksen emas brand untuk label kecil di header dashboard; versi gelap di atas putih agar tetap terbaca. */
+.text-gold-ink {
+    color: #8A6D2F;
+}
+html.dark .text-gold-ink {
+    color: #D4B475;
+}
+
+/* Animasi dashboard: kartu naik pelan bergantian, bar progres tumbuh dari kiri.
+   Ikut berulang saat tab dibuka lagi (panel berpindah dari display:none). */
+@media (prefers-reduced-motion: no-preference) {
+    [data-dash-anim] > section {
+        animation: dash-rise 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+    }
+    [data-dash-anim] > section:nth-child(2) { animation-delay: 0.06s; }
+    [data-dash-anim] > section:nth-child(3) { animation-delay: 0.12s; }
+    [data-dash-anim] > section:nth-child(4) { animation-delay: 0.18s; }
+    [data-dash-anim] > section:nth-child(5) { animation-delay: 0.24s; }
+    [data-dash-anim] > section:nth-child(6) { animation-delay: 0.30s; }
+    [data-dash-anim] > section:nth-child(n + 7) { animation-delay: 0.36s; }
+
+    [data-dash-anim] .bar-grow {
+        transform-origin: left center;
+        animation: bar-grow 0.9s cubic-bezier(0.22, 0.61, 0.36, 1) 0.25s both;
+    }
+
+    [data-dash-anim] .rounded-2xl {
+        transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    [data-dash-anim] .rounded-2xl:hover {
+        box-shadow: 0 6px 20px -8px rgba(15, 41, 66, 0.18);
+    }
+}
+
+@keyframes dash-rise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+}
+
+@keyframes bar-grow {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
