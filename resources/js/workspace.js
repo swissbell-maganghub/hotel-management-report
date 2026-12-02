@@ -809,7 +809,7 @@ function initWorkspace() {
             const shouldAnimateReveal = !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily'].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'gm-chart-dept-status', 'gm-chart-occupancy', 'gm-chart-fnb-mix', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily'].forEach((id) => {
                     const c = document.getElementById(id);
                     const chart = c ? Chart.getChart(c) : null;
                     if (!chart) return;
@@ -882,7 +882,8 @@ function initWorkspace() {
 
     function updateKpiRow() {
         const shown = (id) => document.getElementById(id)?.classList.contains('hidden') === false;
-        document.getElementById('report-kpi-row')?.classList.toggle('hidden', shown('tab-panel-pomec') || shown('tab-panel-wastage') || (shown('tab-panel-reports') && !isReportsOverview()));
+        document.getElementById('report-kpi-row')?.classList.toggle('hidden', shown('tab-panel-pomec') || shown('tab-panel-wastage') || (shown('tab-panel-reports') && !isReportsOverview())
+            || [...document.querySelectorAll('[data-own-kpis]')].some((el) => !el.closest('.workspace-panel')?.classList.contains('hidden')));
     }
 
     // Satu kartu per departemen, lalu laporan yang masih menunggu.
@@ -2757,7 +2758,7 @@ function initWorkspace() {
         set('gm-pomec-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
         set('gm-pomec-cost', total);
         set('gm-pomec-avg', priced.length ? pomecRupiah(pomecPerDay(priced, 'cost')) : '-');
-        set('gm-pomec-trend', change.text || '-', `text-sm font-heading font-bold font-mono-num ${change.tone || 'text-slate-400'}`);
+        set('gm-pomec-trend', change.text || '-', `text-base font-heading font-bold font-mono-num truncate ${change.tone || 'text-slate-400'}`);
         set('dash-trend-title', title);
         set('dash-trend-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
         if (costTypes.length) {
@@ -5838,7 +5839,7 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    cutout: '76%',
+                    cutout: '70%',
                     rotation: -90,
                     animation: doughnutAnimation(),
                     plugins: {
@@ -5862,7 +5863,7 @@ function initWorkspace() {
                         data: [hk.vc || 0, hk.oc || 0, hk.vd || 0, hk.ooo || 0],
                         backgroundColor: ['#059669', '#1E6B7B', '#F59E0B', '#F04E30'],
                         borderRadius: 5,
-                        barThickness: 16,
+                        barThickness: 18,
                     }],
                 },
                 options: {
@@ -5885,6 +5886,100 @@ function initWorkspace() {
                             border: { display: false },
                             ticks: { font: { size: 11, weight: '600' }, color: chartStrongLabelColor() },
                         },
+                    },
+                },
+            });
+        }
+        // Laporan per departemen: tumpukan status (Final → Draft) untuk tiap departemen operasional.
+        const deptCanvas = document.getElementById('gm-chart-dept-status');
+        if (deptCanvas) {
+            const byDept = new Map();
+            REPORTS_DATA.forEach((r) => {
+                const code = r.department?.code;
+                if (!code || code === 'ANG') return;
+                if (!byDept.has(code)) byDept.set(code, { code, name: IS_EN ? (r.department?.name_en || r.department?.name) : r.department?.name, items: [] });
+                byDept.get(code).items.push(r);
+            });
+            const depts = [...byDept.values()].sort((a, b) => a.code.localeCompare(b.code));
+            upsertChart(deptCanvas, {
+                type: 'bar',
+                data: {
+                    labels: depts.map((d) => d.code),
+                    datasets: REPORT_STATUS_META.map((m) => ({
+                        label: m.label,
+                        data: depts.map((d) => d.items.filter((r) => r.status === m.key).length),
+                        backgroundColor: m.color,
+                        stack: 'dept',
+                        maxBarThickness: 38,
+                    })),
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: chartStagger(40, 260),
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } } },
+                        tooltip: {
+                            filter: (item) => item.raw > 0,
+                            callbacks: { title: (items) => { const d = depts[items[0].dataIndex]; return d ? `${d.name || d.code} (${d.code})` : ''; } },
+                        },
+                    },
+                    scales: {
+                        x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '700' }, color: chartStrongLabelColor() } },
+                        y: { stacked: true, beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { precision: 0, font: { size: 11 } } },
+                    },
+                    onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (evt, els) => {
+                        const d = depts[els[0]?.index];
+                        if (!d) return;
+                        window.location.href = `/?tab=reports&dept=${encodeURIComponent(d.code)}`;
+                    },
+                },
+            });
+        }
+
+        // Gauge okupansi (setengah lingkaran) dan komposisi pendapatan F&B.
+        const readValues = (el) => { try { return JSON.parse(el.dataset.values || '[]'); } catch { return []; } };
+        const occCanvas = document.getElementById('gm-chart-occupancy');
+        if (occCanvas) {
+            const [sold, free] = readValues(occCanvas);
+            const any = (sold + free) > 0;
+            upsertChart(occCanvas, {
+                type: 'doughnut',
+                data: {
+                    labels: [IS_EN ? 'Occupied' : 'Terisi', IS_EN ? 'Available' : 'Tersedia'],
+                    datasets: [{ data: any ? [sold, free] : [1], backgroundColor: any ? ['#1E6B7B', isDarkTheme() ? '#334155' : '#E2E8F0'] : chartEmptyTrackColor(), borderWidth: 0 }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    rotation: -90,
+                    circumference: 180,
+                    cutout: '68%',
+                    animation: doughnutAnimation(),
+                    plugins: { legend: { display: false }, tooltip: { enabled: any } },
+                },
+            });
+        }
+        const fnbCanvas = document.getElementById('gm-chart-fnb-mix');
+        if (fnbCanvas) {
+            const [food, bev] = readValues(fnbCanvas);
+            const any = (food + bev) > 0;
+            upsertChart(fnbCanvas, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Food', 'Beverage'],
+                    datasets: [{ data: any ? [food, bev] : [1], backgroundColor: any ? ['#F04E30', '#C5A059'] : chartEmptyTrackColor(), borderWidth: 0, spacing: any ? 2 : 0 }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '66%',
+                    animation: doughnutAnimation(),
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { enabled: any, callbacks: { label: (item) => `${item.label}: Rp ${Number(item.raw).toLocaleString('id-ID')}` } },
                     },
                 },
             });
