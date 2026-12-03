@@ -28,6 +28,7 @@ class DepartmentReport extends Model
         'report_template_id',
         'pomec_import_id',
         'wastage_report_id',
+        'receiving_batch_id',
         'title',
         'period_type',
         'period_date',
@@ -52,6 +53,13 @@ class DepartmentReport extends Model
         static::saved(function (DepartmentReport $report): void {
             if ($report->wastage_report_id) {
                 WastageReport::whereKey($report->wastage_report_id)->update($report->only([
+                    'status', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note', 'approved_by', 'approved_at',
+                ]));
+            }
+
+            // [RECEIVING-ANALYSIS] Batch Receiving mencerminkan status laporannya, sama seperti Wastage.
+            if ($report->receiving_batch_id) {
+                ReceivingBatch::whereKey($report->receiving_batch_id)->update($report->only([
                     'status', 'submitted_at', 'reviewed_by', 'reviewed_at', 'review_note', 'approved_by', 'approved_at',
                 ]));
             }
@@ -91,6 +99,12 @@ class DepartmentReport extends Model
     public function wastageReport(): BelongsTo
     {
         return $this->belongsTo(WastageReport::class);
+    }
+
+    // [RECEIVING-ANALYSIS] Laporan dari batch penerimaan barang Finance.
+    public function receivingBatch(): BelongsTo
+    {
+        return $this->belongsTo(ReceivingBatch::class);
     }
 
     public function pomecImport(): BelongsTo
@@ -136,7 +150,7 @@ class DepartmentReport extends Model
         }
 
         // Form manual dimatikan: laporan lama hanya bisa dilihat dan diperiksa. Laporan POMEC dan Wastage tetap berjalan.
-        if (! $this->pomec_import_id && ! $this->wastage_report_id && ! config('hotel.manual_reports')) {
+        if (! $this->pomec_import_id && ! $this->wastage_report_id && ! $this->receiving_batch_id && ! config('hotel.manual_reports')) {
             return false;
         }
 

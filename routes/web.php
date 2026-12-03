@@ -5,6 +5,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\PomecController;
+use App\Http\Controllers\ReceivingController; // [RECEIVING-ANALYSIS]
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\WastageReportController; // [WASTAGE-REPORT]
 use App\Http\Controllers\WorkspaceController;
@@ -54,6 +55,13 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     // Persetujuan Wastage lewat alur laporan bersama (/reports/{id}/submit|review|approve); hapus batch untuk HOD F&B dan IT.
     Route::delete('/wastage/{report}', [WastageReportController::class, 'destroy'])->name('wastage.destroy');
     // [WASTAGE-REPORT] END
+
+    // [RECEIVING-ANALYSIS] Alur batch penerimaan Finance (Ajukan -> Review HOD -> Approve GM).
+    Route::post('/receiving/import/preview', [ReceivingController::class, 'previewImport'])->name('receiving.import.preview');
+    Route::post('/receiving/import/commit', [ReceivingController::class, 'commitImport'])->name('receiving.import.commit');
+    Route::post('/receiving/{batch}/submit', [ReceivingController::class, 'submit'])->name('receiving.submit');
+    Route::post('/receiving/{batch}/review', [ReceivingController::class, 'review'])->name('receiving.review');
+    Route::post('/receiving/{batch}/approve', [ReceivingController::class, 'approve'])->name('receiving.approve');
 
     // System Topology (GM Read-Only & IT Admin Edit/Healthcheck)
     Route::post('/topology/healthcheck', [TopologyController::class, 'runHealthCheck'])->name('topology.healthcheck');

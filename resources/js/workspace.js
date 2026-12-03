@@ -364,7 +364,7 @@ function initWorkspace() {
      * Tabel data dengan TanStack Table: kepala kolom bisa diurutkan (aria-sort), 10 baris per halaman (dapat disesuaikan).
      * columns: [{ id, header, accessor?, cell, align?, visible?, tdClass? }]; tanpa accessor = tidak bisa diurutkan.
      */
-    function createDataTable({ tableId, pagerId, columns, sorting = [], empty, pageSize = 10, pageSizeOptions = [10, 25, 50] }) {
+    function createDataTable({ tableId, pagerId, columns, sorting = [], empty, pageSize = 10, pageSizeOptions = [10, 25, 50], rowClass = null, rowAttrs = null }) {
         const el = document.getElementById(tableId);
         if (!el) return null;
         const table = constructTable({
@@ -405,7 +405,7 @@ function initWorkspace() {
 
             const rows = table.getRowModel().rows;
             el.tBodies[0].innerHTML = rows.length
-                ? rows.map((row) => `<tr class="hover:bg-slate-50/70 transition">${shown.map((c) => `<td class="py-3 px-5 ${alignCls(c)} ${c.tdClass || ''}">${c.cell(row.original)}</td>`).join('')}</tr>`).join('')
+                ? rows.map((row) => `<tr class="hover:bg-slate-50/70 transition ${rowClass ? rowClass(row.original) : ''}" ${rowAttrs ? rowAttrs(row.original) : ''}>${shown.map((c) => `<td class="py-3 px-5 ${alignCls(c)} ${c.tdClass || ''}">${c.cell(row.original)}</td>`).join('')}</tr>`).join('')
                 : `<tr><td colspan="${shown.length}" class="py-8 text-center text-slate-400">${escapeHtml(text(empty))}</td></tr>`;
 
             const pager = { page: pageIndex + 1, perPage: currentPageSize };
@@ -589,6 +589,7 @@ function initWorkspace() {
             renderPomecFreshness();
         }
         if (updated.wastage_report_id) syncWastageStatus(updated);
+        if (updated.receiving_batch_id) syncReceivingStatus(updated);
     }
 
     // -------------------------------------------------------------------------
@@ -762,8 +763,8 @@ function initWorkspace() {
         document.getElementById(`tab-panel-${tabKey}`)?.classList.remove('hidden');
         updateKpiRow();
 
-        // Modul departemen berada di bawah Laporan Departemen: POMEC → Engineering, Wastage → F&B.
-        const navKey = ['pomec', 'wastage'].includes(tabKey) ? 'reports' : tabKey;
+        // Modul departemen berada di bawah Laporan Departemen: POMEC → Engineering, Wastage → F&B, Receiving → Finance.
+        const navKey = ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
@@ -805,11 +806,14 @@ function initWorkspace() {
             syncReportDepartmentSubmenus();
         }
 
-        if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage') {
+        // Receiving digambar ulang saat dibuka supaya komposisi ikut Pengaturan grafik terbaru.
+        if (tabKey === 'receiving' && typeof renderReceiving === 'function') renderReceiving();
+
+        if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage' || tabKey === 'receiving') {
             const shouldAnimateReveal = !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'gm-chart-dept-status', 'gm-chart-occupancy', 'gm-chart-fnb-mix', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily'].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'gm-chart-dept-status', 'gm-chart-occupancy', 'gm-chart-fnb-mix', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart'].forEach((id) => {
                     const c = document.getElementById(id);
                     const chart = c ? Chart.getChart(c) : null;
                     if (!chart) return;
@@ -1029,7 +1033,7 @@ function initWorkspace() {
                     <td class="py-4 px-5 align-middle whitespace-nowrap">${statusBadgeHtml(rpt.status)}</td>
                     <td class="py-4 px-5 align-middle text-right whitespace-nowrap">
                         <div class="inline-flex items-center justify-end gap-1.5">
-                            <button type="button" onclick="openReportDetail(${rpt.id})" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-navy hover:text-white text-navy transition cursor-pointer">
+                            <button type="button" onclick="openReportDetail(${rpt.id}${reportFilterState.date ? `, '${reportFilterState.date}'` : ''})" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-navy hover:text-white text-navy transition cursor-pointer">
                                 ${canReviewReport(rpt) ? T.review : T.view}
                             </button>
                             ${canEditReport(rpt) && !rpt.pomec_import_id ? `
@@ -1190,18 +1194,24 @@ function initWorkspace() {
             countsByDept[code] = (countsByDept[code] || 0) + 1;
         });
 
-        const onPomecTab = !document.getElementById('tab-panel-pomec')?.classList.contains('hidden');
-        const onWastageTab = !document.getElementById('tab-panel-wastage')?.classList.contains('hidden');
-        // Submenu modul (POMEC, Wastage) menyala saat halamannya dibuka.
+        // Submenu modul (POMEC, Wastage, Receiving) menyala saat halamannya dibuka.
+        // Satu peta saja supaya menambah modul baru tidak perlu menulis ulang dua tempat.
+        const moduleOpen = {
+            pomec: !document.getElementById('tab-panel-pomec')?.classList.contains('hidden'),
+            wastage: !document.getElementById('tab-panel-wastage')?.classList.contains('hidden'),
+            receiving: !document.getElementById('tab-panel-receiving')?.classList.contains('hidden'),
+        };
+        const moduleDept = { pomec: 'ENG', wastage: 'FNB', receiving: 'FIN' };
         document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
-            const on = (btn.dataset.sidebarModule === 'pomec' && onPomecTab) || (btn.dataset.sidebarModule === 'wastage' && onWastageTab);
+            const on = moduleOpen[btn.dataset.sidebarModule] === true;
             [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]
                 .forEach(([cls, v]) => btn.classList.toggle(cls, v));
         });
         document.querySelectorAll('.sidebar-dept-btn').forEach((btn) => {
             const code = btn.dataset.sidebarDept || '';
             // Di halaman modul, baris departemen pemiliknya ikut menyala.
-            const active = (onReportsTab && code === activeDept) || (onPomecTab && code === 'ENG') || (onWastageTab && code === 'FNB');
+            const active = (onReportsTab && code === activeDept)
+                || Object.entries(moduleOpen).some(([tab, open]) => open && moduleDept[tab] === code);
 
             // Toggle only state classes so the structural layout from Blade is preserved.
             [
@@ -2035,7 +2045,42 @@ function initWorkspace() {
     // -------------------------------------------------------------------------
     // 5. Report Detail, HOD Review & Draft Deletion
     // -------------------------------------------------------------------------
-    window.openReportDetail = function (reportId) {
+    // Format satu nilai sel laporan sesuai tipe kolomnya (dipakai tabel dan detail harian).
+    function formatReportCell(col, raw) {
+        const val = raw ?? '';
+        if (val === '') return '';
+        if (col.type === 'date') return formatWitaDateLabel(val, IS_EN);
+        if (col.type === 'currency' && !isNaN(val)) return 'Rp ' + Math.round(Number(val)).toLocaleString('id-ID');
+        if (col.type === 'number' && !isNaN(val)) return Number(val).toLocaleString('id-ID');
+        return String(val);
+    }
+    const isNumericCol = (c) => ['number', 'currency'].includes(c.type);
+    const reportColLabel = (c) => escapeHtml(IS_EN ? (c.label_en || c.label) : c.label);
+    function reportTableHtml(rows, cols) {
+        return `
+            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table class="w-full ${cols.length > 4 ? 'min-w-[640px]' : ''} text-left border-collapse text-xs">
+                    <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                        <tr>
+                            <th class="py-3 px-4 w-10">#</th>
+                            ${cols.map((c) => `<th class="py-3 px-4 ${isNumericCol(c) ? 'text-right' : ''}">${reportColLabel(c)}</th>`).join('')}
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        ${rows.map((r, idx) => `
+                            <tr class="hover:bg-slate-50/60">
+                                <td class="py-3 px-4 font-mono-num text-slate-400">${idx + 1}</td>
+                                ${cols.map((c) => `<td class="py-3 px-4 ${isNumericCol(c) ? 'text-right font-mono-num font-medium whitespace-nowrap' : ''}">${escapeHtml(formatReportCell(c, r[c.key]))}</td>`).join('')}
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>`;
+    }
+
+    // Laporan berisi banyak tanggal (POMEC, Wastage, Receiving): ringkasan bulan + detail satu hari yang dipilih.
+    // focusDate (YYYY-MM-DD) dari klik grafik/filter tanggal; default hari terakhir. Persetujuan tetap untuk seluruh laporan.
+    window.openReportDetail = function (reportId, focusDate = null) {
         const rpt = REPORTS_DATA.find((r) => r.id === reportId);
         if (!rpt) return;
 
@@ -2043,46 +2088,149 @@ function initWorkspace() {
         document.getElementById('detail-title').textContent = rpt.title;
 
         const cols = rpt.template?.columns_schema || [];
-        const rows = rpt.rows_data || [];
+        const allRows = rpt.rows_data || [];
+        const dateCol = cols.find((c) => c.type === 'date');
+        const dateOf = (r) => String(r[dateCol.key] || '').slice(0, 10);
+        const dates = dateCol ? [...new Set(allRows.map(dateOf).filter(Boolean))].sort().reverse() : [];
+        const daily = dates.length > 0;
+        const selectedDate = dates.includes(focusDate) ? focusDate : dates[0];
         const deptName = IS_EN ? (rpt.department?.name_en || rpt.department?.name) : rpt.department?.name;
 
-        const tableHtml = `
-            <div class="overflow-x-auto border border-slate-200 rounded-2xl">
-                <table class="w-full min-w-[640px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
-                        <tr>
-                            <th class="py-3 px-4 w-10">#</th>
-                            ${cols.map((c) => `<th class="py-3 px-4 ${['number', 'currency'].includes(c.type) ? 'text-right' : ''}">${escapeHtml(IS_EN ? (c.label_en || c.label) : c.label)}</th>`).join('')}
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100">
-                        ${rows.map((r, idx) => `
-                            <tr class="hover:bg-slate-50/60">
-                                <td class="py-3 px-4 font-mono-num text-slate-400">${idx + 1}</td>
-                                ${cols.map((c) => {
-                                    let val = r[c.key] ?? '';
-                                    if (c.type === 'date' && val) val = formatWitaDateLabel(val, IS_EN);
-                                    else if (c.type === 'currency' && val !== null && val !== '' && !isNaN(val)) val = 'Rp ' + Math.round(Number(val)).toLocaleString('id-ID');
-                                    else if (c.type === 'number' && val !== '' && !isNaN(val)) val = Number(val).toLocaleString('id-ID');
-                                    return `<td class="py-3 px-4 ${['number', 'currency'].includes(c.type) ? 'text-right font-mono-num font-medium whitespace-nowrap' : ''}">${escapeHtml(val)}</td>`;
-                                }).join('')}
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        `;
+        const dayCols = cols.filter((c) => c !== dateCol);
+        const dayHtml = (date) => {
+            const rows = allRows.filter((r) => dateOf(r) === date);
+            if (rows.length !== 1) return reportTableHtml(rows, dayCols);
+            return `<dl class="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                ${dayCols.map((c) => `
+                    <div class="px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                        <dt class="text-[11px] text-slate-500">${reportColLabel(c)}</dt>
+                        <dd class="mt-0.5 text-sm font-semibold text-navy ${isNumericCol(c) ? 'font-mono-num' : ''}">${escapeHtml(formatReportCell(c, rows[0][c.key]) || '-')}</dd>
+                    </div>`).join('')}
+            </dl>`;
+        };
 
-        const historiesHtml = (rpt.histories || []).map((h) => `
-            <div class="flex items-start justify-between gap-2 text-xs py-1.5 border-b border-slate-100 last:border-0">
-                <div>
-                    <span class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</span>
-                    <span class="text-slate-500">• ${escapeHtml((h.action || '').toUpperCase())}</span>
-                    ${h.note ? `<div class="text-slate-600 mt-0.5">${escapeHtml(h.note)}</div>` : ''}
+        // Pemilih tanggal: kalender bulan kecil. Hanya hari yang punya data bisa diklik; ‹ › melompat ke hari data terdekat.
+        const weekdays = IS_EN ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+        const calendarHtml = (current) => [...new Set(dates.map((d) => d.slice(0, 7)))].sort().map((month) => {
+            const [y, m] = month.split('-').map(Number);
+            const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+            const days = new Date(y, m, 0).getDate();
+            const cells = Array.from({ length: offset }, () => '<span></span>').concat(Array.from({ length: days }, (_, i) => {
+                const iso = `${month}-${String(i + 1).padStart(2, '0')}`;
+                if (!dates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-[11px] text-slate-300 dark:text-slate-600">${i + 1}</span>`;
+                const on = iso === current;
+                return `<button type="button" data-day="${iso}" aria-pressed="${on}" aria-label="${escapeHtml(formatWitaDateLabel(iso, IS_EN))}"
+                    class="h-8 rounded-lg text-[11px] font-mono-num font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white shadow-sm' : 'bg-cyan-50 text-navy hover:bg-cyan-100 dark:bg-white/5 dark:hover:bg-white/10'}">${i + 1}</button>`;
+            }));
+            return `<div class="space-y-2">
+                <div class="text-xs font-semibold text-navy">${escapeHtml(pomecMonthName(month))}</div>
+                <div class="grid grid-cols-7 gap-1 text-center">
+                    ${weekdays.map((w) => `<span class="text-[10px] font-medium text-slate-400">${w}</span>`).join('')}
+                    ${cells.join('')}
                 </div>
-                <span class="font-mono-num text-[11px] text-slate-400 shrink-0">${escapeHtml(formatWita(h.created_at, true))}</span>
-            </div>
-        `).join('');
+            </div>`;
+        }).join('');
+        const stepBtn = (dir, label, path) => `<button type="button" data-day-step="${dir}" aria-label="${label}"
+            class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-navy hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer dark:bg-transparent dark:border-white/10">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${path}"/></svg></button>`;
+
+        const tableHtml = daily ? `
+            <section id="detail-day-section" class="space-y-3" aria-labelledby="detail-day-title">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h4 id="detail-day-title" class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'Daily detail' : 'Detail harian'}</h4>
+                        <p class="text-[11px] text-slate-500">${dates.length} ${IS_EN ? `day${dates.length > 1 ? 's' : ''} recorded in this report` : 'hari tercatat di laporan ini'}</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        ${stepBtn('older', IS_EN ? 'Previous recorded day' : 'Hari tercatat sebelumnya', 'M15 19l-7-7 7-7')}
+                        <span id="detail-day-label" aria-live="polite" class="min-w-[7.5rem] text-center text-sm font-heading font-bold text-navy"></span>
+                        ${stepBtn('newer', IS_EN ? 'Next recorded day' : 'Hari tercatat berikutnya', 'M9 5l7 7-7 7')}
+                    </div>
+                </div>
+                <div class="grid gap-4 md:grid-cols-[15rem_1fr] items-start">
+                    <div id="detail-cal" class="p-3 rounded-xl border border-slate-200/80 space-y-3"></div>
+                    <div id="detail-day"></div>
+                </div>
+            </section>` : reportTableHtml(allRows, cols);
+        // Laporan bulanan: catatan ringkasan menjadi "Ringkasan bulan" di atas detail harian.
+        const summaryHtml = rpt.summary_notes
+            ? `<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs dark:bg-white/5 dark:border-white/10"><span class="font-bold text-navy uppercase tracking-wider text-[11px]">${daily ? (IS_EN ? 'Month summary' : 'Ringkasan bulan') : T.summaryNotes}</span><span class="text-slate-600 dark:text-slate-300">${escapeHtml(rpt.summary_notes)}</span></div>`
+            : '';
+
+        // Riwayat alur dalam kalimat: siapa (peran), melakukan apa, status dari → ke, catatan, dan jarak dari langkah sebelumnya.
+        const STATUS_WORD = IS_EN
+            ? { draft: 'Draft', submitted: 'Awaiting HOD', in_review: 'HOD reviewing', reviewed: 'Awaiting GM', returned: 'Returned', approved: 'Final' }
+            : { draft: 'Draft', submitted: 'Menunggu HOD', in_review: 'Diperiksa HOD', reviewed: 'Menunggu GM', returned: 'Dikembalikan', approved: 'Final' };
+        const ROLE_WORD = IS_EN
+            ? { staff: 'Staff', hod: 'Head of Department', gm: 'General Manager', it_admin: 'IT Administrator' }
+            : { staff: 'Staf', hod: 'Head of Department', gm: 'General Manager', it_admin: 'IT Administrator' };
+        const ICON = {
+            send: 'M14 5l7 7m0 0l-7 7m7-7H3',
+            back: 'M3 10h10a4 4 0 010 8H9m-6-8l4-4m-4 4l4 4',
+            check: 'M5 13l4 4L19 7',
+            final: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
+            eye: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z',
+            edit: 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z',
+        };
+        const ACTION_META = {
+            submitted: [IS_EN ? 'submitted the report to the HOD' : 'mengirim laporan ke HOD', 'send', 'bg-navy text-white'],
+            in_review: [IS_EN ? 'started reviewing the report' : 'mulai memeriksa laporan', 'eye', 'bg-amber-100 text-amber-700'],
+            reviewed: [IS_EN ? 'approved and forwarded it to the GM' : 'menyetujui dan meneruskan ke GM', 'check', 'bg-teal text-white'],
+            approved: [IS_EN ? 'approved the report as final' : 'menyetujui laporan sebagai final', 'final', 'bg-emerald-600 text-white'],
+            returned: [IS_EN ? 'returned the report for revision' : 'mengembalikan laporan untuk revisi', 'back', 'bg-crimson text-white'],
+            returned_by_gm: [IS_EN ? 'rejected the report back to staff' : 'menolak laporan kembali ke staf', 'back', 'bg-crimson text-white'],
+            created: [IS_EN ? 'saved the report as a draft' : 'menyimpan laporan sebagai draft', 'edit', 'bg-slate-200 text-slate-600'],
+            updated: [IS_EN ? 'updated the report' : 'memperbarui laporan', 'edit', 'bg-slate-200 text-slate-600'],
+        };
+        const gapText = (ms) => {
+            if (ms < 60000) return IS_EN ? `${Math.max(1, Math.round(ms / 1000))} sec` : `${Math.max(1, Math.round(ms / 1000))} detik`;
+            const min = Math.round(ms / 60000);
+            if (min < 60) return IS_EN ? `${min} min` : `${min} menit`;
+            const hours = Math.round(min / 60);
+            if (hours < 24) return IS_EN ? `${hours} hr` : `${hours} jam`;
+            const days = Math.round(hours / 24);
+            return IS_EN ? `${days} day${days > 1 ? 's' : ''}` : `${days} hari`;
+        };
+        const timeOf = (h) => new Date(h.created_at).getTime();
+        const histories = [...(rpt.histories || [])].sort((x, y) => timeOf(y) - timeOf(x) || y.id - x.id);
+        // Nomor revisi: pengiriman ulang setelah dikembalikan, dihitung kronologis.
+        const revisionNo = new Map();
+        [...histories].reverse().filter((h) => h.action === 'submitted' && h.from_status === 'returned').forEach((h, n) => revisionNo.set(h, n + 1));
+        const historiesHtml = histories.map((h, i) => {
+            let [verb, icon, tone] = ACTION_META[h.action] || [String(h.action || '').replaceAll('_', ' '), 'edit', 'bg-slate-200 text-slate-600'];
+            const rev = revisionNo.get(h);
+            if (rev) verb = IS_EN ? 'resubmitted the revised report to the HOD' : 'mengirim ulang laporan hasil revisi ke HOD';
+            const prev = histories[i + 1];
+            const role = ROLE_WORD[h.user?.role] || '';
+            const flow = h.to_status
+                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 dark:bg-white/5">${h.from_status ? `${escapeHtml(STATUS_WORD[h.from_status] || h.from_status)} <span aria-hidden="true">→</span> ` : ''}${escapeHtml(STATUS_WORD[h.to_status] || h.to_status)}</span>`
+                : '';
+            return `
+            <li class="flex gap-3.5">
+                <span class="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${tone}">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${ICON[icon]}"/></svg>
+                </span>
+                <div class="flex-1 min-w-0 space-y-1.5">
+                    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                        <p class="text-[13px] text-slate-700 dark:text-slate-200"><strong class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</strong> ${escapeHtml(verb)}</p>
+                        <time class="font-mono-num text-[11px] text-slate-400 whitespace-nowrap" datetime="${escapeHtml(h.created_at || '')}">${escapeHtml(formatWita(h.created_at, true))}</time>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                        ${role ? `<span>${escapeHtml(role)}</span>` : ''}
+                        ${flow}
+                        ${rev ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold">${IS_EN ? `Revision ${rev}` : `Revisi ke-${rev}`}</span>` : ''}
+                        ${prev ? `<span class="text-slate-400">${escapeHtml(gapText(timeOf(h) - timeOf(prev)))} ${IS_EN ? 'after the previous step' : 'setelah langkah sebelumnya'}</span>` : `<span class="text-slate-400">${IS_EN ? 'First step' : 'Langkah pertama'}</span>`}
+                    </div>
+                    ${h.note ? `<p class="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/70 text-xs text-slate-600 dark:bg-white/5 dark:border-white/10"><span class="font-semibold text-slate-500">${IS_EN ? 'Note' : 'Catatan'}:</span> ${escapeHtml(h.note)}</p>` : ''}
+                </div>
+            </li>`;
+        }).join('');
+        const returnCount = histories.filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).length;
+        const historySummary = histories.length ? [
+            `${histories.length} ${IS_EN ? 'steps' : 'langkah'}`,
+            returnCount ? `${returnCount}× ${IS_EN ? 'returned' : 'dikembalikan'}` : (IS_EN ? 'never returned' : 'tanpa pengembalian'),
+            histories.length > 1 ? `${IS_EN ? 'span' : 'rentang'} ${gapText(timeOf(histories[0]) - timeOf(histories[histories.length - 1]))}` : '',
+        ].filter(Boolean).join(' · ') : '';
 
         const hodReviewBox = canReviewReport(rpt) ? `
             <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
@@ -2151,6 +2299,14 @@ function initWorkspace() {
                 ${canInputRpt && rpt.status === 'returned' ? wastageBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
+        const receivingBtn = (action, label, tone) => `<button type="button" onclick="receivingReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const receivingActions = rpt.receiving_batch_id ? `
+            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from Receiving Analysis (Finance goods received).' : 'Data dari Receiving Analysis (penerimaan barang Finance).'}</span>
+                ${receivingBtn('view', IS_EN ? 'View in Receiving' : 'Lihat di Receiving', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
+                ${canInputRpt && ['draft', 'returned'].includes(rpt.status) ? receivingBtn('submit', rpt.status === 'returned' ? (IS_EN ? 'Submit Again' : 'Kirim Ulang ke HOD') : (IS_EN ? 'Submit to HOD' : 'Kirim ke HOD'), 'bg-navy hover:bg-navy-light text-white') : ''}
+            </div>` : '';
+
         // Siapa yang terakhir mengembalikan (HOD atau GM), dari riwayat.
         const lastReturn = rpt.status === 'returned'
             ? [...(rpt.histories || [])].filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
@@ -2166,49 +2322,109 @@ function initWorkspace() {
         const stageIdx = { draft: 0, submitted: 1, in_review: 2, reviewed: 3, approved: 4 };
         // Dikembalikan: tandai tahap yang menolak (Review HOD atau GM).
         const currentStep = rpt.status === 'returned' ? (returnedByGm ? 4 : 2) : (stageIdx[rpt.status] ?? 0);
+        // Kepala laporan: status besar + kalimat keadaan, alur 5 tahap (titik bersambung + tanggal), lalu info laporan.
+        const lastHistory = (statuses) => histories.find((h) => statuses.includes(h.to_status))?.created_at;
+        const stepDate = [rpt.created_at, rpt.submitted_at || lastHistory(['submitted']), lastHistory(['in_review']) || rpt.reviewed_at, rpt.reviewed_at, rpt.approved_at];
+        const dateShort = (iso) => (iso ? formatWitaDateLabel(formatWitaIsoDate(iso), IS_EN) : '');
+        const stepsHtml = steps.map(([, label, actor], i) => {
+            // Tahap <= status sekarang = selesai; tahap berikutnya = sedang ditunggu; dikembalikan = merah di tahap penolak.
+            const returnedHere = rpt.status === 'returned' && i === currentStep;
+            const done = rpt.status === 'returned' ? i < currentStep : i <= currentStep;
+            const current = rpt.status !== 'returned' && i === currentStep + 1;
+            const dot = returnedHere
+                ? `<span class="w-7 h-7 rounded-full bg-crimson text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${ICON.back}"/></svg></span>`
+                : done
+                    ? `<span class="w-7 h-7 rounded-full bg-teal text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="${ICON.check}"/></svg></span>`
+                    : `<span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num ${current ? 'bg-white border-2 border-navy text-navy ring-4 ring-navy/10 dark:bg-transparent' : 'bg-white border border-slate-300 text-slate-400 dark:bg-transparent dark:border-white/20'}">${i + 1}</span>`;
+            const connector = i < steps.length - 1
+                ? `<span class="flex-1 h-0.5 rounded-full mx-1.5 ${done && (i < currentStep || rpt.status === 'approved') ? 'bg-teal' : 'bg-slate-200 dark:bg-white/10'}" aria-hidden="true"></span>`
+                : '';
+            const text = returnedHere ? (IS_EN ? `Returned by ${actor}` : `Dikembalikan ${actor}`) : label;
+            const when = returnedHere ? dateShort(lastReturn?.created_at) : (done ? dateShort(stepDate[i]) : (current ? (IS_EN ? 'waiting' : 'menunggu') : ''));
+            return `<li class="flex-1 min-w-0 ${i === steps.length - 1 ? 'flex-none' : ''}">
+                <div class="flex items-center">${dot}${connector}</div>
+                <div class="mt-2 pr-2">
+                    <div class="text-[11px] font-semibold ${returnedHere ? 'text-crimson-dark' : (done || current ? 'text-navy' : 'text-slate-400')}">${escapeHtml(text)}</div>
+                    <div class="text-[10px] text-slate-400">${actor}${when ? ` · ${escapeHtml(when)}` : ''}</div>
+                </div>
+            </li>`;
+        }).join('');
+        const headline = {
+            approved: IS_EN ? `Final report — approved by ${rpt.approver?.name || 'GM'}${rpt.approved_at ? ` on ${dateShort(rpt.approved_at)}` : ''}.` : `Laporan final — disetujui ${rpt.approver?.name || 'GM'}${rpt.approved_at ? ` pada ${dateShort(rpt.approved_at)}` : ''}.`,
+            reviewed: IS_EN ? `Approved by HOD ${rpt.reviewer?.name || ''} — awaiting GM approval.` : `Disetujui HOD ${rpt.reviewer?.name || ''} — menunggu persetujuan GM.`,
+            in_review: IS_EN ? 'The Head of Department is reviewing this report.' : 'Head of Department sedang memeriksa laporan ini.',
+            submitted: IS_EN ? `Submitted${rpt.submitted_at ? ` on ${dateShort(rpt.submitted_at)}` : ''} — awaiting HOD review.` : `Dikirim${rpt.submitted_at ? ` ${dateShort(rpt.submitted_at)}` : ''} — menunggu pemeriksaan HOD.`,
+            returned: IS_EN ? `Returned by ${lastReturn?.user?.name || (returnedByGm ? 'GM' : 'HOD')} for revision.` : `Dikembalikan ${lastReturn?.user?.name || (returnedByGm ? 'GM' : 'HOD')} untuk direvisi.`,
+            draft: IS_EN ? 'Draft — not yet submitted to the HOD.' : 'Draft — belum dikirim ke HOD.',
+        }[rpt.status] || '';
+        const pillTone = {
+            approved: 'bg-emerald-50 text-emerald-700 border-emerald-200', reviewed: 'bg-cyan-50 text-teal border-cyan-200',
+            in_review: 'bg-amber-50 text-amber-700 border-amber-200', submitted: 'bg-amber-50 text-amber-700 border-amber-200',
+            returned: 'bg-rose-50 text-crimson-dark border-rose-200', draft: 'bg-slate-100 text-slate-600 border-slate-200',
+        }[rpt.status] || 'bg-slate-100 text-slate-600 border-slate-200';
+        const periodLabel = rpt.period_type === 'monthly'
+            ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' }).format(new Date(`${String(rpt.period_date).slice(0, 10)}T12:00:00+08:00`))
+            : `${formatWitaDateLabel(rpt.period_date, IS_EN)}${rpt.period_type === 'weekly' ? (IS_EN ? ' (week)' : ' (mingguan)') : ''}`;
+        const metaItem = (label, value) => `<div><dt class="text-[11px] text-slate-400">${label}</dt><dd class="mt-0.5 text-[13px] font-semibold text-navy">${value}</dd></div>`;
         const workflowStepperHtml = `
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
-                ${steps.map(([, label, actor], i) => {
-                    let cls = 'bg-slate-50 border-slate-200 text-slate-400';
-                    let text = label;
-                    if (rpt.status === 'returned' && i === currentStep) {
-                        cls = 'bg-rose-50 border-rose-300 text-crimson-dark font-bold';
-                        text = IS_EN ? `Rejected by ${actor}` : `Ditolak ${actor}`;
-                    } else if (i < currentStep || rpt.status === 'approved') {
-                        cls = 'bg-emerald-50 border-emerald-200 text-emerald-700 font-semibold';
-                    } else if (i === currentStep) {
-                        cls = 'bg-navy text-white border-navy font-bold';
-                    }
-                    return `<div class="px-3 py-2 rounded-xl border ${cls}">${i + 1}. ${escapeHtml(text)} <span class="block text-[10px] opacity-80">${actor}</span></div>`;
-                }).join('')}
-            </div>
+            <section class="rounded-2xl border border-slate-200/80 p-5 space-y-5" aria-label="${IS_EN ? 'Report status' : 'Status laporan'}">
+                <div class="flex flex-wrap items-center gap-3">
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${pillTone}"><span class="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true"></span>${escapeHtml(STATUS_WORD[rpt.status] || rpt.status)}</span>
+                    <p class="text-[13px] text-slate-600 dark:text-slate-300">${escapeHtml(headline)}</p>
+                </div>
+                <ol class="flex items-start">${stepsHtml}</ol>
+                <dl class="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-100 dark:border-white/10">
+                    ${metaItem(T.department, escapeHtml(deptName || '-'))}
+                    ${metaItem(T.period, escapeHtml(periodLabel))}
+                    ${metaItem(T.author, escapeHtml(rpt.creator?.name || '-'))}
+                    ${metaItem(IS_EN ? 'Last updated' : 'Terakhir diperbarui', `<span class="font-mono-num">${escapeHtml(formatWita(rpt.updated_at || histories[0]?.created_at, true))}</span>`)}
+                </dl>
+            </section>
         `;
 
         document.getElementById('detail-body').innerHTML = `
             ${workflowStepperHtml}
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80">
-                <div><div class="text-slate-400">${T.department}</div><div class="font-semibold text-navy">${escapeHtml(deptName)}</div></div>
-                <div><div class="text-slate-400">${T.period}</div><div class="font-mono-num font-semibold text-navy">${escapeHtml(formatWitaDateLabel(rpt.period_date, IS_EN))} (${escapeHtml(rpt.period_type)})</div></div>
-                <div><div class="text-slate-400">${T.author}</div><div class="font-semibold text-navy">${escapeHtml(rpt.creator?.name || '-')}</div></div>
-                <div><div class="text-slate-400">Status</div><div>${statusBadgeHtml(rpt.status)}</div></div>
-            </div>
 
-            ${tableHtml}
-
-            ${rpt.summary_notes ? `<div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs"><strong class="text-navy">${T.summaryNotes}:</strong> ${escapeHtml(rpt.summary_notes)}</div>` : ''}
+            ${daily ? summaryHtml + tableHtml : tableHtml + summaryHtml}
             ${rpt.review_note ? `<div class="p-3.5 rounded-xl ${rpt.status === 'returned' ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border text-xs"><strong class="text-navy">${rpt.status === 'returned' ? (returnedByGm ? (IS_EN ? 'Rejected by GM' : 'Ditolak GM') : (IS_EN ? 'Returned by HOD' : 'Dikembalikan HOD')) + (lastReturn?.user?.name ? ` (${escapeHtml(lastReturn.user.name)})` : '') : T.reviewNotes}:</strong> ${escapeHtml(rpt.review_note)}</div>` : ''}
             ${rpt.attachment_name ? `<div class="text-xs"><a href="/reports/${rpt.id}/attachment" class="inline-flex items-center gap-1.5 font-semibold text-teal hover:underline"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>${T.downloadAttachment}: ${escapeHtml(rpt.attachment_name)}</a></div>` : ''}
 
             ${pomecActions}
             ${wastageActions}
+            ${receivingActions}
             ${hodReviewBox}
             ${gmApproveBox}
 
-            <div class="border border-slate-200/80 rounded-2xl p-4 space-y-2">
-                <div class="text-xs font-bold text-navy uppercase tracking-wider">${T.workflowHistory}</div>
-                ${historiesHtml || '<div class="text-xs text-slate-400">-</div>'}
-            </div>
+            <section class="border border-slate-200/80 rounded-2xl p-5 space-y-4" aria-labelledby="detail-history-title">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                    <h4 id="detail-history-title" class="text-xs font-bold text-navy uppercase tracking-wider">${T.workflowHistory}</h4>
+                    ${historySummary ? `<span class="text-[11px] text-slate-500">${escapeHtml(historySummary)}</span>` : ''}
+                </div>
+                ${historiesHtml ? `<ol class="space-y-4">${historiesHtml}</ol>` : `<p class="text-xs text-slate-400">${IS_EN ? 'No activity yet.' : 'Belum ada aktivitas.'}</p>`}
+            </section>
         `;
+
+        // Ganti tanggal hanya merender ulang kalender dan detail harian, jadi catatan HOD/GM yang sedang diketik tetap ada.
+        const showDay = (date) => {
+            document.getElementById('detail-day').innerHTML = dayHtml(date);
+            document.getElementById('detail-cal').innerHTML = calendarHtml(date);
+            document.getElementById('detail-day-label').textContent = formatWitaDateLabel(date, IS_EN);
+            const idx = dates.indexOf(date);
+            document.querySelector('[data-day-step="older"]').disabled = idx >= dates.length - 1;
+            document.querySelector('[data-day-step="newer"]').disabled = idx <= 0;
+            dayShown = date;
+        };
+        let dayShown = selectedDate;
+        if (daily) {
+            showDay(selectedDate);
+            document.getElementById('detail-day-section').addEventListener('click', (e) => {
+                const day = e.target.closest('[data-day]');
+                if (day) return showDay(day.dataset.day);
+                const step = e.target.closest('[data-day-step]');
+                // dates terurut terbaru dulu: "older" = indeks berikutnya.
+                if (step) showDay(dates[dates.indexOf(dayShown) + (step.dataset.dayStep === 'older' ? 1 : -1)]);
+            });
+        }
 
         const detailFooter = document.getElementById('detail-footer');
         if (detailFooter) {
@@ -2443,6 +2659,36 @@ function initWorkspace() {
     const pomecMonthName = (month) => (month
         ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'long', year: 'numeric' }).format(new Date(`${month}-15T12:00:00+08:00`))
         : '-');
+    // Pemilih periode Tahun + Bulan (POMEC, Wastage, Receiving): dropdown bulan maksimal 12 opsi berapa pun tahun datanya.
+    // Dropdown tahun dibuat sekali di depan select bulan; ganti tahun memilih bulan terbaru di tahun itu
+    // lalu memicu 'change' pada select bulan, jadi handler tiap modul tetap satu-satunya sumber state.
+    function renderMonthPicker(monthSelect, months, current, suffix = () => '') {
+        let yearSelect = monthSelect.previousElementSibling;
+        if (!yearSelect?.hasAttribute('data-year-select')) {
+            yearSelect = document.createElement('select');
+            yearSelect.className = monthSelect.className;
+            yearSelect.setAttribute('data-year-select', '');
+            yearSelect.setAttribute('aria-label', IS_EN ? 'Year' : 'Tahun');
+            monthSelect.setAttribute('aria-label', IS_EN ? 'Month' : 'Bulan');
+            monthSelect.before(yearSelect);
+            yearSelect.addEventListener('change', () => {
+                monthSelect.innerHTML = `<option value="${yearSelect._months.find((m) => m.startsWith(yearSelect.value))}"></option>`;
+                monthSelect.dispatchEvent(new Event('change'));
+            });
+        }
+        yearSelect._months = months;
+        const years = [...new Set(months.map((m) => m.slice(0, 4)))].sort().reverse();
+        const year = (current || months[0] || '').slice(0, 4);
+        yearSelect.hidden = !years.length;
+        yearSelect.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join('');
+        yearSelect.value = year;
+        const monthLabel = new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { month: 'long', timeZone: 'Asia/Makassar' });
+        monthSelect.innerHTML = months.length
+            ? months.filter((m) => m.startsWith(year))
+                .map((m) => `<option value="${m}">${escapeHtml(monthLabel.format(new Date(`${m}-15T12:00:00+08:00`)) + suffix(m))}</option>`).join('')
+            : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
+        monthSelect.value = current;
+    }
 
     // { 'YYYY-MM-DD': total pemakaian } dari sekumpulan baris.
     function pomecDaily(rows) {
@@ -3214,10 +3460,7 @@ function initWorkspace() {
         if (!months.includes(pomecMonth)) pomecMonth = pomecDefaultMonth();
 
         const select = document.getElementById('pomec-month-filter');
-        select.innerHTML = months.length
-            ? months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('')
-            : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
-        select.value = pomecMonth;
+        renderMonthPicker(select, months, pomecMonth);
 
         const monthRecords = POMEC_RECORDS.filter((r) => pomecMonthOf(r) === pomecMonth);
         const [year, monthNo] = (pomecMonth || '0-0').split('-').map(Number);
@@ -3727,7 +3970,7 @@ function initWorkspace() {
         const rec = ordered.map((item) => item.rows.filter((r) => pomecBucketKey(r, 'day') === bucket.key)
             .sort((a, b) => b.pomec_import_id - a.pomec_import_id)[0]).find(Boolean);
         const rpt = rec && pomecReportOf(rec.pomec_import_id);
-        if (rpt) return window.openReportDetail(rpt.id);
+        if (rpt) return window.openReportDetail(rpt.id, bucket.key);
         window.showToast(IS_EN ? `No report found for ${bucket.title}.` : `Laporan untuk ${bucket.title} tidak ditemukan.`, 'error');
     }
 
@@ -3752,12 +3995,15 @@ function initWorkspace() {
             ? (IS_EN ? 'Share of each utility over the period shown' : 'Porsi tiap utilitas selama periode yang ditampilkan')
             : hints[pomecView];
         // Kartu "Perlu Tindakan": laporan yang belum selesai, dengan rinciannya.
+        // GM: angka utamanya laporan yang menunggu persetujuan GM; rincian lain tetap di sub-teks.
+        const isGm = CURRENT_USER.role === 'gm';
         const pending = [
+            ...(isGm ? [[['reviewed'], IS_EN ? 'awaiting your approval' : 'menunggu persetujuan Anda']] : []),
             [['submitted', 'in_review'], IS_EN ? 'awaiting HOD' : 'menunggu HOD'],
             [['returned'], IS_EN ? 'returned' : 'dikembalikan'],
             [['draft'], 'draft'],
         ].map(([statuses, label]) => [POMEC_IMPORTS.filter((imp) => statuses.includes(pomecReportOf(imp.id)?.status)).length, label]);
-        document.getElementById('pomec-kpi-action').textContent = pending.reduce((sum, [n]) => sum + n, 0);
+        document.getElementById('pomec-kpi-action').textContent = isGm ? pending[0][0] : pending.reduce((sum, [n]) => sum + n, 0);
         document.getElementById('pomec-kpi-action-sub').textContent = pending.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(' · ')
             || (IS_EN ? 'all reports approved' : 'semua laporan disetujui');
         // Tanpa data biaya: kartunya disembunyikan, bukan ditampilkan kosong.
@@ -4015,9 +4261,9 @@ function initWorkspace() {
         renderPomecImports();
     }));
     // Ringkasan antrean di atas halaman langsung membuka daftar laporan dengan status itu.
-    // Kartu "Perlu Tindakan" membuka daftar laporan yang menunggu HOD.
+    // Kartu "Perlu Tindakan" membuka daftar laporan yang menunggu HOD (GM: yang menunggu persetujuannya).
     document.getElementById('pomec-kpi-action-card')?.addEventListener('click', () => {
-        pomecReportStatus = 'submitted';
+        pomecReportStatus = CURRENT_USER.role === 'gm' ? 'reviewed' : 'submitted';
         renderPomecImports();
         document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -6498,10 +6744,7 @@ function initWorkspace() {
         const months = wstMonths();
         if (!months.includes(wstMonth)) wstMonth = months[0] || '';
         const monthSelect = document.getElementById('wastage-month-filter');
-        monthSelect.innerHTML = months.length
-            ? months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))} · ${wstOfMonth(m).length} ${IS_EN ? 'days' : 'hari'}</option>`).join('')
-            : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
-        monthSelect.value = wstMonth;
+        renderMonthPicker(monthSelect, months, wstMonth, (m) => ` · ${wstOfMonth(m).length} ${IS_EN ? 'days' : 'hari'}`);
 
         document.querySelectorAll('.wastage-tab').forEach((tab) => tab.setAttribute('aria-pressed', tab.dataset.wastageOpen === wstTab ? 'true' : 'false'));
         document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === wstView ? 'true' : 'false'));
@@ -6584,9 +6827,15 @@ function initWorkspace() {
         };
         const awaiting = WASTAGE_REPORTS.filter((w) => ['submitted', 'in_review'].includes(w.status)).length;
         const returned = WASTAGE_REPORTS.filter((w) => w.status === 'returned').length;
-        const action = tile('amber', `${IS_EN ? 'Needs Action' : 'Perlu Tindakan'} &rarr;`, awaiting,
-            `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
-            `role="button" tabindex="0" data-wastage-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`);
+        const atGm = WASTAGE_REPORTS.filter((w) => w.status === 'reviewed').length;
+        // GM: tindakannya adalah menyetujui laporan yang sudah disetujui HOD.
+        const action = CURRENT_USER.role === 'gm'
+            ? tile('amber', `${IS_EN ? 'Needs Your Approval' : 'Perlu Persetujuan Anda'} &rarr;`, atGm,
+                `${IS_EN ? 'approved by HOD' : 'sudah disetujui HOD'}${awaiting ? ` · ${awaiting} ${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}` : ''}`,
+                `role="button" tabindex="0" data-wastage-queue="reviewed" title="${IS_EN ? 'Show reports awaiting your approval' : 'Tampilkan laporan yang menunggu persetujuan Anda'}"`)
+            : tile('amber', `${IS_EN ? 'Needs Action' : 'Perlu Tindakan'} &rarr;`, awaiting,
+                `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
+                `role="button" tabindex="0" data-wastage-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`);
         // Per cover dibandingkan per hari supaya bulan yang belum lengkap tidak terlihat turun.
         const gramNow = covers ? (kg / covers) * 1000 : 0;
         const prevCovers = pomecSum(prevRows, 'covers');
@@ -6650,7 +6899,7 @@ function initWorkspace() {
             ? WASTAGE_RECORDS.find((r) => r.reading_date === bucket.key)
             : wstOfMonth(wstMonth).find((r) => pomecBucketKey(r, 'week') === bucket.key);
         const report = wstReportOf(wstSummaryOf(rec?.wastage_report_id));
-        if (report) window.openReportDetail(report.id);
+        if (report) window.openReportDetail(report.id, wstView === 'day' ? bucket.key : null);
     }
 
     function renderWastageShares() {
@@ -7244,6 +7493,1065 @@ function initWorkspace() {
     }
     // [WASTAGE-REPORT] END
 
+    // -------------------------------------------------------------------------
+    // [RECEIVING-ANALYSIS] Receiving Analysis — Finance only
+    // Header–lines: satu dokumen berisi banyak item, jadi KPI, grafik, dan tabel
+    // dihitung dari baris item/alokasi yang sudah diratakan (flat).
+    // -------------------------------------------------------------------------
+    const receivingRoot = document.getElementById('receiving-root');
+    const RECEIVING_BATCHES = boot.receivingBatches || [];
+    const RECEIVING_DOCS = (boot.receivingDocuments || []).map((doc) => ({
+        ...doc,
+        doc_date: formatWitaIsoDate(doc.doc_date),
+        items: doc.items || [],
+        allocations: doc.allocations || [],
+    }));
+
+    const RCV_STATUS = {
+        draft: [IS_EN ? 'Draft' : 'Draft', 'bg-slate-100 text-slate-600 border-slate-200'],
+        submitted: [IS_EN ? 'Waiting HOD Finance' : 'Menunggu HOD Finance', 'bg-amber-50 text-amber-700 border-amber-200'],
+        in_review: [IS_EN ? 'HOD Finance reviewing' : 'Diperiksa HOD Finance', 'bg-amber-50 text-amber-700 border-amber-200'],
+        reviewed: [IS_EN ? 'Waiting GM approval' : 'Menunggu persetujuan GM', 'bg-cyan-50 text-cyan-700 border-cyan-200'],
+        returned: [IS_EN ? 'Returned' : 'Dikembalikan', 'bg-rose-50 text-rose-700 border-rose-200'],
+        approved: [IS_EN ? 'Approved' : 'Disetujui', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+    };
+    const RCV_COLORS = ['#1E6B7B'];
+    const RCV_TYPE_LABEL = { direct_used: 'Direct Used', inventory: 'Inventory' };
+    const RCV_TYPE_TONE = {
+        direct_used: 'bg-amber-50 text-amber-700 border-amber-200',
+        inventory: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    };
+    const RCV_SOURCE = {
+        sample: [IS_EN ? 'Sample' : 'Contoh', 'bg-violet-50 text-violet-700 border-violet-200'],
+        demo: ['Demo', 'bg-slate-100 text-slate-600 border-slate-200'],
+        import: [IS_EN ? 'Import' : 'Impor', 'bg-cyan-50 text-cyan-700 border-cyan-200'],
+        manual: ['Manual', 'bg-amber-50 text-amber-700 border-amber-200'],
+    };
+
+    let rcvTab = 'overview';
+    let rcvTrend = 'month';
+    let rcvMonth = '';
+    let rcvStore = '';
+    let rcvCost = '';
+    let rcvSupplier = '';
+    let rcvSearch = '';
+    let rcvDocId = null;
+    let rcvLastFilterSig = '';
+    let rcvStatus = 'all';
+    let rcvReportsTable = null;
+    const rcvTables = {};
+    // Grafik peringkat satu warna (bar teratas lebih gelap), bukan pelangi.
+    const rcvRankColors = (n) => Array.from({ length: n }, (_, i) => (isDarkTheme()
+        ? (i === 0 ? '#7DD3FC' : '#38BDF8')
+        : (i === 0 ? '#0F2942' : '#1E6B7B')));
+    const rcvBatchOfMonth = () => RECEIVING_BATCHES.find((batch) => batch.period_month === rcvMonth) || null;
+
+    const rcvMonthOf = (doc) => doc.doc_date.slice(0, 7);
+    const rcvMonths = () => [...new Set(RECEIVING_DOCS.map(rcvMonthOf))].sort().reverse();
+    const rcvMonthShort = (month) => new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', {
+        timeZone: 'Asia/Makassar', month: 'short', year: '2-digit',
+    }).format(new Date(`${month}-15T12:00:00+08:00`));
+    const rcvBatchOf = (doc) => RECEIVING_BATCHES.find((batch) => batch.id === doc.receiving_batch_id) || null;
+    const rcvStoreOf = (doc) => doc.store_code || 'SC';
+    const rcvSum = (rows, key) => rows.reduce((sum, row) => sum + Number(row[key] || 0), 0);
+    const rcvPct = (part, total) => (total ? Math.round((part / total) * 1000) / 10 : 0);
+    const rcvStatusBadge = (status) => {
+        const [label, tone] = RCV_STATUS[status] || [status || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
+    };
+    const rcvTypeBadge = (type) => `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${RCV_TYPE_TONE[type] || 'bg-slate-100 text-slate-600 border-slate-200'}">${escapeHtml(RCV_TYPE_LABEL[type] || type)}</span>`;
+    const rcvSourceBadge = (source) => {
+        const [label, tone] = RCV_SOURCE[source] || [source || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
+    };
+
+    // Filter yang sama dipakai KPI, grafik, dan tabel. Tren bulanan mengabaikan filter periode
+    // supaya semua bulan tetap terlihat, tetapi filter lain (store, cost center, supplier, cari) tetap berlaku.
+    function rcvMatches(doc, ignoreMonth = false) {
+        if (!ignoreMonth && rcvMonth && rcvMonthOf(doc) !== rcvMonth) return false;
+        if (rcvStore && rcvStoreOf(doc) !== rcvStore) return false;
+        if (rcvCost && (doc.cost_center || '') !== rcvCost) return false;
+        if (rcvSupplier && doc.supplier_name !== rcvSupplier) return false;
+        const q = rcvSearch.trim().toLowerCase();
+        if (q) {
+            const hay = [doc.doc_number, doc.doc_serial, doc.supplier_name, doc.store_code, doc.cost_center,
+                ...doc.items.map((item) => `${item.item_name} ${item.part_number || ''}`)].join(' ').toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    }
+    const rcvDocs = (ignoreMonth = false) => RECEIVING_DOCS.filter((doc) => rcvMatches(doc, ignoreMonth));
+    const rcvItemRows = (docs) => docs.flatMap((doc) => doc.items.map((item) => ({ ...item, doc })));
+    const rcvAllocationRows = (docs) => docs.flatMap((doc) => doc.allocations.map((allocation) => ({ ...allocation, doc })));
+
+    // Kelompokkan baris jadi { key, total, count, row } lalu urutkan dari nilai terbesar.
+    function rcvGroup(rows, keyOf, valueOf) {
+        const map = new Map();
+        rows.forEach((row) => {
+            const key = keyOf(row);
+            if (!key) return;
+            const current = map.get(key) || { key, total: 0, count: 0, row };
+            current.total += Number(valueOf(row) || 0);
+            current.count += 1;
+            map.set(key, current);
+        });
+        return [...map.values()].sort((a, b) => b.total - a.total);
+    }
+
+    function rcvChartEmpty(canvasId, isEmpty, message) {
+        const canvas = document.getElementById(canvasId);
+        const box = canvas?.parentElement;
+        if (!box) return;
+        let note = box.querySelector('[data-rcv-empty]');
+        if (!isEmpty) {
+            note?.remove();
+            return;
+        }
+        if (!note) {
+            note = document.createElement('p');
+            note.dataset.rcvEmpty = '';
+            note.className = 'absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-slate-400';
+            box.appendChild(note);
+        }
+        note.textContent = message;
+    }
+
+    // Satu pola grafik batang untuk semua kartu Receiving: tegak untuk tren, mendatar untuk peringkat.
+    function rcvBarChart(canvasId, { labels, values, colors, horizontal = false, fullLabels = null, hint = null }) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        Chart.getChart(canvas)?.destroy();
+        rcvChartEmpty(canvasId, labels.length === 0, IS_EN ? 'No data for these filters.' : 'Belum ada data untuk filter ini.');
+        if (!labels.length) return;
+        const titles = fullLabels || labels;
+        // Pengaturan grafik global ikut dipakai: tren tegak bisa jadi Garis/Area,
+        // sedangkan peringkat mendatar tetap batang supaya label panjang tetap terbaca.
+        const lineMode = !horizontal && ['line', 'area'].includes(pomecChartType);
+        const base = colors[0] || RCV_COLORS[0];
+        const dataset = lineMode
+            ? {
+                type: 'line',
+                data: values,
+                borderColor: base,
+                backgroundColor: pomecChartType === 'area' ? pomecAlpha(base, 0.35) : base,
+                fill: pomecChartType === 'area' ? 'origin' : false,
+                borderWidth: 2,
+                cubicInterpolationMode: 'monotone',
+                pointRadius: 2,
+                pointHoverRadius: 4,
+                spanGaps: true,
+            }
+            : { data: values, backgroundColor: colors, maxBarThickness: horizontal ? 26 : 46, borderWidth: 0, borderRadius: 4 };
+        new Chart(canvas, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [dataset],
+            },
+            options: {
+                indexAxis: horizontal ? 'y' : 'x',
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: chartStagger(10, 200),
+                layout: { padding: { top: 6, right: 12 } },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            title: (items) => (items.length ? titles[items[0].dataIndex] : ''),
+                            label: (item) => {
+                                const note = hint ? hint(item.dataIndex) : '';
+                                return `${pomecRupiah(item.raw)}${note ? ` · ${note}` : ''}`;
+                            },
+                        },
+                    },
+                },
+                scales: horizontal
+                    ? {
+                        x: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 12, callback: (value) => pomecShortRp(value) } },
+                        y: {
+                            grid: { display: false },
+                            border: { display: false },
+                            ticks: {
+                                autoSkip: false,
+                                font: { size: 10, weight: '600' },
+                                callback: (value, index) => {
+                                    const label = String(labels[index] ?? value);
+                                    return label.length > 24 ? `${label.slice(0, 23)}…` : label;
+                                },
+                            },
+                        },
+                    }
+                    : {
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+                        y: { beginAtZero: true, grace: '12%', grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 10 }, callback: (value) => pomecShortRp(value) } },
+                    },
+            },
+        });
+    }
+
+    function renderReceivingFilters() {
+        const months = rcvMonths();
+        const monthSelect = document.getElementById('receiving-month-filter');
+        if (monthSelect) {
+            renderMonthPicker(monthSelect, months, rcvMonth);
+        }
+
+        const stores = [...new Set(RECEIVING_DOCS.map(rcvStoreOf))].sort();
+        if (rcvStore && !stores.includes(rcvStore)) rcvStore = '';
+        const storeSelect = document.getElementById('receiving-store-filter');
+        if (storeSelect) {
+            storeSelect.innerHTML = `<option value="">${IS_EN ? 'All' : 'Semua'}</option>`
+                + stores.map((store) => `<option value="${escapeHtml(store)}">${escapeHtml(store)}</option>`).join('');
+            storeSelect.value = rcvStore;
+        }
+
+        const costs = [...new Set(RECEIVING_DOCS.map((doc) => doc.cost_center).filter(Boolean))].sort();
+        if (rcvCost && !costs.includes(rcvCost)) rcvCost = '';
+        const costSelect = document.getElementById('receiving-cost-filter');
+        if (costSelect) {
+            costSelect.innerHTML = `<option value="">${IS_EN ? 'All' : 'Semua'}</option>`
+                + costs.map((cost) => `<option value="${escapeHtml(cost)}">${escapeHtml(cost)}</option>`).join('');
+            costSelect.value = rcvCost;
+        }
+
+        // Supplier mengikuti periode/store/cost center yang sedang dipilih supaya daftarnya tidak membingungkan.
+        const suppliers = [...new Set(RECEIVING_DOCS
+            .filter((doc) => (!rcvMonth || rcvMonthOf(doc) === rcvMonth)
+                && (!rcvStore || rcvStoreOf(doc) === rcvStore)
+                && (!rcvCost || doc.cost_center === rcvCost))
+            .map((doc) => doc.supplier_name))].sort((a, b) => a.localeCompare(b));
+        if (rcvSupplier && !suppliers.includes(rcvSupplier)) rcvSupplier = '';
+        const supplierSelect = document.getElementById('receiving-supplier-filter');
+        if (supplierSelect) {
+            supplierSelect.innerHTML = `<option value="">${IS_EN ? 'All' : 'Semua'}</option>`
+                + suppliers.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
+            supplierSelect.value = rcvSupplier;
+        }
+    }
+
+    // Status pembaruan seperti Wastage: dokumen terakhir dan antrean laporan (klik = saring daftar laporan).
+    function renderReceivingFreshness() {
+        const box = document.getElementById('receiving-freshness');
+        if (!box) return;
+        const last = RECEIVING_DOCS.reduce((max, doc) => (doc.doc_date > max ? doc.doc_date : max), '');
+        const queue = [
+            ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
+            ['reviewed', IS_EN ? 'awaiting GM' : 'menunggu GM', 'bg-cyan-50 text-teal border-cyan-200', ['reviewed']],
+            ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
+            ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
+        ].map(([filter, label, tone, statuses]) => {
+            const n = RECEIVING_BATCHES.filter((b) => statuses.includes(b.status)).length;
+            return n ? `<button type="button" data-rcv-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+        }).join('');
+        box.innerHTML = `<span>${IS_EN ? 'Latest document' : 'Dokumen terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>`
+            + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
+    }
+
+    // Daftar laporan Receiving, kolom dan status sama dengan Wastage; periksa/setujui lewat detail laporan bersama.
+    const rcvReportOf = (batch) => REPORTS_DATA.find((r) => r.id === batch.department_report_id) || null;
+    function renderReceivingReports() {
+        rcvReportsTable ??= createDataTable({
+            tableId: 'receiving-reports-table',
+            pagerId: 'receiving-reports-pagination',
+            pageSize: 6,
+            pageSizeOptions: [6, 12, 24],
+            sorting: [{ id: 'period', desc: true }],
+            empty: () => (IS_EN ? 'No reports with this status.' : 'Belum ada laporan dengan status ini.'),
+            columns: [
+                {
+                    id: 'report',
+                    header: () => (IS_EN ? 'Report' : 'Laporan'),
+                    accessor: (b) => b.batch_code,
+                    cell: (b) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(rcvReportOf(b)?.report_code || b.batch_code)}</div>
+                        <div class="text-[11px] text-slate-500">${escapeHtml(b.batch_code)} · ${escapeHtml((RCV_SOURCE[b.source_type] || [b.source_type])[0] || '-')}</div>`,
+                },
+                {
+                    id: 'period',
+                    header: () => (IS_EN ? 'Period' : 'Periode'),
+                    accessor: (b) => b.period_month,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (b) => `${escapeHtml(pomecMonthName(b.period_month))}<div class="text-[10px] text-slate-400">${b.document_count} ${IS_EN ? 'documents' : 'dokumen'} · ${b.supplier_count} supplier</div>`,
+                },
+                {
+                    id: 'total',
+                    header: () => 'Total',
+                    accessor: (b) => Number(b.total_amount || 0),
+                    align: 'right',
+                    tdClass: 'font-mono-num whitespace-nowrap',
+                    cell: (b) => `<span class="font-semibold text-navy">${pomecRupiah(b.total_amount)}</span><div class="text-[10px] text-slate-500">${b.item_count} item</div>`,
+                },
+                {
+                    id: 'submitted',
+                    header: () => (IS_EN ? 'Submitted by (WITA)' : 'Dikirim oleh (WITA)'),
+                    accessor: (b) => b.submitted_at || '',
+                    cell: (b) => `<div class="text-navy">${escapeHtml(rcvReportOf(b)?.creator?.name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${b.submitted_at ? escapeHtml(formatWita(b.submitted_at, true)) : (IS_EN ? 'Not submitted yet' : 'Belum dikirim')}</div>`,
+                },
+                {
+                    id: 'status',
+                    header: 'Status',
+                    accessor: (b) => POMEC_STATUS_ORDER[b.status] ?? 9,
+                    tdClass: 'whitespace-nowrap',
+                    cell: (b) => pomecStatusBadge(b.status) + (b.status === 'returned' && b.review_note ? `<div class="mt-1 text-[10px] text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(b.review_note)}">${escapeHtml(b.review_note)}</div>` : ''),
+                },
+                {
+                    id: 'actions',
+                    header: () => (IS_EN ? 'Action' : 'Aksi'),
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (b) => {
+                        const report = rcvReportOf(b);
+                        return report ? `<button type="button" data-rcv-open-report="${Number(report.id)}" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-navy hover:text-white text-navy text-xs font-semibold transition cursor-pointer">${canReviewReport(report) || canApproveReport(report) ? T.review : T.view}</button>` : '';
+                    },
+                },
+            ],
+        });
+        if (!rcvReportsTable) return;
+        document.querySelectorAll('[data-rcv-status]').forEach((btn) => {
+            const key = btn.dataset.rcvStatus;
+            btn.setAttribute('aria-pressed', key === rcvStatus ? 'true' : 'false');
+            const count = key === 'all' ? RECEIVING_BATCHES.length : RECEIVING_BATCHES.filter((b) => b.status === key).length;
+            btn.querySelector('[data-count]').textContent = count || '';
+        });
+        document.getElementById('receiving-batch-count').textContent = RECEIVING_BATCHES.length;
+        rcvReportsTable.setData(RECEIVING_BATCHES.filter((b) => rcvStatus === 'all' || b.status === rcvStatus));
+    }
+
+    // Status laporan Finance berubah di detail laporan: cerminkan ke batch Receiving.
+    function syncReceivingStatus(report) {
+        const batch = RECEIVING_BATCHES.find((b) => b.id === report.receiving_batch_id);
+        if (!batch) return;
+        Object.assign(batch, { status: report.status, review_note: report.review_note, submitted_at: report.submitted_at, department_report_id: report.id });
+        renderReceiving();
+    }
+
+    // Aksi di detail laporan Finance yang berasal dari Receiving (pola wastageReportAction).
+    window.receivingReportAction = async function (reportId, action) {
+        const rpt = REPORTS_DATA.find((r) => r.id === reportId);
+        if (!rpt) return;
+        if (action === 'view') {
+            window.closeModal('modal-report-detail');
+            window.switchWorkspaceTab('receiving');
+            const batch = RECEIVING_BATCHES.find((b) => b.id === rpt.receiving_batch_id);
+            if (batch) rcvMonth = batch.period_month;
+            rcvTab = 'overview';
+            renderReceiving();
+            return;
+        }
+        try {
+            const res = await fetch(`/receiving/${rpt.receiving_batch_id}/submit`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+                body: '{}',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) return window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+            window.showToast(data.message, 'success');
+            if (data.report) upsertReportInState(data.report);
+            window.openReportDetail(reportId);
+        } catch {
+            window.showToast(T.networkError, 'error');
+        }
+    };
+
+    // Kartu ringkasan berwarna, sama dengan Wastage (putih · emerald · amber · cyan).
+    function renderReceivingKpis(docs) {
+        const box = document.getElementById('receiving-kpis');
+        if (!box) return;
+        const total = rcvSum(docs, 'subtotal');
+        const itemCount = docs.reduce((sum, doc) => sum + doc.items.length, 0);
+        const suppliers = rcvGroup(docs, (doc) => doc.supplier_name, (doc) => doc.subtotal);
+        const allocations = rcvAllocationRows(docs);
+        const direct = rcvSum(allocations.filter((row) => row.allocation_type === 'direct_used'), 'debit');
+        const inventory = rcvSum(allocations.filter((row) => row.allocation_type === 'inventory'), 'debit');
+        const allocated = direct + inventory;
+        const atHod = RECEIVING_BATCHES.filter((batch) => ['submitted', 'in_review'].includes(batch.status)).length;
+        const atGm = RECEIVING_BATCHES.filter((batch) => batch.status === 'reviewed').length;
+        const returned = RECEIVING_BATCHES.filter((batch) => batch.status === 'returned').length;
+        const month = rcvMonth ? pomecMonthName(rcvMonth) : '-';
+        const tile = (tone, label, value, sub, attrs = '') => {
+            const tones = {
+                white: ['border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]', 'text-slate-500', 'text-navy', 'text-slate-400'],
+                emerald: ['border-emerald-200/70 bg-emerald-50/50', 'text-emerald-800', 'text-emerald-700', 'text-emerald-700/80'],
+                amber: ['border-amber-200/70 bg-amber-50/50 hover:border-amber-300 cursor-pointer transition', 'text-amber-800', 'text-amber-700', 'text-amber-700/80'],
+                cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
+            }[tone];
+            return `<div class="rounded-xl border ${tones[0]} p-3.5 space-y-1" ${attrs}>
+                <dt class="text-[11px] font-medium ${tones[1]}">${label}</dt>
+                <dd class="text-xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
+                <dd class="text-[10px] font-mono-num ${tones[3]}">${sub}</dd>
+            </div>`;
+        };
+        box.innerHTML = [
+            tile('white', `${IS_EN ? 'Total Receiving' : 'Total Penerimaan'} · ${escapeHtml(month)}`, docs.length ? pomecRupiah(total) : '-',
+                `${docs.length} ${IS_EN ? 'documents' : 'dokumen'} · ${itemCount} ${IS_EN ? 'items' : 'item'}`),
+            tile('emerald', IS_EN ? 'Documents' : 'Dokumen', String(docs.length),
+                `${suppliers.length} supplier${suppliers[0] ? ` · ${IS_EN ? 'largest' : 'terbesar'} ${escapeHtml(suppliers[0].key)}` : ''}`),
+            // Sama dengan Wastage: GM melihat laporan yang menunggu persetujuannya, peran lain antrean HOD.
+            CURRENT_USER.role === 'gm'
+                ? tile('amber', `${IS_EN ? 'Needs Your Approval' : 'Perlu Persetujuan Anda'} &rarr;`, String(atGm),
+                    `${IS_EN ? 'approved by HOD' : 'sudah disetujui HOD'}${atHod ? ` · ${atHod} ${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}` : ''}`,
+                    `role="button" tabindex="0" data-rcv-queue="reviewed" title="${IS_EN ? 'Show reports awaiting your approval' : 'Tampilkan laporan yang menunggu persetujuan Anda'}"`)
+                : tile('amber', `${IS_EN ? 'Needs Action' : 'Perlu Tindakan'} &rarr;`, String(atHod),
+                    `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
+                    `role="button" tabindex="0" data-rcv-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`),
+            tile('cyan', 'Direct vs Inventory', allocated ? `${pomecQty(rcvPct(direct, allocated))}%` : '-',
+                allocated ? `Direct ${pomecShortRp(direct)} · Inventory ${pomecShortRp(inventory)}` : (IS_EN ? 'No allocation yet' : 'Belum ada alokasi')),
+        ].join('');
+    }
+
+    function renderReceivingCharts(docs) {
+        // Pie/Donat tidak bermakna untuk deret waktu: beri tahu bahwa tren tetap tampil sebagai kolom.
+        pomecChartNote(document.querySelector('[data-rcv-trend-card]'), ['pie', 'doughnut'].includes(pomecChartType)
+            ? (IS_EN
+                ? `${pomecTypeName(pomecChartType)} is not used for a time series — the trend is shown as a 3D Column.`
+                : `${pomecTypeName(pomecChartType)} tidak dipakai untuk deret waktu — tren ditampilkan sebagai Kolom 3D.`)
+            : '');
+        // Tren: bulanan memakai semua bulan dalam jendela; harian memakai bulan terpilih.
+        if (rcvTrend === 'month') {
+            const monthlyDocs = rcvDocs(true);
+            const months = rcvMonths().slice().sort();
+            const totals = months.map((month) => rcvSum(monthlyDocs.filter((doc) => rcvMonthOf(doc) === month), 'subtotal'));
+            const counts = months.map((month) => monthlyDocs.filter((doc) => rcvMonthOf(doc) === month).length);
+            rcvBarChart('receiving-chart-trend', {
+                labels: months.map(rcvMonthShort),
+                fullLabels: months.map(pomecMonthName),
+                values: totals,
+                colors: months.map(() => (isDarkTheme() ? '#38BDF8' : '#1E6B7B')),
+                hint: (index) => `${counts[index]} ${IS_EN ? 'documents' : 'dokumen'}`,
+            });
+        } else {
+            const [year, month] = (rcvMonth || '2000-01').split('-').map(Number);
+            const dayCount = new Date(year, month, 0).getDate();
+            const days = Array.from({ length: dayCount }, (_, index) => index + 1);
+            const totals = days.map((day) => rcvSum(docs.filter((doc) => Number(doc.doc_date.slice(8, 10)) === day), 'subtotal'));
+            const counts = days.map((day) => docs.filter((doc) => Number(doc.doc_date.slice(8, 10)) === day).length);
+            rcvBarChart('receiving-chart-trend', {
+                labels: days.map(String),
+                values: totals,
+                colors: days.map(() => (isDarkTheme() ? '#38BDF8' : '#1E6B7B')),
+                hint: (index) => `${counts[index]} ${IS_EN ? 'documents' : 'dokumen'}`,
+            });
+        }
+
+        // Top supplier.
+        const suppliers = rcvGroup(docs, (doc) => doc.supplier_name, (doc) => doc.subtotal).slice(0, 6);
+        rcvBarChart('receiving-chart-supplier', {
+            labels: suppliers.map((row) => row.key),
+            values: suppliers.map((row) => row.total),
+            colors: rcvRankColors(suppliers.length),
+            horizontal: true,
+            hint: (index) => `${suppliers[index].count} ${IS_EN ? 'documents' : 'dokumen'}`,
+        });
+
+        // Komposisi Direct Used vs Inventory (donut dengan legenda, seperti POMEC/Wastage).
+        const allocations = rcvAllocationRows(docs);
+        const direct = rcvSum(allocations.filter((row) => row.allocation_type === 'direct_used'), 'debit');
+        const inventory = rcvSum(allocations.filter((row) => row.allocation_type === 'inventory'), 'debit');
+        const shareShown = pomecDonut('receiving-share', [
+            { label: 'Direct Used', value: direct, color: '#D97706' },
+            { label: 'Inventory', value: inventory, color: '#0E7490' },
+        ], (value, short) => (short ? pomecShortRp(value) : pomecRupiah(value)));
+        document.getElementById('receiving-share-note')?.classList.toggle('hidden', shareShown);
+
+        // Top item.
+        const items = rcvGroup(rcvItemRows(docs), (row) => row.item_name, (row) => row.amount).slice(0, 8);
+        rcvBarChart('receiving-chart-item', {
+            labels: items.map((row) => row.key),
+            values: items.map((row) => row.total),
+            colors: rcvRankColors(items.length),
+            horizontal: true,
+            hint: (index) => `${items[index].count} ${IS_EN ? 'lines' : 'baris'}`,
+        });
+
+        // Alokasi per akun.
+        const accounts = rcvGroup(allocations, (row) => row.account_code, (row) => row.debit).slice(0, 8);
+        rcvBarChart('receiving-chart-allocation', {
+            labels: accounts.map((row) => row.row.account_name || row.key),
+            fullLabels: accounts.map((row) => `${row.key} · ${row.row.account_name || ''}`),
+            values: accounts.map((row) => row.total),
+            colors: rcvRankColors(accounts.length),
+            horizontal: true,
+        });
+    }
+
+    function renderReceivingTables(docs) {
+        const items = rcvItemRows(docs);
+        const allocations = rcvAllocationRows(docs);
+        const total = rcvSum(docs, 'subtotal');
+        const allocTotal = rcvSum(allocations, 'debit');
+        const suppliers = rcvGroup(docs, (doc) => doc.supplier_name, (doc) => doc.subtotal).map((row) => {
+            const own = docs.filter((doc) => doc.supplier_name === row.key);
+            return {
+                name: row.key,
+                documents: own.length,
+                items: own.reduce((sum, doc) => sum + doc.items.length, 0),
+                total: row.total,
+            };
+        });
+        const accounts = [...allocations.reduce((map, row) => {
+            const key = `${row.account_code}|${row.allocation_type}`;
+            const current = map.get(key) || {
+                account_code: row.account_code,
+                account_name: row.account_name,
+                allocation_type: row.allocation_type,
+                group_name: row.group_name,
+                documents: new Set(),
+                debit: 0,
+            };
+            current.documents.add(row.doc.id);
+            current.debit += Number(row.debit || 0);
+            map.set(key, current);
+            return map;
+        }, new Map()).values()].sort((a, b) => b.debit - a.debit);
+
+        rcvTables.documents ??= createDataTable({
+            tableId: 'receiving-documents-table',
+            pagerId: 'receiving-documents-pagination',
+            sorting: [{ id: 'doc_date', desc: true }],
+            empty: () => (IS_EN ? 'No documents match these filters.' : 'Tidak ada dokumen yang cocok dengan filter ini.'),
+            rowClass: () => 'cursor-pointer',
+            rowAttrs: (row) => `data-rcv-doc="${row.id}" tabindex="0"`,
+            columns: [
+                {
+                    id: 'doc_date',
+                    header: () => (IS_EN ? 'Date' : 'Tanggal'),
+                    accessor: (row) => row.doc_date,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (row) => escapeHtml(formatWitaDateLabel(row.doc_date, IS_EN)),
+                },
+                {
+                    id: 'doc_number',
+                    header: () => (IS_EN ? 'Document' : 'Dokumen'),
+                    accessor: (row) => row.doc_number,
+                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.doc_number)}</div><div class="text-[11px] text-slate-400 font-mono-num">#${escapeHtml(row.doc_serial)}</div>`,
+                },
+                {
+                    id: 'supplier_name',
+                    header: () => 'Supplier',
+                    accessor: (row) => row.supplier_name,
+                    cell: (row) => escapeHtml(row.supplier_name),
+                },
+                {
+                    id: 'store',
+                    header: () => 'Store · CC',
+                    accessor: (row) => `${rcvStoreOf(row)} ${row.cost_center || ''}`,
+                    cell: (row) => `<span class="font-mono-num text-slate-600">${escapeHtml(rcvStoreOf(row))}</span> <span class="text-slate-400">· ${escapeHtml(row.cost_center || '-')}</span>`,
+                },
+                {
+                    id: 'items',
+                    header: () => (IS_EN ? 'Items' : 'Item'),
+                    accessor: (row) => row.items.length,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num">${row.items.length}</span>`,
+                },
+                {
+                    id: 'subtotal',
+                    header: () => (IS_EN ? 'Subtotal' : 'Subtotal'),
+                    accessor: (row) => row.subtotal,
+                    align: 'right',
+                    cell: (row) => `<span class="font-semibold font-mono-num text-navy">${pomecRupiah(row.subtotal)}</span>`,
+                },
+                {
+                    id: 'source',
+                    header: () => (IS_EN ? 'Source' : 'Sumber'),
+                    accessor: (row) => row.source_type || '',
+                    cell: (row) => rcvSourceBadge(row.source_type),
+                },
+            ],
+        });
+
+        rcvTables.items ??= createDataTable({
+            tableId: 'receiving-items-table',
+            pagerId: 'receiving-items-pagination',
+            sorting: [{ id: 'amount', desc: true }],
+            empty: () => (IS_EN ? 'No items match these filters.' : 'Tidak ada item yang cocok dengan filter ini.'),
+            columns: [
+                {
+                    id: 'item_name',
+                    header: () => (IS_EN ? 'Item' : 'Item'),
+                    accessor: (row) => row.item_name,
+                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.item_name)}</div><div class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(row.part_number || '-')}${row.po_number ? ` · PO ${escapeHtml(row.po_number)}` : ''}</div>`,
+                },
+                {
+                    id: 'doc_number',
+                    header: () => (IS_EN ? 'Document' : 'Dokumen'),
+                    accessor: (row) => row.doc.doc_number,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (row) => escapeHtml(row.doc.doc_number),
+                },
+                {
+                    id: 'supplier',
+                    header: () => 'Supplier',
+                    accessor: (row) => row.doc.supplier_name,
+                    cell: (row) => escapeHtml(row.doc.supplier_name),
+                },
+                {
+                    id: 'quantity',
+                    header: () => 'Qty',
+                    accessor: (row) => row.quantity,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num">${pomecQty(row.quantity)}</span> <span class="text-slate-400">${escapeHtml(row.unit_f || '')}</span>`,
+                },
+                {
+                    id: 'price',
+                    header: () => (IS_EN ? 'Price' : 'Harga'),
+                    accessor: (row) => row.price,
+                    align: 'right',
+                    tdClass: 'font-mono-num whitespace-nowrap',
+                    cell: (row) => pomecRupiah(row.price),
+                },
+                {
+                    id: 'amount',
+                    header: () => (IS_EN ? 'Amount' : 'Jumlah'),
+                    accessor: (row) => row.amount,
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (row) => `<span class="font-semibold font-mono-num text-navy">${pomecRupiah(row.amount)}</span>`,
+                },
+                {
+                    id: 'cost_group',
+                    header: () => (IS_EN ? 'Group' : 'Grup'),
+                    accessor: (row) => row.cost_group,
+                    cell: (row) => `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono-num text-[11px] font-semibold">${escapeHtml(row.cost_group || '-')}</span>`,
+                },
+            ],
+        });
+
+        rcvTables.suppliers ??= createDataTable({
+            tableId: 'receiving-suppliers-table',
+            pagerId: 'receiving-suppliers-pagination',
+            sorting: [{ id: 'total', desc: true }],
+            empty: () => (IS_EN ? 'No suppliers match these filters.' : 'Tidak ada supplier yang cocok dengan filter ini.'),
+            columns: [
+                {
+                    id: 'name',
+                    header: () => 'Supplier',
+                    accessor: (row) => row.name,
+                    cell: (row) => `<span class="font-semibold text-navy">${escapeHtml(row.name)}</span>`,
+                },
+                {
+                    id: 'documents',
+                    header: () => (IS_EN ? 'Documents' : 'Dokumen'),
+                    accessor: (row) => row.documents,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num">${row.documents}</span>`,
+                },
+                {
+                    id: 'items',
+                    header: () => (IS_EN ? 'Items' : 'Item'),
+                    accessor: (row) => row.items,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num">${row.items}</span>`,
+                },
+                {
+                    id: 'total',
+                    header: () => (IS_EN ? 'Value' : 'Nilai'),
+                    accessor: (row) => row.total,
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (row) => `<span class="font-semibold font-mono-num text-navy">${pomecRupiah(row.total)}</span>`,
+                },
+                {
+                    id: 'share',
+                    header: () => (IS_EN ? 'Share' : 'Porsi'),
+                    accessor: (row) => row.total,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num text-slate-600">${pomecQty(rcvPct(row.total, total))}%</span>`,
+                },
+            ],
+        });
+
+        rcvTables.allocations ??= createDataTable({
+            tableId: 'receiving-allocations-table',
+            pagerId: 'receiving-allocations-pagination',
+            sorting: [{ id: 'debit', desc: true }],
+            empty: () => (IS_EN ? 'No allocation matches these filters.' : 'Tidak ada alokasi yang cocok dengan filter ini.'),
+            columns: [
+                {
+                    id: 'account_code',
+                    header: () => (IS_EN ? 'Account' : 'Akun'),
+                    accessor: (row) => row.account_code,
+                    cell: (row) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(row.account_code)}</div><div class="text-[11px] text-slate-500">${escapeHtml(row.account_name || '-')}</div>`,
+                },
+                {
+                    id: 'allocation_type',
+                    header: () => (IS_EN ? 'Type' : 'Jenis'),
+                    accessor: (row) => row.allocation_type,
+                    cell: (row) => rcvTypeBadge(row.allocation_type),
+                },
+                {
+                    id: 'group_name',
+                    header: () => (IS_EN ? 'Group' : 'Grup'),
+                    accessor: (row) => row.group_name,
+                    cell: (row) => `<span class="text-slate-600">${escapeHtml(row.group_name || '-')}</span>`,
+                },
+                {
+                    id: 'documents',
+                    header: () => (IS_EN ? 'Documents' : 'Dokumen'),
+                    accessor: (row) => row.documents.size,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num">${row.documents.size}</span>`,
+                },
+                {
+                    id: 'debit',
+                    header: () => 'Debit',
+                    accessor: (row) => row.debit,
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (row) => `<span class="font-semibold font-mono-num text-navy">${pomecRupiah(row.debit)}</span>`,
+                },
+                {
+                    id: 'share',
+                    header: () => (IS_EN ? 'Share' : 'Porsi'),
+                    accessor: (row) => row.debit,
+                    align: 'right',
+                    cell: (row) => `<span class="font-mono-num text-slate-600">${pomecQty(rcvPct(row.debit, allocTotal))}%</span>`,
+                },
+            ],
+        });
+
+        // Halaman kembali ke awal hanya saat filter berubah, bukan saat pindah tab.
+        const signature = [rcvMonth, rcvStore, rcvCost, rcvSupplier, rcvSearch].join('|');
+        const resetPage = signature !== rcvLastFilterSig;
+        rcvLastFilterSig = signature;
+        rcvTables.documents.setData(docs, { resetPage });
+        rcvTables.items.setData(items, { resetPage });
+        rcvTables.suppliers.setData(suppliers, { resetPage });
+        rcvTables.allocations.setData(accounts, { resetPage });
+    }
+
+    function renderReceivingDetail() {
+        const box = document.getElementById('receiving-document-detail');
+        if (!box) return;
+        const doc = RECEIVING_DOCS.find((item) => item.id === rcvDocId && rcvMatches(item));
+        if (!doc) {
+            box.classList.add('hidden');
+            box.innerHTML = '';
+            return;
+        }
+        const batch = rcvBatchOf(doc);
+        const total = rcvSum(doc.items, 'amount');
+        box.innerHTML = `
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div class="min-w-0 space-y-1">
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">${IS_EN ? 'Document detail' : 'Detail dokumen'} · ${escapeHtml(formatWitaDateLabel(doc.doc_date, IS_EN))}</p>
+                    <h3 class="text-base font-heading font-extrabold text-navy">${escapeHtml(doc.doc_number)} <span class="text-xs font-semibold text-slate-400 font-mono-num">#${escapeHtml(doc.doc_serial)}</span></h3>
+                    <p class="text-xs text-slate-500">${escapeHtml(doc.supplier_name)} · Store ${escapeHtml(rcvStoreOf(doc))} · CC ${escapeHtml(doc.cost_center || '-')}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    ${rcvSourceBadge(doc.source_type)}
+                    ${batch ? rcvStatusBadge(batch.status) : ''}
+                    <button type="button" data-rcv-detail-close aria-label="${IS_EN ? 'Close detail' : 'Tutup detail'}" class="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full min-w-[520px] text-left border-collapse text-xs">
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <tr>
+                            <th scope="col" class="py-2.5 px-4">${IS_EN ? 'Item' : 'Item'}</th>
+                            <th scope="col" class="py-2.5 px-4 text-right">Qty</th>
+                            <th scope="col" class="py-2.5 px-4 text-right">${IS_EN ? 'Price' : 'Harga'}</th>
+                            <th scope="col" class="py-2.5 px-4 text-right">${IS_EN ? 'Amount' : 'Jumlah'}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        ${doc.items.map((item) => `<tr>
+                            <td class="py-2.5 px-4"><div class="font-semibold text-navy">${escapeHtml(item.item_name)}</div><div class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(item.part_number || '-')}${item.po_number ? ` · PO ${escapeHtml(item.po_number)}` : ''}</div></td>
+                            <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecQty(item.quantity)} <span class="text-slate-400">${escapeHtml(item.unit_f || '')}</span></td>
+                            <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecRupiah(item.price)}</td>
+                            <td class="py-2.5 px-4 text-right font-mono-num font-semibold text-navy whitespace-nowrap">${pomecRupiah(item.amount)}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                    <tfoot class="border-t border-slate-200">
+                        <tr>
+                            <td colspan="3" class="py-2.5 px-4 text-right font-semibold text-slate-500">${IS_EN ? 'Document total' : 'Total dokumen'}</td>
+                            <td class="py-2.5 px-4 text-right font-mono-num font-extrabold text-navy">${pomecRupiah(total)}</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                ${(doc.allocations || []).map((row) => `<div class="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 space-y-1">
+                    <div class="flex items-center justify-between gap-2">${rcvTypeBadge(row.allocation_type)}<span class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(row.account_code)}</span></div>
+                    <div class="text-xs font-semibold text-navy">${escapeHtml(row.account_name || row.group_name || '-')}</div>
+                    <div class="text-sm font-mono-num font-bold text-navy">${pomecRupiah(row.debit)}</div>
+                </div>`).join('') || `<p class="text-xs text-slate-400">${IS_EN ? 'No allocation recorded.' : 'Belum ada alokasi tercatat.'}</p>`}
+            </div>
+        `;
+        box.classList.remove('hidden');
+    }
+
+    // Baris dokumen yang sedang dibuka diberi latar tipis supaya panel detail di bawahnya jelas miliknya.
+    function markReceivingSelection() {
+        document.querySelectorAll('#receiving-documents-table [data-rcv-doc]').forEach((tr) => {
+            tr.classList.toggle('bg-teal/5', rcvDocId !== null && Number(tr.dataset.rcvDoc) === rcvDocId);
+        });
+    }
+
+    function renderReceiving() {
+        if (!receivingRoot) return;
+        const months = rcvMonths();
+        if (!months.includes(rcvMonth)) rcvMonth = months[0] || '';
+        renderReceivingFilters();
+        const docs = rcvDocs();
+
+        renderReceivingFreshness();
+        renderReceivingKpis(docs);
+        renderReceivingReports();
+        renderReceivingExport();
+        renderReceivingTables(docs);
+        markReceivingSelection();
+
+        document.querySelectorAll('[data-receiving-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.dataset.receivingPanel !== rcvTab);
+        });
+        document.querySelectorAll('[data-receiving-tab]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.receivingTab === rcvTab ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-receiving-trend]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.receivingTrend === rcvTrend ? 'true' : 'false');
+        });
+
+        // Grafik hanya digambar saat panelnya terlihat supaya ukurannya benar.
+        if (rcvTab === 'overview') renderReceivingCharts(docs);
+        renderReceivingDetail();
+    }
+
+    // Export memakai laporan departemen milik batch periode terpilih (route reports.export.*).
+    function renderReceivingExport() {
+        const batch = rcvBatchOfMonth();
+        const reportId = batch?.department_report_id;
+        const month = rcvMonth ? pomecMonthName(rcvMonth) : '';
+        [['receiving-export-excel', 'excel', 'Excel'], ['receiving-export-pdf', 'pdf', 'PDF']].forEach(([id, kind, label]) => {
+            const link = document.getElementById(id);
+            if (!link) return;
+            link.textContent = `${label} · ${month}`;
+            link.href = reportId ? `/reports/${reportId}/export/${kind}` : '#';
+            link.classList.toggle('pointer-events-none', !reportId);
+            link.classList.toggle('opacity-50', !reportId);
+        });
+    }
+
+    // Impor Excel: periksa file (pratinjau) lalu simpan sebagai draft atau langsung ajukan ke HOD.
+    let rcvPreviewToken = null;
+    function rcvImportClear() {
+        rcvPreviewToken = null;
+        document.getElementById('rcv-import-banner')?.classList.add('hidden');
+        document.getElementById('rcv-preview-area')?.classList.add('hidden');
+        document.getElementById('rcv-preview-btn')?.classList.remove('hidden');
+        ['rcv-draft-btn', 'rcv-commit-btn'].forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+    }
+    function rcvImportBanner(tone, text) {
+        const box = document.getElementById('rcv-import-banner');
+        if (!box) return;
+        const tones = {
+            error: 'border-rose-200 bg-rose-50 text-rose-700',
+            warn: 'border-amber-200 bg-amber-50 text-amber-800',
+            ok: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+        };
+        box.className = `rounded-xl border px-3 py-2 text-xs ${tones[tone]}`;
+        box.textContent = text;
+    }
+    function rcvRenderPreview(preview) {
+        const body = document.getElementById('rcv-preview-tbody');
+        if (!body) return;
+        const statusTone = {
+            valid: ['bg-emerald-50 text-emerald-700 border-emerald-200', IS_EN ? 'New' : 'Baru'],
+            existing: ['bg-slate-100 text-slate-600 border-slate-200', IS_EN ? 'Already saved' : 'Sudah ada'],
+            error: ['bg-rose-50 text-rose-700 border-rose-200', 'Error'],
+        };
+        const docs = preview.documents || [];
+        body.innerHTML = docs.map((doc) => {
+            const [tone, label] = statusTone[doc.status] || statusTone.error;
+            return `<tr>
+                <td class="py-2 px-3"><div class="font-semibold text-navy">${escapeHtml(doc.doc_number || '-')}</div><div class="text-[10px] text-slate-400">#${escapeHtml(String(doc.doc_serial || ''))}</div></td>
+                <td class="py-2 px-3 whitespace-nowrap">${doc.doc_date ? escapeHtml(formatWitaDateLabel(doc.doc_date, IS_EN)) : '-'}</td>
+                <td class="py-2 px-3">${escapeHtml(doc.supplier_name || '-')}</td>
+                <td class="py-2 px-3 text-right font-mono-num">${(doc.items || []).length}</td>
+                <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap">${pomecRupiah(doc.subtotal || 0)}</td>
+                <td class="py-2 px-3"><span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap ${tone}" title="${escapeHtml((doc.errors || []).join(' · '))}">${label}</span></td>
+            </tr>`;
+        }).join('');
+        document.getElementById('rcv-preview-area')?.classList.toggle('hidden', !docs.length);
+    }
+    async function rcvImportPreview(e) {
+        e.preventDefault();
+        const btn = document.getElementById('rcv-preview-btn');
+        const idle = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = btn.dataset.busy;
+        try {
+            const res = await fetch('/receiving/import/preview', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+                body: new FormData(e.target),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data.preview) rcvRenderPreview(data.preview);
+            if (!res.ok) {
+                rcvImportBanner('error', extractErrorMessage(data, T.saveFailed));
+                return;
+            }
+            const pv = data.preview;
+            rcvPreviewToken = data.preview_token;
+            const parts = [
+                `${pomecMonthName(pv.period_month)}: ${pv.valid_count} ${IS_EN ? 'new documents' : 'dokumen baru'} · ${pv.item_count} item · ${pomecRupiah(pv.total_amount)}`,
+                pv.existing_count ? `${pv.existing_count} ${IS_EN ? 'already saved (skipped)' : 'sudah tersimpan (dilewati)'}` : '',
+                pv.error_count ? `${pv.error_count} error` : '',
+                pv.is_duplicate_file ? (IS_EN ? `Same file as batch ${pv.duplicate_batch}` : `File sama dengan batch ${pv.duplicate_batch}`) : '',
+                pv.target_batch ? (IS_EN ? `added to ${pv.target_batch.batch_code}` : `ditambahkan ke ${pv.target_batch.batch_code}`) : '',
+            ].filter(Boolean);
+            rcvImportBanner(pv.error_count || pv.is_duplicate_file ? 'warn' : 'ok', parts.join(' · '));
+            btn.classList.add('hidden');
+            ['rcv-draft-btn', 'rcv-commit-btn'].forEach((id) => document.getElementById(id)?.classList.remove('hidden'));
+        } catch {
+            rcvImportBanner('error', T.networkError);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = idle;
+        }
+    }
+    async function rcvImportCommit(intent) {
+        if (!rcvPreviewToken) return;
+        const buttons = ['rcv-draft-btn', 'rcv-commit-btn'].map((id) => document.getElementById(id));
+        buttons.forEach((b) => { if (b) b.disabled = true; });
+        try {
+            const res = await fetch('/receiving/import/commit', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+                body: JSON.stringify({ preview_token: rcvPreviewToken, intent }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                rcvImportBanner('error', extractErrorMessage(data, T.saveFailed));
+                return;
+            }
+            window.showToast(data.message, 'success');
+            // ponytail: data Receiving dikirim saat halaman dimuat, jadi muat ulang adalah cara paling sederhana.
+            window.setTimeout(() => window.location.reload(), 600);
+        } catch {
+            rcvImportBanner('error', T.networkError);
+        } finally {
+            buttons.forEach((b) => { if (b) b.disabled = false; });
+        }
+    }
+
+    function openReceivingDoc(id) {
+        rcvDocId = rcvDocId === id ? null : id;
+        markReceivingSelection();
+        renderReceivingDetail();
+        if (rcvDocId) document.getElementById('receiving-document-detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function bindReceivingEvents() {
+        if (!receivingRoot) return;
+        document.querySelectorAll('[data-receiving-tab]').forEach((btn) => btn.addEventListener('click', () => {
+            rcvTab = btn.dataset.receivingTab;
+            renderReceiving();
+        }));
+        document.querySelectorAll('[data-receiving-trend]').forEach((btn) => btn.addEventListener('click', () => {
+            rcvTrend = btn.dataset.receivingTrend;
+            renderReceiving();
+        }));
+        document.getElementById('receiving-month-filter')?.addEventListener('change', (e) => {
+            rcvMonth = e.target.value;
+            renderReceiving();
+        });
+        document.getElementById('receiving-store-filter')?.addEventListener('change', (e) => {
+            rcvStore = e.target.value;
+            renderReceiving();
+        });
+        document.getElementById('receiving-cost-filter')?.addEventListener('change', (e) => {
+            rcvCost = e.target.value;
+            renderReceiving();
+        });
+        document.getElementById('receiving-supplier-filter')?.addEventListener('change', (e) => {
+            rcvSupplier = e.target.value;
+            renderReceiving();
+        });
+
+        let searchTimer = null;
+        document.getElementById('receiving-search')?.addEventListener('input', (e) => {
+            const value = e.target.value;
+            window.clearTimeout(searchTimer);
+            searchTimer = window.setTimeout(() => {
+                rcvSearch = value;
+                renderReceiving();
+            }, 150);
+        });
+
+        // Baris dokumen: klik atau Enter/Space membuka panel detail di bawah tabel.
+        const docsTable = document.getElementById('receiving-documents-table');
+        docsTable?.addEventListener('click', (e) => {
+            const row = e.target.closest('[data-rcv-doc]');
+            if (row) openReceivingDoc(Number(row.dataset.rcvDoc));
+        });
+        docsTable?.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            const row = e.target.closest('[data-rcv-doc]');
+            if (!row) return;
+            e.preventDefault();
+            openReceivingDoc(Number(row.dataset.rcvDoc));
+        });
+
+        document.getElementById('receiving-document-detail')?.addEventListener('click', (e) => {
+            if (e.target.closest('[data-rcv-detail-close]')) {
+                rcvDocId = null;
+                markReceivingSelection();
+                renderReceivingDetail();
+            }
+        });
+
+        // Antrean (baris status & kartu) dan filter status menyaring daftar laporan; View membuka detail laporan bersama.
+        const openQueue = (status) => {
+            rcvStatus = status;
+            renderReceivingReports();
+            document.getElementById('receiving-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        };
+        receivingRoot.addEventListener('click', (e) => {
+            const queue = e.target.closest('[data-rcv-queue]');
+            if (queue) return openQueue(queue.dataset.rcvQueue);
+            const status = e.target.closest('[data-rcv-status]');
+            if (status) {
+                rcvStatus = status.dataset.rcvStatus;
+                return renderReceivingReports();
+            }
+            const open = e.target.closest('[data-rcv-open-report]');
+            if (open) window.openReportDetail(Number(open.dataset.rcvOpenReport));
+        });
+        receivingRoot.addEventListener('keydown', (e) => {
+            const queue = e.target.closest('div[data-rcv-queue]');
+            if (queue && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                openQueue(queue.dataset.rcvQueue);
+            }
+        });
+
+        const importDialog = document.getElementById('receiving-import-modal');
+        document.getElementById('receiving-import-toggle')?.addEventListener('click', () => {
+            document.getElementById('receiving-import-form')?.reset();
+            const name = document.getElementById('rcv-file-name');
+            if (name) name.textContent = name.dataset.empty;
+            rcvImportClear();
+            importDialog?.showModal();
+        });
+        importDialog?.querySelectorAll('[data-rcv-import-close]').forEach((btn) => btn.addEventListener('click', () => importDialog.close()));
+        importDialog?.addEventListener('click', (e) => { if (e.target === importDialog) importDialog.close(); });
+        document.getElementById('rcv-excel-file')?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            const name = document.getElementById('rcv-file-name');
+            if (name) name.textContent = file ? file.name : name.dataset.empty;
+            rcvImportClear();
+        });
+        document.getElementById('receiving-import-form')?.addEventListener('submit', rcvImportPreview);
+        document.getElementById('rcv-draft-btn')?.addEventListener('click', () => rcvImportCommit('draft'));
+        document.getElementById('rcv-commit-btn')?.addEventListener('click', () => rcvImportCommit('submit'));
+    }
+    // [RECEIVING-ANALYSIS] END
+
     bindSortableHeaders('reports-table', tableStates.reports, renderReportsTable);
     bindSortableHeaders('reports-history-table', tableStates.histories, renderReportHistories);
     bindSortableHeaders('admin-users-table', tableStates.users, renderAdminUsers);
@@ -7255,6 +8563,8 @@ function initWorkspace() {
     renderPomecImports();
     bindWastageEvents(); // [WASTAGE-REPORT]
     renderWastage(); // [WASTAGE-REPORT]
+    bindReceivingEvents(); // [RECEIVING-ANALYSIS]
+    renderReceiving(); // [RECEIVING-ANALYSIS]
     renderAdminUsers();
     renderAdminAuditLogs();
     renderAuditWorkflowLogs();
@@ -7282,6 +8592,12 @@ function initWorkspace() {
             renderWastage();
         } catch (err) {
             console.error('Failed to refresh Wastage charts on theme switch:', err);
+        }
+        // [RECEIVING-ANALYSIS]
+        try {
+            renderReceiving();
+        } catch (err) {
+            console.error('Failed to refresh Receiving charts on theme switch:', err);
         }
     });
 }

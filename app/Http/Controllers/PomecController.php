@@ -159,12 +159,6 @@ class PomecController extends Controller
     }
 
     /** Contoh: "Listrik 26 November 2026" atau "Listrik 1–25 Oktober 2026" (unggahan harian). */
-    /** GM dan user read-only hanya mendapat data yang sudah disetujui HOD, sama seperti di halaman. */
-    private function reviewedOnly(User $user): bool
-    {
-        return ! $user->canModifyPomec();
-    }
-
     private function describe(PomecImport $import): string
     {
         $first = $import->records()->min('reading_date');
@@ -181,7 +175,7 @@ class PomecController extends Controller
         abort_unless($utilityType === 'all' || isset(PomecRecord::TYPES[$utilityType]), 404);
         $request->validate(['period_month' => ['nullable', 'date_format:Y-m']]);
 
-        return $service->exportExcel($utilityType, $request->query('period_month'), $this->reviewedOnly($request->user()));
+        return $service->exportExcel($utilityType, $request->query('period_month'));
     }
 
     public function exportPdf(Request $request, string $utilityType): Response
@@ -195,7 +189,6 @@ class PomecController extends Controller
         $sections = collect($utilityType === 'all' ? array_keys(PomecRecord::TYPES) : [$utilityType])
             ->mapWithKeys(fn (string $type) => [$type => PomecRecord::with('import')
                 ->where('utility_type', $type)
-                ->when($this->reviewedOnly($request->user()), fn ($query) => $query->whereHas('import.report', fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED)))
                 ->when($periodMonth, fn ($query) => $query->whereHas('import', fn ($q) => $q->where('period_month', $periodMonth)))
                 ->orderBy('reading_date')
                 ->get()])

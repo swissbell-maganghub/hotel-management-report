@@ -627,7 +627,7 @@ class WastageExcelService
      * Ekspor Excel data harian (bulan YYYY-MM atau tahun YYYY) dengan tata letak template.
      * $finalOnly: GM / read-only hanya mendapat data laporan final, sama seperti di halaman.
      */
-    public function exportExcel(string $period, bool $finalOnly): StreamedResponse
+    public function exportExcel(string $period, bool $finalOnly = false): StreamedResponse
     {
         $isYear = strlen($period) === 4;
         [$start, $end] = $isYear
