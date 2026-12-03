@@ -346,10 +346,10 @@ class HotelManagementReportTest extends TestCase
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $dashboard = $this->actingAs($gm)->get('/?tab=dashboard')->assertOk()->assertSee('gm-chart-pomec-trend');
         $this->assertArrayNotHasKey('pomec', $dashboard->viewData('gmCharts'));
-        // Belum ada yang disetujui HOD, jadi GM belum menerima data apa pun.
-        $this->assertCount(0, $dashboard->viewData('pomecRecords'));
         // Data akun dan hash tidak ikut ke halaman (dicek di HOD, yang menerima semua data).
         $hodView = $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=dashboard')->assertOk();
+        // GM melihat data yang sama dengan HOD/IT Admin walau belum disetujui (statusnya tetap tercantum).
+        $this->assertCount($hodView->viewData('pomecRecords')->count(), $dashboard->viewData('pomecRecords'));
         $this->assertSame(['id', 'name'], array_keys($hodView->viewData('pomecImports')->first()->uploader->toArray()));
         $this->assertArrayNotHasKey('transaction_hash', $hodView->viewData('pomecRecords')->first()->toArray());
 
@@ -624,7 +624,7 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('data-tab="wastage"', false);
     }
 
-    public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_approved(): void
+    public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_all_statuses(): void
     {
         Carbon::setTestNow('2026-10-10 09:00:00');
         $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
@@ -641,16 +641,16 @@ class HotelManagementReportTest extends TestCase
 
         $records = fn (User $user) => $this->actingAs($user)->get('/?tab=pomec')->assertOk()->viewData('pomecRecords');
         $this->assertCount(2, $records($hodEng));
-        // Disetujui HOD saja belum final: GM belum menghitungnya.
-        $this->assertCount(0, $records($gm));
+        // GM melihat data yang sama dengan HOD/IT Admin, termasuk yang belum final; persetujuan tidak mengubah isinya.
+        $this->assertCount(2, $records($gm));
         $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertOk();
-        $this->assertSame(['2026-10-08'], $records($gm)->map(fn ($r) => $r->reading_date->format('Y-m-d'))->all());
-        $this->assertCount(1, $this->actingAs($gm)->get('/?tab=pomec')->viewData('pomecImports'));
+        $this->assertSame(['2026-10-08', '2026-10-09'], $records($gm)->map(fn ($r) => $r->reading_date->format('Y-m-d'))->sort()->values()->all());
+        $this->assertCount(2, $this->actingAs($gm)->get('/?tab=pomec')->viewData('pomecImports'));
 
-        // Ekspor GM juga hanya data yang disetujui.
+        // Ekspor GM sama dengan halamannya: semua data.
         $xlsx = tempnam(sys_get_temp_dir(), 'pomec');
         file_put_contents($xlsx, $this->actingAs($gm)->get('/pomec/export/solar/excel')->assertOk()->streamedContent());
-        $this->assertSame(4, IOFactory::load($xlsx)->getActiveSheet()->getHighestDataRow());
+        $this->assertSame(5, IOFactory::load($xlsx)->getActiveSheet()->getHighestDataRow());
         unlink($xlsx);
 
         // Staf: tampilan input saja (tanpa grafik biaya); HOD tetap melihat analisis.

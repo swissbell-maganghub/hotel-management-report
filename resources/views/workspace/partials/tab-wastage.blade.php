@@ -55,7 +55,7 @@
                         @if ($wastageInputOnly)
                             {{ $isEn ? 'Upload the Excel file or add data manually, then send it to the Head of Department. Check below which dates are still missing and the status of your reports.' : 'Unggah file Excel atau tambah data manual, lalu kirim ke Head of Department. Cek di bawah tanggal yang belum diisi dan status laporan Anda.' }}
                         @elseif ($wastageReadOnly)
-                            {{ $isEn ? 'Daily F&B food waste per category and per guest cover. Only final reports (approved by GM) are shown.' : 'Sisa makanan harian F&B per kategori dan per cover tamu. Hanya laporan final (disetujui GM) yang ditampilkan.' }}
+                            {{ $isEn ? 'Daily F&B food waste per category and per guest cover. Reports not yet final are marked with their approval status.' : 'Sisa makanan harian F&B per kategori dan per cover tamu. Laporan yang belum final ditandai dengan status persetujuannya.' }}
                         @else
                             {{ $isEn ? 'Daily F&B food waste in KG per category and per guest cover, compiled from the kitchen daily records and verified by the Head of Department.' : 'Sisa makanan (food waste) harian F&B dalam KG per kategori dan per cover tamu, disusun dari pencatatan harian dapur dan diverifikasi oleh Head of Department.' }}
                         @endif

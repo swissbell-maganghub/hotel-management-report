@@ -22,6 +22,7 @@
         'audit' => 'Audit Trail',
         'chatbot' => $isEn ? 'AI Chatbot' : 'Chatbot AI',
         'wastage' => 'Wastage Report', // [WASTAGE-REPORT] Menu Wastage Report (English)
+        'receiving' => 'Receiving Analysis', // [RECEIVING-ANALYSIS] Modul Finance
     ];
     $tabLabels = array_intersect_key($allTabLabels, array_flip($allowedTabs));
 
@@ -52,6 +53,12 @@
         'canReviewWastage' => $canReviewWastage ?? false, // [WASTAGE-REPORT]
         'canModifyWastage' => $canModifyWastage ?? false, // [WASTAGE-REPORT]
         'wastageRecords' => $wastageRecordsPayload ?? [],
+        // [RECEIVING-ANALYSIS] Finance only
+        'receivingBatches' => $receivingBatchSummaries ?? [],
+        'receivingDocuments' => $receivingDocumentsPayload ?? [],
+        'canModifyReceiving' => $canModifyReceiving ?? false,
+        'canReviewReceiving' => $canReviewReceiving ?? false,
+        'canApproveReceiving' => $canApproveReceiving ?? false,
         'managedUsers' => $managedUsers,
         'auditLogs' => $auditLogs,
         'backupFiles' => $backupFiles ?? [],
@@ -95,13 +102,31 @@
                 </div>
 
                 @php
-                    // Modul milik departemen tampil sebagai submenu di bawah departemennya, bukan menu sendiri:
-                    // POMEC Control di Engineering, Wastage Report di F&B.
+                    // Modul milik departemen tampil sebagai submenu di bawah departemennya, bukan menu sendiri.
+                    // `replaces_reports` = klik baris departemen langsung membuka modul (ENG, FNB).
+                    // Finance tetap membuka halaman laporan FIN-RECON; Receiving hanya lewat submenu.
                     $deptModules = collect([
-                        'ENG' => ['tab' => 'pomec', 'label' => 'POMEC Control'],
-                        'FNB' => ['tab' => 'wastage', 'label' => 'Wastage Report'],
-                    ])->filter(fn ($m) => in_array($m['tab'], $allowedTabs, true));
-                    $moduleTabs = $deptModules->pluck('tab')->all();
+                        'ENG' => [
+                            'replaces_reports' => true,
+                            'items' => [['tab' => 'pomec', 'label' => 'POMEC Control', 'icon' => 'bolt']],
+                        ],
+                        'FNB' => [
+                            'replaces_reports' => true,
+                            'items' => [['tab' => 'wastage', 'label' => 'Wastage Report', 'icon' => 'trash']],
+                        ],
+                        'FIN' => [
+                            'replaces_reports' => false,
+                            'items' => [['tab' => 'receiving', 'label' => 'Receiving Analysis', 'icon' => 'truck']],
+                        ],
+                    ])->map(fn ($module) => [
+                        'replaces_reports' => $module['replaces_reports'],
+                        'items' => array_values(array_filter(
+                            $module['items'],
+                            fn ($item) => in_array($item['tab'], $allowedTabs, true)
+                        )),
+                    ])->filter(fn ($module) => count($module['items']) > 0);
+
+                    $moduleTabs = $deptModules->flatMap(fn ($module) => array_column($module['items'], 'tab'))->all();
                     $onReportsArea = in_array($activeTab, ['reports', ...$moduleTabs], true);
                     $showReportsSubmenu = ($accessibleDepts ?? collect())->count() > 1
                         || ($accessibleDepts ?? collect())->contains(fn ($d) => $deptModules->has($d->code));
@@ -168,7 +193,9 @@
                                 @php
                                     $subCount = $reports->where('department_id', $subDept->id)->count();
                                     $module = $deptModules->get($subDept->code);
-                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code) || ($module && $activeTab === $module['tab']);
+                                    $moduleTabList = $module ? array_column($module['items'], 'tab') : [];
+                                    $isSubActive = ($activeTab === 'reports' && $currentSidebarDept === $subDept->code)
+                                        || in_array($activeTab, $moduleTabList, true);
                                     $subName = $subDept->localizedName($locale);
                                 @endphp
                                 <button type="button" data-sidebar-dept="{{ $subDept->code }}" onclick="selectReportDepartment('{{ $subDept->code }}')" title="{{ $subName }} ({{ $subCount }})"
@@ -177,19 +204,21 @@
                                     <span class="flex-1 min-w-0 truncate text-left">{{ $subName }}</span>
                                     <span data-sidebar-dept-count="{{ $subDept->code }}" class="{{ $sidebarCountBase }} {{ $isSubActive ? 'bg-navy text-white' : 'bg-white border border-slate-200 text-slate-600' }}">{{ $subCount }}</span>
                                 </button>
-                                @if ($module)
-                                    @php $isModActive = $activeTab === $module['tab']; @endphp
-                                    <button type="button" data-sidebar-module="{{ $module['tab'] }}" onclick="openDeptModule('{{ $module['tab'] }}')" title="{{ $module['label'] }}"
+                                @foreach ($module['items'] ?? [] as $moduleItem)
+                                    @php $isModActive = $activeTab === $moduleItem['tab']; @endphp
+                                    <button type="button" data-sidebar-module="{{ $moduleItem['tab'] }}" onclick="openDeptModule('{{ $moduleItem['tab'] }}')" title="{{ $moduleItem['label'] }}"
                                         class="sidebar-module-btn w-full flex items-center gap-2 ml-[1.375rem] pl-3 pr-1.5 py-1.5 border-l border-slate-200 rounded-r-lg text-[11px] leading-none transition cursor-pointer {{ $isModActive ? 'text-navy font-semibold bg-navy/5' : 'text-slate-500 font-medium hover:bg-slate-100/80 hover:text-navy' }}"
                                         style="width: calc(100% - 1.375rem)">
-                                        @if ($module['tab'] === 'pomec')
+                                        @if ($moduleItem['icon'] === 'bolt')
                                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                        @elseif ($moduleItem['icon'] === 'truck')
+                                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7h11v8H3zM14 10h4l3 3v2h-7zM7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z"/></svg>
                                         @else
                                             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                                         @endif
-                                        <span class="flex-1 min-w-0 truncate text-left">{{ $module['label'] }}</span>
+                                        <span class="flex-1 min-w-0 truncate text-left">{{ $moduleItem['label'] }}</span>
                                     </button>
-                                @endif
+                                @endforeach
                             @endforeach
                         </div>
                     @endif
@@ -363,7 +392,7 @@
             @php
                 // Ringkasan semua departemen: hanya kalau ada lebih dari satu departemen dan belum memilih salah satu.
                 $showOverview = ($accessibleDepts ?? collect())->count() > 1 && ($activeReportDept ?? '') === '';
-                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || ($activeTab === 'reports' && ! $showOverview)
+                $hideKpi = $activeTab === 'pomec' || $activeTab === 'wastage' || $activeTab === 'receiving' || ($activeTab === 'reports' && ! $showOverview)
                     || $activeTab === 'executive' || ($activeTab === 'dashboard' && ($user->isItAdmin() || $user->isGm())); // dashboard IT & executive punya ringkasan sendiri
             @endphp
             <section id="report-kpi-row" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 {{ $hideKpi ? 'hidden' : '' }}">
@@ -467,6 +496,13 @@
             @if ($canWastage)
                 <section id="tab-panel-wastage" class="workspace-panel {{ $activeTab === 'wastage' ? '' : 'hidden' }}">
                     @include('workspace.partials.tab-wastage')
+                </section>
+            @endif
+
+            {{-- [RECEIVING-ANALYSIS] Tab Panel Receiving Analysis (Finance) --}}
+            @if ($canReceiving)
+                <section id="tab-panel-receiving" class="workspace-panel {{ $activeTab === 'receiving' ? '' : 'hidden' }}">
+                    @include('workspace.partials.tab-receiving')
                 </section>
             @endif
         </main>

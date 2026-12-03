@@ -490,7 +490,7 @@ class WastageReportTest extends TestCase
     }
 
     // [WASTAGE-REPORT] Tampilan per peran seperti POMEC: staf input saja, HOD lengkap + hapus, GM hanya data final
-    public function test_wastage_role_views_staff_input_only_hod_full_gm_final_only(): void
+    public function test_wastage_role_views_staff_input_only_hod_full_gm_read_only_all_statuses(): void
     {
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
         $hodFnb = User::where('email', 'hod.fnb@swissbel.local')->firstOrFail();
@@ -530,7 +530,8 @@ class WastageReportTest extends TestCase
         $gmRes = $this->actingAs($gm)->get('/?tab=wastage')->assertOk();
         $gmRes->assertSee('data-read-only="1"', false);
         $gmRes->assertDontSee('id="wastage-manual-toggle"', false);
-        $this->assertSame(['2026-09-01'], $dates($gmRes));
+        // GM melihat data yang sama dengan HOD/IT Admin, hanya tanpa kontrol input.
+        $this->assertSame(['2026-09-01', '2026-10-01'], $dates($gmRes));
     }
 
     // [WASTAGE-REPORT] Verifikasi 2 grafik pembanding (Bulan & Tahun) di bawah grafik bulanan/tahunan dan di atas tabel Food Waste
@@ -766,7 +767,7 @@ class WastageReportTest extends TestCase
     }
 
     // [WASTAGE-REPORT] Verifikasi daftar Laporan Wastage bergaya POMEC (Semua/Draft/Menunggu HOD/Diperiksa/Dikembalikan/Disetujui) & alur verifikasi HOD
-    public function test_wastage_follows_staff_hod_gm_flow_with_revision_and_final_only_for_gm(): void
+    public function test_wastage_follows_staff_hod_gm_flow_with_revision_and_gm_sees_all_statuses(): void
     {
         Carbon::setTestNow('2026-11-30 10:00:00');
         try {
@@ -819,9 +820,9 @@ class WastageReportTest extends TestCase
             $this->assertSame(1, WastageRecord::whereDate('record_date', '2026-10-01')->count());
             $this->assertEquals(15.0, (float) WastageRecord::whereDate('record_date', '2026-10-01')->value('total_kg'));
 
-            // 5. Sebelum final, data ini tidak masuk analisis Wastage GM (laporannya tetap terlihat di antrean).
+            // 5. GM sudah melihat laporan ini sebelum final (sama seperti HOD/IT Admin), lengkap dengan statusnya.
             $gmSees = fn () => $this->actingAs($gm)->get('/?tab=wastage')->assertOk()->viewData('wastageReports')->contains('id', $newWastageId);
-            $this->assertFalse($gmSees());
+            $this->assertTrue($gmSees());
 
             // 6. HOD menyetujui -> menunggu GM -> GM menyetujui -> final.
             $this->actingAs($hodFnb)->postJson("/reports/{$reportId}/review", ['decision' => 'reviewed'])->assertOk();
@@ -1126,7 +1127,7 @@ class WastageReportTest extends TestCase
         }
     }
 
-    public function test_wastage_excel_export_month_and_year_with_final_only_for_gm(): void
+    public function test_wastage_excel_export_month_and_year_same_for_gm(): void
     {
         $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
@@ -1160,11 +1161,12 @@ class WastageReportTest extends TestCase
         $this->assertSame('TOTAL', $month->getCell('A6')->getValue());
         $this->assertSame('WST-202610-001-R', $month->getCell('P4')->getValue());
 
-        // Tahun berisi baris yang sama; GM hanya mendapat data final.
+        // Tahun berisi baris yang sama; GM mendapat data yang sama dengan IT Admin.
         $this->assertSame('2026-10-02', $sheet($this->actingAs($admin)->get('/wastage/export/excel?period=2026')->assertOk())->getCell('A5')->getValue());
         $gmSheet = $sheet($this->actingAs($gm)->get('/wastage/export/excel?period=2026-10')->assertOk());
         $this->assertSame('2026-10-01', $gmSheet->getCell('A4')->getValue());
-        $this->assertSame('TOTAL', $gmSheet->getCell('A5')->getValue());
+        $this->assertSame('2026-10-02', $gmSheet->getCell('A5')->getValue());
+        $this->assertSame('TOTAL', $gmSheet->getCell('A6')->getValue());
 
         $this->actingAs($admin)->get('/wastage/export/excel?period=oktober')->assertStatus(422);
     }

@@ -33,7 +33,7 @@
                             : 'Unggah file Excel atau tambah data manual, lalu kirim ke Head of Department. Cek di bawah tanggal yang belum diisi dan status laporan Anda.' }}</p>
                     @else
                         <p class="text-xs text-slate-500">{{ $pomecReadOnly
-                            ? ($isEn ? 'Electricity, water, LPG, and genset diesel consumption and cost. Only data approved by the Head of Department is shown.' : 'Konsumsi dan biaya listrik, air, gas LPG, serta solar genset. Hanya data yang sudah disetujui Head of Department yang ditampilkan.')
+                            ? ($isEn ? 'Electricity, water, LPG, and genset diesel consumption and cost. Reports not yet final are marked with their approval status.' : 'Konsumsi dan biaya listrik, air, gas LPG, serta solar genset. Laporan yang belum final ditandai dengan status persetujuannya.')
                             : ($isEn ? 'Electricity, water, LPG, and genset diesel consumption and cost, compiled from the Engineering daily records and verified by the Head of Department.' : 'Konsumsi dan biaya listrik, air, gas LPG, serta solar genset, disusun dari pencatatan harian Engineering dan diverifikasi oleh Head of Department.') }}</p>
                     @endif
                 </div>

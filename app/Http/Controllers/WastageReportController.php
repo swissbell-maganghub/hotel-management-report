@@ -145,7 +145,7 @@ class WastageReportController extends Controller
 
         AuditLog::record($user, 'wastage_report.export_excel', 'Wastage Report', "Ekspor Excel Food Waste periode {$period}.");
 
-        return $service->exportExcel($period, $this->finalOnly($user));
+        return $service->exportExcel($period);
     }
 
     private function committed(WastageReport $wastage, bool $draft, ?int $replacedId = null): JsonResponse
@@ -180,12 +180,6 @@ class WastageReportController extends Controller
         return $report;
     }
 
-    /** GM dan pengguna read-only hanya mendapat data laporan final, sama seperti di halaman. */
-    private function finalOnly(User $user): bool
-    {
-        return ! $user->canModifyWastage();
-    }
-
     /**
      * Download template Excel
      */
@@ -216,7 +210,6 @@ class WastageReportController extends Controller
 
         $records = WastageRecord::with('report.importer')
             ->whereBetween('record_date', [$startDate, $endDate])
-            ->when($this->finalOnly($user), fn ($q) => $q->whereHas('report', fn ($r) => $r->where('status', WastageReport::STATUS_APPROVED)))
             ->orderBy('record_date')
             ->orderBy('id')
             ->get();
@@ -268,7 +261,6 @@ class WastageReportController extends Controller
         abort_unless($user->canAccessWastage(), 403, 'Akses ekspor ditolak.');
 
         $record->loadMissing('report.importer');
-        abort_if($this->finalOnly($user) && $record->report?->status !== WastageReport::STATUS_APPROVED, 403, 'Data ini belum final.');
 
         $monthNames = [
             1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',

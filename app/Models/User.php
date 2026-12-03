@@ -294,6 +294,55 @@ class User extends Authenticatable
         return $engId ? $this->canReviewDepartment((int) $engId) : false;
     }
 
+    // [RECEIVING-ANALYSIS] Receiving hanya milik Finance; GM melihat & menyetujui, IT Admin mengatur.
+    // F&B dan departemen lain tidak mendapat akses, walau barangnya dipakai F&B.
+    public static function financeDepartmentId(): ?int
+    {
+        return Department::where('code', 'FIN')->value('id');
+    }
+
+    public function canAccessReceiving(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        $finId = self::financeDepartmentId();
+
+        return $finId ? $this->canViewDepartment((int) $finId) : false;
+    }
+
+    public function canModifyReceiving(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        if ($this->isGm()) {
+            return false;
+        }
+
+        $finId = self::financeDepartmentId();
+
+        return $finId ? $this->canInputDepartment((int) $finId) : false;
+    }
+
+    public function canReviewReceiving(): bool
+    {
+        if ($this->isItAdmin()) {
+            return true;
+        }
+
+        $finId = self::financeDepartmentId();
+
+        return $finId ? $this->canReviewDepartment((int) $finId) : false;
+    }
+
+    public function canApproveReceiving(): bool
+    {
+        return $this->canApproveAsGm();
+    }
+
     public function roleLabel(string $locale = 'id'): string
     {
         return match ($this->role) {

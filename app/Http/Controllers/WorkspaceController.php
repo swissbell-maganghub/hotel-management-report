@@ -9,6 +9,10 @@ use App\Models\Department;
 use App\Models\DepartmentReport;
 use App\Models\PomecImport;
 use App\Models\PomecRecord;
+use App\Models\ReceivingAllocation; // [RECEIVING-ANALYSIS]
+use App\Models\ReceivingBatch; // [RECEIVING-ANALYSIS]
+use App\Models\ReceivingDocument; // [RECEIVING-ANALYSIS]
+use App\Models\ReceivingItem; // [RECEIVING-ANALYSIS]
 use App\Models\ReportHistory;
 use App\Models\ReportTemplate;
 use App\Models\TopologyComponent;
@@ -64,20 +68,18 @@ class WorkspaceController extends Controller
 
         // POMEC Data (scoped)
         $canPomec = $user->canAccessPomec();
-        // Alur POMEC: staf menginput, HOD menyetujui, GM (read-only) hanya melihat yang sudah disetujui.
+        // Alur POMEC: staf menginput, HOD menyetujui. GM melihat data yang sama dengan IT Admin (semua status),
+        // hanya tanpa kontrol input/hapus.
         $pomecReadOnly = $canPomec && ! $user->canModifyPomec();
         $pomecInputOnly = $user->canModifyPomec() && ! $user->canDeletePomec();
-        // GM (read-only di POMEC) hanya melihat data final.
-        $reviewed = fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED);
         $pomecImports = $canPomec
             // Hanya nama pengunggah: data akun lain (email, IP login) tidak boleh ikut ke halaman.
             ? PomecImport::with('uploader:id,name')
-                ->when($pomecReadOnly, fn ($q) => $q->whereHas('report', $reviewed))
                 ->latest('committed_at')->get()
             : collect();
         // Bulan harus utuh karena total per bulan dihitung di browser.
         // ponytail: 13 bulan terakhir (~3.000 baris); ringkas di server kalau datanya membengkak.
-        $pomecQuery = fn () => PomecRecord::query()->when($pomecReadOnly, fn ($q) => $q->whereHas('import.report', $reviewed));
+        $pomecQuery = fn () => PomecRecord::query();
         $latestPomecDate = $canPomec ? $pomecQuery()->max('reading_date') : null;
         $pomecRecords = $latestPomecDate
             ? $pomecQuery()->whereDate('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
@@ -90,12 +92,11 @@ class WorkspaceController extends Controller
         $canWastage = $user->canAccessWastage();
         $canModifyWastage = $user->canModifyWastage();
         $canReviewWastage = $user->canReviewWastage();
-        // Sama seperti POMEC: GM (read-only) hanya data final; staf input tanpa hak hapus melihat halaman input saja.
+        // Sama seperti POMEC: GM (read-only) melihat semua status tanpa kontrol input; staf input tanpa hak hapus melihat halaman input saja.
         $wastageReadOnly = $canWastage && ! $canModifyWastage;
         $wastageInputOnly = $canModifyWastage && ! $user->canDeleteWastage();
         $wastageReports = $canWastage
             ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,wastage_report_id', 'records'])
-                ->when($wastageReadOnly, fn ($q) => $q->where('status', WastageReport::STATUS_APPROVED))
                 ->latest('period_month')->latest('id')->get()
             : collect();
         $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
@@ -326,6 +327,39 @@ class WorkspaceController extends Controller
             ? $diagnosticsService->collect($locale === 'en')
             : null;
 
+        // [RECEIVING-ANALYSIS] START: Finance saja (plus GM read-only & IT Admin).
+        // Hanya 13 bulan terakhir yang dikirim ke browser; tren jangka panjang diagregasi di service.
+        $canReceiving = $user->canAccessReceiving();
+        $canModifyReceiving = $user->canModifyReceiving();
+        $canReviewReceiving = $user->canReviewReceiving();
+        $canApproveReceiving = $user->canApproveReceiving();
+        $latestReceivingDate = $canReceiving ? ReceivingDocument::max('doc_date') : null;
+        $receivingCutoff = $latestReceivingDate
+            ? Carbon::parse($latestReceivingDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString()
+            : null;
+        $receivingBatches = $canReceiving
+            ? ReceivingBatch::with(['reviewer:id,name', 'approver:id,name'])
+                ->when($receivingCutoff, fn ($q) => $q->where('period_month', '>=', substr($receivingCutoff, 0, 7)))
+                ->latest('period_month')->latest('id')->get()
+            : collect();
+        $receivingBatchSummaries = $receivingBatches
+            ->map(fn (ReceivingBatch $batch): array => $batch->toSummaryArray())
+            ->values()->all();
+        $receivingDocumentsPayload = $canReceiving
+            ? ReceivingDocument::with(['items', 'allocations'])
+                ->whereIn('receiving_batch_id', $receivingBatches->pluck('id'))
+                ->when($receivingCutoff, fn ($q) => $q->whereDate('doc_date', '>=', $receivingCutoff))
+                ->orderBy('doc_date')->orderBy('doc_serial')
+                ->get()
+                ->map(fn (ReceivingDocument $doc): array => [
+                    ...$doc->toArrayPayload(),
+                    'receiving_batch_id' => $doc->receiving_batch_id,
+                    'items' => $doc->items->map(fn (ReceivingItem $item): array => $item->toArrayPayload())->all(),
+                    'allocations' => $doc->allocations->map(fn (ReceivingAllocation $allocation): array => $allocation->toArrayPayload())->all(),
+                ])->all()
+            : [];
+        // [RECEIVING-ANALYSIS] END
+
         // Available tabs based on RBAC
         $allowedTabs = ['dashboard'];
         if ($user->isItAdmin()) {
@@ -349,6 +383,11 @@ class WorkspaceController extends Controller
             $allowedTabs[] = 'wastage';
         }
 
+        // [RECEIVING-ANALYSIS] Modul Finance: hanya muncul untuk Finance, GM, dan IT Admin.
+        if ($canReceiving) {
+            $allowedTabs[] = 'receiving';
+        }
+
         $activeTab = $request->query('tab', 'dashboard');
         if (! in_array($activeTab, $allowedTabs, true)) {
             $activeTab = 'dashboard';
@@ -361,6 +400,8 @@ class WorkspaceController extends Controller
         )->values();
         $requestedDept = strtoupper(trim((string) $request->query('dept', '')));
         // Departemen yang melapor lewat modul: halaman departemennya adalah halaman modul (pola POMEC).
+        // Finance sengaja tidak masuk daftar ini: baris Finance tetap membuka laporan FIN-RECON,
+        // Receiving Analysis hanya dibuka lewat submenu.
         $moduleTabs = array_filter(['ENG' => $canPomec ? 'pomec' : null, 'FNB' => $canWastage ? 'wastage' : null]);
         $onlyDept = $accessibleDepts->count() === 1 ? $accessibleDepts->first()->code : null;
         $moduleDept = $requestedDept !== '' ? $requestedDept : $onlyDept;
@@ -425,6 +466,14 @@ class WorkspaceController extends Controller
             'overallKgPerCover' => $overallKgPerCover,
             'wastageCharts' => $wastageCharts,
             // [WASTAGE-REPORT] END
+            // [RECEIVING-ANALYSIS] START
+            'canReceiving' => $canReceiving,
+            'canModifyReceiving' => $canModifyReceiving,
+            'canReviewReceiving' => $canReviewReceiving,
+            'canApproveReceiving' => $canApproveReceiving,
+            'receivingBatchSummaries' => $receivingBatchSummaries,
+            'receivingDocumentsPayload' => $receivingDocumentsPayload,
+            // [RECEIVING-ANALYSIS] END
             // Chatbot knowledge base + usage insights (IT Admin): the loop that makes the assistant better over time.
             'chatbotAdmin' => $user->canManageUsers() ? [
                 'knowledge' => ChatbotKnowledge::orderBy('type')->orderByDesc('priority')->orderBy('title')->get(),
