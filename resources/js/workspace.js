@@ -224,7 +224,7 @@ function initWorkspace() {
     let AUDIT_LOGS = boot.auditLogs || [];
     let BACKUP_FILES = boot.backupFiles || [];
 
-    let reportFilterState = { search: '', dept: boot.activeReportDept || '', period: '', date: '', status: 'all', list: false };
+    let reportFilterState = { search: '', dept: boot.activeReportDept || '', template: '', period: '', date: '', status: 'all', list: false };
     let historyActionFilter = '';
     let adminFilterState = { search: '', role: '', dept: '', status: 'all' };
     let auditModuleFilter = '';
@@ -530,17 +530,21 @@ function initWorkspace() {
     function refreshKpis() {
         const total = REPORTS_DATA.length;
         const pending = REPORTS_DATA.filter((r) => ['submitted', 'in_review'].includes(r.status)).length;
+        const awaitingGm = REPORTS_DATA.filter((r) => r.status === 'reviewed').length;
         const returned = REPORTS_DATA.filter((r) => r.status === 'returned').length;
+        const drafts = REPORTS_DATA.filter((r) => r.status === 'draft').length;
         const reviewed = REPORTS_DATA.filter((r) => r.status === 'approved').length;
 
         const elTotal = document.getElementById('kpi-total');
         const elPending = document.getElementById('kpi-pending');
         const elReturned = document.getElementById('kpi-returned');
+        const elDraft = document.getElementById('kpi-draft');
         const elBadge = document.getElementById('reports-tab-badge');
 
         if (elTotal) elTotal.textContent = total;
-        if (elPending) elPending.textContent = pending;
+        if (elPending) elPending.textContent = CURRENT_USER.role === 'staff' ? (pending + awaitingGm) : pending;
         if (elReturned) elReturned.textContent = returned;
+        if (elDraft) elDraft.textContent = drafts;
         if (elBadge) {
             const actionCount = REPORTS_DATA.filter(needsMyAction).length;
             elBadge.textContent = actionCount;
@@ -775,10 +779,11 @@ function initWorkspace() {
         const chevronEl = document.getElementById('sidebar-reports-chevron');
         const reportsNavBtn = document.querySelector('.workspace-tab-btn[data-tab="reports"]');
         if (submenuEl) {
+            const keepOpen = submenuEl.dataset.keepOpen === '1';
             const isCurrentlyOpen = !submenuEl.classList.contains('hidden');
             const openSubmenu = navKey === 'reports'
                 ? ((toggleSubmenu && alreadyOnTab) ? !isCurrentlyOpen : true)
-                : false;
+                : keepOpen;
             submenuEl.classList.toggle('hidden', !openSubmenu);
             chevronEl?.classList.toggle('rotate-180', openSubmenu);
             reportsNavBtn?.setAttribute('aria-expanded', openSubmenu ? 'true' : 'false');
@@ -869,6 +874,7 @@ function initWorkspace() {
         const q = reportFilterState.search.trim().toLowerCase();
         if (!ignoreStatus && reportFilterState.status !== 'all' && rpt.status !== reportFilterState.status) return false;
         if (reportFilterState.dept && rpt.department?.code !== reportFilterState.dept) return false;
+        if (reportFilterState.template && rpt.template?.code !== reportFilterState.template) return false;
         if (reportFilterState.period && rpt.period_type !== reportFilterState.period) return false;
         if (reportFilterState.date && formatWitaIsoDate(rpt.period_date) !== reportFilterState.date) return false;
         if (q) {
@@ -881,13 +887,15 @@ function initWorkspace() {
     // Ringkasan semua departemen tampil selama belum memilih departemen, memfilter, atau membuka daftar lengkap.
     function isReportsOverview() {
         const f = reportFilterState;
-        return (boot.accessibleDepts || []).length > 1 && !f.dept && !f.list && !f.search.trim() && !f.period && !f.date && f.status === 'all';
+        return (boot.accessibleDepts || []).length > 1 && !f.dept && !f.template && !f.list && !f.search.trim() && !f.period && !f.date && f.status === 'all';
     }
 
     function updateKpiRow() {
         const shown = (id) => document.getElementById(id)?.classList.contains('hidden') === false;
-        document.getElementById('report-kpi-row')?.classList.toggle('hidden', shown('tab-panel-pomec') || shown('tab-panel-wastage') || (shown('tab-panel-reports') && !isReportsOverview())
-            || [...document.querySelectorAll('[data-own-kpis]')].some((el) => !el.closest('.workspace-panel')?.classList.contains('hidden')));
+        // Hanya dashboard staf/HOD dan ringkasan semua departemen; halaman modul & IT punya ringkasan sendiri.
+        const show = (shown('tab-panel-dashboard') || (shown('tab-panel-reports') && isReportsOverview()))
+            && ![...document.querySelectorAll('[data-own-kpis]')].some((el) => !el.closest('.workspace-panel')?.classList.contains('hidden'));
+        document.getElementById('report-kpi-row')?.classList.toggle('hidden', !show);
     }
 
     // Satu kartu per departemen, lalu laporan yang masih menunggu.
@@ -987,7 +995,7 @@ function initWorkspace() {
 
         const countEl = document.getElementById('report-filter-count');
         if (countEl) countEl.textContent = `${filtered.length}/${REPORTS_DATA.length}`;
-        const hasActiveFilter = !!(q || reportFilterState.dept || reportFilterState.period || reportFilterState.date || reportFilterState.status !== 'all');
+        const hasActiveFilter = !!(q || reportFilterState.dept || reportFilterState.template || reportFilterState.period || reportFilterState.date || reportFilterState.status !== 'all');
         document.getElementById('report-reset-btn')?.classList.toggle('hidden', !hasActiveFilter);
 
         emptyOnboard?.classList.toggle('hidden', REPORTS_DATA.length > 0);
@@ -1185,6 +1193,22 @@ function initWorkspace() {
         const sel = document.getElementById('report-dept-filter');
         if (sel && sel.value !== activeDept) {
             sel.value = activeDept;
+        }
+        const tplSel = document.getElementById('report-template-filter');
+        if (tplSel) {
+            Array.from(tplSel.options).forEach((opt) => {
+                if (!opt.value) return;
+                const optDept = opt.dataset.dept || '';
+                const matchDept = !activeDept || !optDept || optDept === activeDept;
+                opt.hidden = !matchDept;
+            });
+            const selectedOpt = tplSel.selectedOptions?.[0];
+            if (selectedOpt && selectedOpt.hidden) {
+                reportFilterState.template = '';
+                tplSel.value = '';
+            } else if (tplSel.value !== (reportFilterState.template || '')) {
+                tplSel.value = reportFilterState.template || '';
+            }
         }
 
         const countsByDept = {};
@@ -1395,7 +1419,7 @@ function initWorkspace() {
         setText('ri-action-sub', `${toReview} ${IS_EN ? 'to review' : 'perlu direview'} • ${toFix} ${IS_EN ? 'to revise' : 'perlu diperbaiki'}`);
         setText('ri-avg-review', reviewDurations.length ? formatDurationHours(avgHours) : '-');
         setText('ri-avg-review-sub', reviewDurations.length
-            ? `${reviewDurations.length} ${IS_EN ? 'reviewed reports' : 'laporan disetujui'}`
+            ? `${reviewDurations.length} ${IS_EN ? `${(reviewDurations.length) === 1 ? 'reviewed report' : 'reviewed reports'}` : 'laporan disetujui'}`
             : (IS_EN ? 'no reviewed reports yet' : 'belum ada laporan disetujui'));
 
         // Skip heavy chart work while the charts section is collapsed.
@@ -1651,11 +1675,17 @@ function initWorkspace() {
         const body = document.getElementById('reports-insights-body');
         if (!toggle || !body) return;
         const KEY = 'sbwm_reports_insights_hidden';
+        const defaultHidden = CURRENT_USER.role === 'staff';
         const apply = (hidden) => {
             body.classList.toggle('hidden', hidden);
             toggle.textContent = hidden ? (IS_EN ? 'Show Charts' : 'Tampilkan Grafik') : (IS_EN ? 'Hide Charts' : 'Sembunyikan Grafik');
         };
-        try { apply(localStorage.getItem(KEY) === '1'); } catch { apply(false); }
+        try {
+            const saved = localStorage.getItem(KEY);
+            apply(saved === null ? defaultHidden : saved === '1');
+        } catch {
+            apply(defaultHidden);
+        }
         toggle.addEventListener('click', () => {
             const hidden = !body.classList.contains('hidden');
             apply(hidden);
@@ -1663,6 +1693,13 @@ function initWorkspace() {
             if (!hidden) renderReportsTable();
         });
     })();
+
+    document.getElementById('report-template-filter')?.addEventListener('change', (e) => {
+        reportFilterState.template = e.target.value;
+        reportFilterState.list = true;
+        renderReportsTable();
+        renderReportHistories();
+    });
 
     document.getElementById('report-search')?.addEventListener('input', (e) => {
         reportFilterState.search = e.target.value;
@@ -1733,17 +1770,19 @@ function initWorkspace() {
     };
 
     function clearReportFilters() {
-        reportFilterState = { search: '', dept: '', period: '', date: '', status: 'all', list: false };
+        reportFilterState = { search: '', dept: '', template: '', period: '', date: '', status: 'all', list: false };
         historyActionFilter = '';
         const s = document.getElementById('report-search');
         const ts = document.getElementById('topbar-quick-search');
         const d = document.getElementById('report-dept-filter');
+        const tpl = document.getElementById('report-template-filter');
         const p = document.getElementById('report-period-filter');
         const dt = document.getElementById('report-date-filter');
         const ha = document.getElementById('history-action-filter');
         if (s) s.value = '';
         if (ts) ts.value = '';
         if (d) d.value = '';
+        if (tpl) tpl.value = '';
         if (p) p.value = '';
         if (dt) dt.value = '';
         if (ha) ha.value = '';
@@ -2055,8 +2094,30 @@ function initWorkspace() {
         return String(val);
     }
     const isNumericCol = (c) => ['number', 'currency'].includes(c.type);
+    const shouldSumReportCol = (c) => c.sum === true || (c.sum !== false && ['subtotal', 'total_kg', 'covers', 'buffet', 'preparation', 'plate_waste', 'breakfast_cafe'].includes(c.key));
     const reportColLabel = (c) => escapeHtml(IS_EN ? (c.label_en || c.label) : c.label);
-    function reportTableHtml(rows, cols) {
+    function sumReportRows(rows, col) {
+        return rows.reduce((acc, r) => {
+            const v = Number(r[col.key]);
+            return Number.isFinite(v) ? acc + v : acc;
+        }, 0);
+    }
+    function reportTableHtml(rows, cols, { totalLabel = T.total, groupKey = null } = {}) {
+        const hasFooter = rows.length > 1 && cols.some(shouldSumReportCol);
+        const footHtml = hasFooter ? `
+            <tfoot class="bg-slate-50/90 border-t-2 border-slate-200 font-bold text-navy dark:bg-white/5 dark:border-white/10">
+                <tr>
+                    <td class="py-3 px-4"></td>
+                    ${cols.map((c, idx) => {
+                        if (idx === 0 && !shouldSumReportCol(c)) {
+                            return `<td class="py-3 px-4 text-xs uppercase tracking-wider text-slate-600">${escapeHtml(totalLabel)}</td>`;
+                        }
+                        if (!shouldSumReportCol(c)) return '<td class="py-3 px-4"></td>';
+                        return `<td class="py-3 px-4 text-right font-mono-num whitespace-nowrap">${escapeHtml(formatReportCell(c, sumReportRows(rows, c)))}</td>`;
+                    }).join('')}
+                </tr>
+            </tfoot>` : '';
+
         return `
             <div class="overflow-x-auto border border-slate-200 rounded-2xl">
                 <table class="w-full ${cols.length > 4 ? 'min-w-[640px]' : ''} text-left border-collapse text-xs">
@@ -2070,15 +2131,23 @@ function initWorkspace() {
                         ${rows.map((r, idx) => `
                             <tr class="hover:bg-slate-50/60">
                                 <td class="py-3 px-4 font-mono-num text-slate-400">${idx + 1}</td>
-                                ${cols.map((c) => `<td class="py-3 px-4 ${isNumericCol(c) ? 'text-right font-mono-num font-medium whitespace-nowrap' : ''}">${escapeHtml(formatReportCell(c, r[c.key]))}</td>`).join('')}
+                                ${cols.map((c) => {
+                                    const formatted = escapeHtml(formatReportCell(c, r[c.key]));
+                                    const isTank = groupKey && c.key === groupKey && /tangki/i.test(String(r[c.key] || ''));
+                                    const cellHtml = (groupKey && c.key === groupKey)
+                                        ? `<span class="inline-flex items-center gap-2 font-semibold text-navy"><span class="w-2 h-2 rounded-full shrink-0 ${isTank ? 'bg-amber-500' : 'bg-teal'}" aria-hidden="true"></span>${formatted}</span>`
+                                        : formatted;
+                                    return `<td class="py-3 px-4 ${isNumericCol(c) ? 'text-right font-mono-num font-medium whitespace-nowrap' : ''}">${cellHtml}</td>`;
+                                }).join('')}
                             </tr>
                         `).join('')}
                     </tbody>
+                    ${footHtml}
                 </table>
             </div>`;
     }
 
-    // Laporan berisi banyak tanggal (POMEC, Wastage, Receiving): ringkasan bulan + detail satu hari yang dipilih.
+    // Laporan berisi banyak tanggal (POMEC, Wastage, Receiving): ringkasan per meter/sumber + filter tab + toggle per tanggal vs tabel penuh.
     // focusDate (YYYY-MM-DD) dari klik grafik/filter tanggal; default hari terakhir. Persetujuan tetap untuk seluruh laporan.
     window.openReportDetail = function (reportId, focusDate = null) {
         const rpt = REPORTS_DATA.find((r) => r.id === reportId);
@@ -2091,17 +2160,49 @@ function initWorkspace() {
         const allRows = rpt.rows_data || [];
         const dateCol = cols.find((c) => c.type === 'date');
         const dateOf = (r) => String(r[dateCol.key] || '').slice(0, 10);
-        const dates = dateCol ? [...new Set(allRows.map(dateOf).filter(Boolean))].sort().reverse() : [];
-        const daily = dates.length > 0;
-        const selectedDate = dates.includes(focusDate) ? focusDate : dates[0];
+        const allDates = dateCol ? [...new Set(allRows.map(dateOf).filter(Boolean))].sort().reverse() : [];
+        const daily = allDates.length > 0;
         const deptName = IS_EN ? (rpt.department?.name_en || rpt.department?.name) : rpt.department?.name;
 
+        // Deteksi kolom sumber/entitas berulang per tanggal (mis. PDAM Gedung / PDAM Laundry / Air Tangki pada POMEC Air, PLN pada Listrik, Supplier pada Receiving).
+        const groupCol = daily ? cols.find((c) => ['meter_name', 'supplier', 'channel', 'outlet'].includes(c.key)) : null;
+        const groupValues = groupCol
+            ? [...new Set(allRows.map((r) => String(r[groupCol.key] || '').trim()).filter(Boolean))]
+            : [];
+        const hasMultiGroups = groupValues.length > 1;
+        const primaryMetricCols = cols.filter(shouldSumReportCol).slice(-2);
+
+        const rowsForGroup = (grp) => (!grp || !groupCol)
+            ? allRows
+            : allRows.filter((r) => String(r[groupCol.key] || '').trim() === grp);
+
+        const activeDatesForGroup = (grp) => {
+            const subset = rowsForGroup(grp).filter((r) => {
+                if (!grp) return true;
+                // Untuk meter khusus seperti Air Tangki, sorot hanya tanggal yang benar-benar ada nilai > 0 (jika semua barisnya bernilai numerik).
+                const numCols = cols.filter(shouldSumReportCol);
+                if (!numCols.length) return true;
+                return numCols.some((c) => Number(r[c.key] || 0) > 0);
+            });
+            const list = [...new Set((subset.length ? subset : rowsForGroup(grp)).map(dateOf).filter(Boolean))].sort().reverse();
+            return list.length ? list : allDates;
+        };
+
         const dayCols = cols.filter((c) => c !== dateCol);
-        const dayHtml = (date) => {
-            const rows = allRows.filter((r) => dateOf(r) === date);
-            if (rows.length !== 1) return reportTableHtml(rows, dayCols);
+        const dayHtml = (date, grp) => {
+            const subsetCols = grp && groupCol ? dayCols.filter((c) => c !== groupCol) : dayCols;
+            const rows = rowsForGroup(grp).filter((r) => dateOf(r) === date);
+            if (!rows.length) {
+                return `<div class="p-6 rounded-2xl border border-dashed border-slate-200 text-center text-xs text-slate-400">${IS_EN ? 'No entries recorded for this selection on this date.' : 'Tidak ada pencatatan untuk sumber terpilih pada tanggal ini.'}</div>`;
+            }
+            if (rows.length !== 1) {
+                return reportTableHtml(rows, subsetCols, {
+                    totalLabel: IS_EN ? 'Daily Total' : 'Total Hari Ini',
+                    groupKey: grp ? null : groupCol?.key,
+                });
+            }
             return `<dl class="grid grid-cols-2 lg:grid-cols-3 gap-2">
-                ${dayCols.map((c) => `
+                ${subsetCols.map((c) => `
                     <div class="px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200/80">
                         <dt class="text-[11px] text-slate-500">${reportColLabel(c)}</dt>
                         <dd class="mt-0.5 text-sm font-semibold text-navy ${isNumericCol(c) ? 'font-mono-num' : ''}">${escapeHtml(formatReportCell(c, rows[0][c.key]) || '-')}</dd>
@@ -2109,15 +2210,68 @@ function initWorkspace() {
             </dl>`;
         };
 
-        // Pemilih tanggal: kalender bulan kecil. Hanya hari yang punya data bisa diklik; ‹ › melompat ke hari data terdekat.
+        const fullPeriodHtml = (grp) => {
+            const subsetCols = grp && groupCol ? cols.filter((c) => c !== groupCol) : cols;
+            const rows = [...rowsForGroup(grp)].sort((a, b) => dateOf(a).localeCompare(dateOf(b)));
+            return reportTableHtml(rows, subsetCols, {
+                totalLabel: IS_EN ? 'Period Total' : 'Total Periode',
+                groupKey: grp ? null : groupCol?.key,
+            });
+        };
+
+        // Rekapitulasi 1 bulan per meter/sumber sekaligus tombol filter interaktif agar tidak tercampur.
+        const groupRecapHtml = (currentGrp) => {
+            if (!hasMultiGroups) return '';
+            if (groupValues.length > 6) {
+                return `<div class="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                    <label for="detail-group-select" class="font-semibold text-slate-600">${reportColLabel(groupCol)}:</label>
+                    <select id="detail-group-select" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-navy text-xs">
+                        <option value="">${IS_EN ? `All (${groupValues.length})` : `Semua (${groupValues.length})`}</option>
+                        ${groupValues.map((v) => `<option value="${escapeHtml(v)}" ${v === currentGrp ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('')}
+                    </select>
+                </div>`;
+            }
+
+            const items = ['', ...groupValues];
+            const gridColsCls = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-4' }[Math.min(4, items.length)] || 'sm:grid-cols-4';
+            return `<div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">${IS_EN ? `Breakdown & Filter by ${groupCol.label_en || groupCol.label}` : `Rekap Periode & Filter per ${groupCol.label}`}</span>
+                    <span class="text-[11px] text-slate-400">${IS_EN ? 'Click a source to isolate its figures & active dates' : 'Klik salah satu sumber untuk memisahkan angka & tanggal aktifnya'}</span>
+                </div>
+                <div class="grid grid-cols-2 ${gridColsCls} gap-2.5">
+                    ${items.map((grp) => {
+                        const active = grp === currentGrp;
+                        const subset = rowsForGroup(grp);
+                        const daysActive = activeDatesForGroup(grp).length;
+                        const isTank = /tangki/i.test(grp);
+                        const title = grp ? escapeHtml(grp) : (IS_EN ? `Combined (${groupValues.length})` : `Gabungan (${groupValues.length} Sumber)`);
+                        const metrics = primaryMetricCols.map((mc) => `<div class="font-mono-num ${mc.type === 'currency' ? 'text-[11px] text-slate-500' : 'text-sm font-extrabold text-navy'}">${escapeHtml(formatReportCell(mc, sumReportRows(subset, mc)))}</div>`).join('');
+                        return `<button type="button" data-detail-group="${escapeHtml(grp)}" aria-pressed="${active}"
+                            class="text-left p-3 rounded-xl border transition cursor-pointer ${active ? 'bg-navy/5 border-navy ring-1 ring-navy/30 shadow-2xs' : 'bg-white border-slate-200/80 hover:border-teal/60 hover:bg-slate-50/60'}">
+                            <div class="flex items-center justify-between gap-1.5">
+                                <span class="inline-flex items-center gap-1.5 text-xs font-bold text-navy truncate">
+                                    <span class="w-2 h-2 rounded-full shrink-0 ${!grp ? 'bg-navy' : (isTank ? 'bg-amber-500' : 'bg-teal')}" aria-hidden="true"></span>
+                                    <span class="truncate">${title}</span>
+                                </span>
+                                <span class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">${daysActive} ${IS_EN ? 'd' : 'hr'}</span>
+                            </div>
+                            <div class="mt-1.5 space-y-0.5">${metrics}</div>
+                        </button>`;
+                    }).join('')}
+                </div>
+            </div>`;
+        };
+
+        // Pemilih tanggal: kalender bulan kecil. Hanya hari yang punya data (sesuai filter meter) bisa diklik.
         const weekdays = IS_EN ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
-        const calendarHtml = (current) => [...new Set(dates.map((d) => d.slice(0, 7)))].sort().map((month) => {
+        const calendarHtml = (current, validDates) => [...new Set(allDates.map((d) => d.slice(0, 7)))].sort().map((month) => {
             const [y, m] = month.split('-').map(Number);
             const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
             const days = new Date(y, m, 0).getDate();
             const cells = Array.from({ length: offset }, () => '<span></span>').concat(Array.from({ length: days }, (_, i) => {
                 const iso = `${month}-${String(i + 1).padStart(2, '0')}`;
-                if (!dates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-[11px] text-slate-300 dark:text-slate-600">${i + 1}</span>`;
+                if (!validDates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-[11px] text-slate-300 dark:text-slate-600">${i + 1}</span>`;
                 const on = iso === current;
                 return `<button type="button" data-day="${iso}" aria-pressed="${on}" aria-label="${escapeHtml(formatWitaDateLabel(iso, IS_EN))}"
                     class="h-8 rounded-lg text-[11px] font-mono-num font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white shadow-sm' : 'bg-cyan-50 text-navy hover:bg-cyan-100 dark:bg-white/5 dark:hover:bg-white/10'}">${i + 1}</button>`;
@@ -2135,22 +2289,34 @@ function initWorkspace() {
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${path}"/></svg></button>`;
 
         const tableHtml = daily ? `
-            <section id="detail-day-section" class="space-y-3" aria-labelledby="detail-day-title">
-                <div class="flex flex-wrap items-center justify-between gap-2">
+            <section id="detail-day-section" class="space-y-4" aria-labelledby="detail-day-title">
+                <div id="detail-group-recap"></div>
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div>
                         <h4 id="detail-day-title" class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'Daily detail' : 'Detail harian'}</h4>
-                        <p class="text-[11px] text-slate-500">${dates.length} ${IS_EN ? `day${dates.length > 1 ? 's' : ''} recorded in this report` : 'hari tercatat di laporan ini'}</p>
+                        <p id="detail-day-subtitle" class="text-[11px] text-slate-500"></p>
                     </div>
-                    <div class="flex items-center gap-2">
-                        ${stepBtn('older', IS_EN ? 'Previous recorded day' : 'Hari tercatat sebelumnya', 'M15 19l-7-7 7-7')}
-                        <span id="detail-day-label" aria-live="polite" class="min-w-[7.5rem] text-center text-sm font-heading font-bold text-navy"></span>
-                        ${stepBtn('newer', IS_EN ? 'Next recorded day' : 'Hari tercatat berikutnya', 'M9 5l7 7-7 7')}
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <div role="group" aria-label="${IS_EN ? 'Detail view mode' : 'Mode tampilan detail'}" class="inline-flex gap-1 p-1 rounded-xl bg-slate-100">
+                            <button type="button" data-detail-mode="day" aria-pressed="true" class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-navy shadow-2xs">
+                                ${IS_EN ? 'By Date' : 'Per Tanggal'}
+                            </button>
+                            <button type="button" data-detail-mode="all" aria-pressed="false" class="px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-500 hover:text-navy">
+                                ${IS_EN ? 'Full Table' : 'Tabel Lengkap'}
+                            </button>
+                        </div>
+                        <div id="detail-day-stepper" class="flex items-center gap-2">
+                            ${stepBtn('older', IS_EN ? 'Previous recorded day' : 'Hari tercatat sebelumnya', 'M15 19l-7-7 7-7')}
+                            <span id="detail-day-label" aria-live="polite" class="min-w-[7.5rem] text-center text-sm font-heading font-bold text-navy"></span>
+                            ${stepBtn('newer', IS_EN ? 'Next recorded day' : 'Hari tercatat berikutnya', 'M9 5l7 7-7 7')}
+                        </div>
                     </div>
                 </div>
-                <div class="grid gap-4 md:grid-cols-[15rem_1fr] items-start">
+                <div id="detail-day-grid" class="grid gap-4 md:grid-cols-[15rem_1fr] items-start">
                     <div id="detail-cal" class="p-3 rounded-xl border border-slate-200/80 space-y-3"></div>
                     <div id="detail-day"></div>
                 </div>
+                <div id="detail-full-table" class="hidden"></div>
             </section>` : reportTableHtml(allRows, cols);
         // Laporan bulanan: catatan ringkasan menjadi "Ringkasan bulan" di atas detail harian.
         const summaryHtml = rpt.summary_notes
@@ -2404,25 +2570,92 @@ function initWorkspace() {
             </section>
         `;
 
-        // Ganti tanggal hanya merender ulang kalender dan detail harian, jadi catatan HOD/GM yang sedang diketik tetap ada.
-        const showDay = (date) => {
-            document.getElementById('detail-day').innerHTML = dayHtml(date);
-            document.getElementById('detail-cal').innerHTML = calendarHtml(date);
-            document.getElementById('detail-day-label').textContent = formatWitaDateLabel(date, IS_EN);
-            const idx = dates.indexOf(date);
-            document.querySelector('[data-day-step="older"]').disabled = idx >= dates.length - 1;
-            document.querySelector('[data-day-step="newer"]').disabled = idx <= 0;
-            dayShown = date;
+        // Ganti tanggal / filter meter / mode tampilan hanya merender ulang bagian data, jadi catatan HOD/GM yang sedang diketik tetap aman.
+        let selectedGroup = '';
+        let detailMode = 'day';
+        let dayShown = allDates.includes(focusDate) ? focusDate : allDates[0];
+
+        const refreshDetailSection = () => {
+            const validDates = activeDatesForGroup(selectedGroup);
+            if (!validDates.includes(dayShown)) dayShown = validDates[0] || allDates[0];
+
+            const recapEl = document.getElementById('detail-group-recap');
+            if (recapEl) recapEl.innerHTML = groupRecapHtml(selectedGroup);
+
+            const titleEl = document.getElementById('detail-day-title');
+            if (titleEl) {
+                titleEl.textContent = detailMode === 'all'
+                    ? (IS_EN ? 'Full Period Table' : 'Tabel Lengkap Periode')
+                    : (IS_EN ? 'Daily detail' : 'Detail harian');
+            }
+            const subEl = document.getElementById('detail-day-subtitle');
+            if (subEl) {
+                const scopeNote = selectedGroup ? ` · ${selectedGroup}` : (hasMultiGroups ? ` · ${IS_EN ? `${groupValues.length} sources` : `${groupValues.length} sumber`}` : '');
+                subEl.textContent = `${validDates.length} ${IS_EN ? `day${validDates.length > 1 ? 's' : ''} recorded` : 'hari tercatat'}${scopeNote}`;
+            }
+
+            document.querySelectorAll('[data-detail-mode]').forEach((btn) => {
+                const on = btn.dataset.detailMode === detailMode;
+                btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                btn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ' +
+                    (on ? 'bg-white text-navy shadow-2xs dark:bg-[#2C374B] dark:text-white' : 'text-slate-500 hover:text-navy');
+            });
+
+            const isDayMode = detailMode === 'day';
+            document.getElementById('detail-day-stepper')?.classList.toggle('hidden', !isDayMode);
+            document.getElementById('detail-day-grid')?.classList.toggle('hidden', !isDayMode);
+            const fullEl = document.getElementById('detail-full-table');
+            if (fullEl) {
+                fullEl.classList.toggle('hidden', isDayMode);
+                if (!isDayMode) fullEl.innerHTML = fullPeriodHtml(selectedGroup);
+            }
+
+            if (isDayMode && dayShown) {
+                document.getElementById('detail-day').innerHTML = dayHtml(dayShown, selectedGroup);
+                document.getElementById('detail-cal').innerHTML = calendarHtml(dayShown, validDates);
+                document.getElementById('detail-day-label').textContent = formatWitaDateLabel(dayShown, IS_EN);
+                const idx = validDates.indexOf(dayShown);
+                const olderBtn = document.querySelector('[data-day-step="older"]');
+                const newerBtn = document.querySelector('[data-day-step="newer"]');
+                if (olderBtn) olderBtn.disabled = idx >= validDates.length - 1;
+                if (newerBtn) newerBtn.disabled = idx <= 0;
+            }
         };
-        let dayShown = selectedDate;
+
         if (daily) {
-            showDay(selectedDate);
-            document.getElementById('detail-day-section').addEventListener('click', (e) => {
+            refreshDetailSection();
+            const secEl = document.getElementById('detail-day-section');
+            secEl.addEventListener('click', (e) => {
+                const grpBtn = e.target.closest('[data-detail-group]');
+                if (grpBtn) {
+                    selectedGroup = grpBtn.dataset.detailGroup || '';
+                    return refreshDetailSection();
+                }
+                const modeBtn = e.target.closest('[data-detail-mode]');
+                if (modeBtn) {
+                    detailMode = modeBtn.dataset.detailMode;
+                    return refreshDetailSection();
+                }
                 const day = e.target.closest('[data-day]');
-                if (day) return showDay(day.dataset.day);
+                if (day) {
+                    dayShown = day.dataset.day;
+                    return refreshDetailSection();
+                }
                 const step = e.target.closest('[data-day-step]');
-                // dates terurut terbaru dulu: "older" = indeks berikutnya.
-                if (step) showDay(dates[dates.indexOf(dayShown) + (step.dataset.dayStep === 'older' ? 1 : -1)]);
+                if (step) {
+                    const validDates = activeDatesForGroup(selectedGroup);
+                    const next = validDates[validDates.indexOf(dayShown) + (step.dataset.dayStep === 'older' ? 1 : -1)];
+                    if (next) {
+                        dayShown = next;
+                        refreshDetailSection();
+                    }
+                }
+            });
+            secEl.addEventListener('change', (e) => {
+                if (e.target.id === 'detail-group-select') {
+                    selectedGroup = e.target.value || '';
+                    refreshDetailSection();
+                }
             });
         }
 
@@ -2459,6 +2692,11 @@ function initWorkspace() {
             if (decision === 'in_review') {
                 window.openReportDetail(reportId);
             } else {
+                document.querySelector(`[data-hod-queue-id="${reportId}"]`)?.remove();
+                const leftHod = document.querySelectorAll('[data-hod-queue-id]').length;
+                const hodCountEl = document.getElementById('hod-queue-count');
+                if (hodCountEl) hodCountEl.textContent = leftHod;
+                document.getElementById('hod-queue-empty')?.classList.toggle('hidden', leftHod > 0);
                 window.closeModal('modal-report-detail');
             }
         } catch {
@@ -2750,7 +2988,7 @@ function initWorkspace() {
             `${pomecQty(total)} ${unit}`,
             pomecType === 'electricity'
                 ? `${IS_EN ? 'Peak hours (WBP)' : 'Beban puncak (WBP)'} ${pomecQty(wbpShare)}%`
-                : `${days.length} ${IS_EN ? 'days recorded' : 'hari tercatat'}`,
+                : `${days.length} ${IS_EN ? `${(days.length) === 1 ? 'day' : 'days'} recorded` : 'hari tercatat'}`,
         ]];
 
         if (POMEC_TYPES[pomecType].cost) {
@@ -2764,7 +3002,7 @@ function initWorkspace() {
             ]);
         } else {
             const used = days.filter(([, v]) => v > 0).length;
-            items.push([IS_EN ? 'Days with usage' : 'Hari ada pemakaian', `${used} ${IS_EN ? 'days' : 'hari'}`, `${days.length - used} ${IS_EN ? 'days with none' : 'hari tanpa pemakaian'}`]);
+            items.push([IS_EN ? 'Days with usage' : 'Hari ada pemakaian', `${used} ${IS_EN ? `${(used) === 1 ? 'day' : 'days'}` : 'hari'}`, `${days.length - used} ${IS_EN ? `${(days.length - used) === 1 ? 'day' : 'days'} with none` : 'hari tanpa pemakaian'}`]);
         }
 
         const trend = rows.length ? pomecTrend(rows, pomecType) : { text: '', tone: '' };
@@ -2935,7 +3173,7 @@ function initWorkspace() {
             ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
         ].map(([filter, label, tone, statuses]) => {
             const n = POMEC_IMPORTS.filter((imp) => statuses.includes(pomecReportOf(imp.id)?.status)).length;
-            return n ? `<button type="button" data-pomec-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+            return n ? `<button type="button" data-pomec-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? `${(n) === 1 ? 'report' : 'reports'}` : 'laporan'} ${label}</button>` : '';
         }).join('');
         // Hanya yang perlu ditindaklanjuti: utilitas yang tertinggal / belum ada datanya, dan antrean laporan.
         // Kalau semua lengkap dan tidak ada antrean, strip ini disembunyikan.
@@ -3629,7 +3867,7 @@ function initWorkspace() {
                                 lines.push(`${IS_EN ? 'Average' : 'Rata-rata'}: ${format(average)}`);
                             } else if (view !== 'day' && days) {
                                 // Per hari supaya minggu atau bulan yang belum penuh tetap bisa dibandingkan.
-                                lines.push(`${IS_EN ? 'Per day' : 'Per hari'}: ${format(total / days)} (${days} ${IS_EN ? 'days' : 'hari'})`);
+                                lines.push(`${IS_EN ? 'Per day' : 'Per hari'}: ${format(total / days)} (${days} ${IS_EN ? `${(days) === 1 ? 'day' : 'days'}` : 'hari'})`);
                             }
                             return lines;
                         },
@@ -3820,7 +4058,7 @@ function initWorkspace() {
         if (view !== 'day' && !simple && additive) marks = buckets.map(() => true);
         // Minggu dan bulan menampilkan jumlah hari di bawah labelnya.
         // highlight (Map key -> tanda): mis. bulan A/B di Perbandingan, ditulis di baris kedua label.
-        const labels = buckets.map((b) => (view === 'day' ? b.label : [b.label, `${b.days} ${IS_EN ? 'days' : 'hari'}${highlight?.has(b.key) ? ` · ${highlight.get(b.key)}` : ''}`]));
+        const labels = buckets.map((b) => (view === 'day' ? b.label : [b.label, `${b.days} ${IS_EN ? `${(b.days) === 1 ? 'day' : 'days'}` : 'hari'}${highlight?.has(b.key) ? ` · ${highlight.get(b.key)}` : ''}`]));
 
         // Selalu dibuat ulang: jenis dan jumlah dataset berubah antar tampilan.
         Chart.getChart(canvas)?.destroy();
@@ -4066,7 +4304,7 @@ function initWorkspace() {
             if (rows.length) {
                 sub = `${IS_EN ? 'Avg' : 'Rata-rata'} ${pomecQty(pomecDailyAverage(rows))} ${pomecUnit(type)}/${IS_EN ? 'day' : 'hari'}`;
                 // Jumlah hari hanya disebut kalau bulannya belum lengkap.
-                if (recorded < daysInMonth) sub += ` · ${recorded}/${daysInMonth} ${IS_EN ? 'days' : 'hari'}`;
+                if (recorded < daysInMonth) sub += ` · ${recorded}/${daysInMonth} ${IS_EN ? `${(daysInMonth) === 1 ? 'day' : 'days'}` : 'hari'}`;
                 if (rows.some((r) => r.cost !== null)) cost = `${IS_EN ? 'Cost' : 'Biaya'} ${pomecRupiah(pomecSum(rows, 'cost'))}`;
             }
             card.querySelector('[data-total]').textContent = pomecQty(pomecSum(rows, 'total_usage'));
@@ -6744,7 +6982,7 @@ function initWorkspace() {
         const months = wstMonths();
         if (!months.includes(wstMonth)) wstMonth = months[0] || '';
         const monthSelect = document.getElementById('wastage-month-filter');
-        renderMonthPicker(monthSelect, months, wstMonth, (m) => ` · ${wstOfMonth(m).length} ${IS_EN ? 'days' : 'hari'}`);
+        renderMonthPicker(monthSelect, months, wstMonth, (m) => ` · ${wstOfMonth(m).length} ${IS_EN ? `${(wstOfMonth(m).length) === 1 ? 'day' : 'days'}` : 'hari'}`);
 
         document.querySelectorAll('.wastage-tab').forEach((tab) => tab.setAttribute('aria-pressed', tab.dataset.wastageOpen === wstTab ? 'true' : 'false'));
         document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === wstView ? 'true' : 'false'));
@@ -6845,7 +7083,7 @@ function initWorkspace() {
 
         if (isAll) {
             document.getElementById('wastage-kpis').innerHTML = [
-                tile('white', `Total Wastage · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${days} ${IS_EN ? 'days recorded' : 'hari tercatat'} · ${pomecQty(covers)} cover`),
+                tile('white', `Total Wastage · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${days} ${IS_EN ? `${(days) === 1 ? 'day' : 'days'} recorded` : 'hari tercatat'} · ${pomecQty(covers)} cover`),
                 tile('emerald', IS_EN ? 'Waste per cover' : 'Sisa per cover', rows.length ? wstGram(kg, covers) : '-', `${IS_EN ? 'avg' : 'rata-rata'} ${wstKg(days ? kg / days : 0)}/${IS_EN ? 'day' : 'hari'}`),
                 action,
                 tile('cyan', IS_EN ? `Per cover vs ${pomecMonthName(prevMonth)}` : `Per cover vs ${pomecMonthName(prevMonth)}`, escapeHtml(change.text.replace(/ vs .*/, '') || '-'), IS_EN ? 'grams per guest cover' : 'gram per cover tamu'),
@@ -6994,10 +7232,10 @@ function initWorkspace() {
             ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
         ].map(([filter, label, tone, statuses]) => {
             const n = WASTAGE_REPORTS.filter((w) => statuses.includes(w.status)).length;
-            return n ? `<button type="button" data-wastage-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+            return n ? `<button type="button" data-wastage-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? `${(n) === 1 ? 'report' : 'reports'}` : 'laporan'} ${label}</button>` : '';
         }).join('');
         box.innerHTML = `<span>${IS_EN ? 'Latest daily record' : 'Data harian terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>`
-            + (behind ? `<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-semibold text-amber-700">${behind} ${IS_EN ? 'days behind' : 'hari tertinggal'}</span></span>` : '')
+            + (behind ? `<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true"></span><span class="font-semibold text-amber-700">${behind} ${IS_EN ? `${(behind) === 1 ? 'day' : 'days'} behind` : 'hari tertinggal'}</span></span>` : '')
             + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
     }
 
@@ -7027,7 +7265,7 @@ function initWorkspace() {
                     cell: (w) => {
                         if (!w.first_date) return escapeHtml(pomecMonthName(w.period_month));
                         const range = w.first_date === w.last_date ? formatWitaDateLabel(w.last_date, IS_EN) : `${Number(w.first_date.slice(8))}–${formatWitaDateLabel(w.last_date, IS_EN)}`;
-                        return `${escapeHtml(range)}<div class="text-[10px] text-slate-400">${w.days_count} ${IS_EN ? 'days' : 'hari'}</div>`;
+                        return `${escapeHtml(range)}<div class="text-[10px] text-slate-400">${w.days_count} ${IS_EN ? `${(w.days_count) === 1 ? 'day' : 'days'}` : 'hari'}</div>`;
                     },
                 },
                 {
@@ -7742,7 +7980,7 @@ function initWorkspace() {
             ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
         ].map(([filter, label, tone, statuses]) => {
             const n = RECEIVING_BATCHES.filter((b) => statuses.includes(b.status)).length;
-            return n ? `<button type="button" data-rcv-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+            return n ? `<button type="button" data-rcv-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? `${(n) === 1 ? 'report' : 'reports'}` : 'laporan'} ${label}</button>` : '';
         }).join('');
         box.innerHTML = `<span>${IS_EN ? 'Latest document' : 'Dokumen terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>`
             + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
@@ -8215,10 +8453,10 @@ function initWorkspace() {
         const signature = [rcvMonth, rcvStore, rcvCost, rcvSupplier, rcvSearch].join('|');
         const resetPage = signature !== rcvLastFilterSig;
         rcvLastFilterSig = signature;
-        rcvTables.documents.setData(docs, { resetPage });
-        rcvTables.items.setData(items, { resetPage });
-        rcvTables.suppliers.setData(suppliers, { resetPage });
-        rcvTables.allocations.setData(accounts, { resetPage });
+        rcvTables.documents?.setData(docs, { resetPage });
+        rcvTables.items?.setData(items, { resetPage });
+        rcvTables.suppliers?.setData(suppliers, { resetPage });
+        rcvTables.allocations?.setData(accounts, { resetPage });
     }
 
     function renderReceivingDetail() {
@@ -8293,14 +8531,17 @@ function initWorkspace() {
 
     function renderReceiving() {
         if (!receivingRoot) return;
+        const inputOnly = receivingRoot.dataset.inputOnly === '1';
         const months = rcvMonths();
         if (!months.includes(rcvMonth)) rcvMonth = months[0] || '';
-        renderReceivingFilters();
-        const docs = rcvDocs();
 
         renderReceivingFreshness();
-        renderReceivingKpis(docs);
         renderReceivingReports();
+        if (inputOnly) return;
+
+        renderReceivingFilters();
+        const docs = rcvDocs();
+        renderReceivingKpis(docs);
         renderReceivingExport();
         renderReceivingTables(docs);
         markReceivingSelection();

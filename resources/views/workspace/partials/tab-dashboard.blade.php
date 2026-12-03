@@ -323,6 +323,12 @@
             ['approved', ['approved'], 'Final', $isEn ? 'Stored' : 'Tersimpan', 'emerald', false],
         ];
         $returnedTotal = $countOf(['returned']);
+        $staffActionReports = $isStaff
+            ? $reports->whereIn('status', ['returned', 'draft'])->sortBy(fn ($r) => $r->status === 'returned' ? 0 : 1)->values()
+            : collect();
+        $hodQueue = ! $isStaff
+            ? $reports->whereIn('status', ['submitted', 'in_review'])->sortBy('submitted_at')->values()
+            : collect();
         $tone = [
             'slate' => ['bg-slate-50 border-slate-200', 'text-slate-700', 'ring-slate-400'],
             'amber' => ['bg-amber-50/70 border-amber-200', 'text-amber-700', 'ring-amber-400'],
@@ -330,12 +336,16 @@
             'emerald' => ['bg-emerald-50/70 border-emerald-200', 'text-emerald-700', 'ring-emerald-400'],
         ];
     @endphp
-    <!-- Operational Dashboard (HOD & Staff) -->
+    <!-- Operational Dashboard (Separated Focus: Staff vs HOD) -->
     <div class="space-y-5" data-dash-anim>
-        <!-- Header: peran dan tindakan utama -->
+        <!-- Header: peran dan tindakan utama sesuai fokus layer -->
         <section class="{{ $card }} px-6 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div class="space-y-1">
-                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">{{ $user->roleLabel($locale) }}</p>
+                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">
+                    {{ $isStaff
+                        ? ($isEn ? 'Staff Operational Workspace • Daily Input & Revisions' : 'Ruang Kerja Staf • Input Harian & Revisi')
+                        : ($isEn ? 'HOD Supervision Center • Team Review & Analytics' : 'Pusat Supervisi HOD • Verifikasi & Analitik Tim') }}
+                </p>
                 <h2 class="text-2xl font-heading font-extrabold text-navy">{{ $user->scopeLabel($locale) }}</h2>
                 <p class="text-sm text-slate-500">
                     Swiss-Belhotel Waterfront Makassar ·
@@ -348,26 +358,136 @@
                         + {{ $isEn ? 'Create Report' : 'Input Laporan' }}
                     </button>
                 @endif
-                @if (! ($canPomec && $pomecInputOnly) && ($wastageInputOnly ?? false))
-                    <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
-                        + {{ $isEn ? 'Input Data' : 'Input Data' }}
-                    </button>
-                @endif
                 @if ($canPomec && $pomecInputOnly)
                     <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
-                        + {{ $isEn ? 'Input Data' : 'Input Data' }}
+                        + {{ $isEn ? 'Input POMEC' : 'Input POMEC' }}
+                    </button>
+                @endif
+                @if (! ($canPomec && $pomecInputOnly) && ($wastageInputOnly ?? false))
+                    <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
+                        + {{ $isEn ? 'Input Wastage' : 'Input Wastage' }}
+                    </button>
+                @endif
+                @if ($receivingInputOnly ?? false)
+                    <button type="button" onclick="switchWorkspaceTab('receiving')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
+                        + {{ $isEn ? 'Import Receiving' : 'Input Receiving' }}
                     </button>
                 @endif
                 @if ($user->canReviewReports())
-                    <button type="button" onclick="openStatusList('submitted')" class="px-4 py-2 rounded-lg border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="openStatusList('submitted')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
                         {{ $isEn ? 'Review Queue' : 'Antrean Review' }} ({{ $pendingReviewCount }})
                     </button>
+                    @if ($canPomec)
+                        <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                            POMEC
+                        </button>
+                    @endif
+                    @if ($canWastage ?? false)
+                        <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                            Wastage
+                        </button>
+                    @endif
+                    @if ($canReceiving ?? false)
+                        <button type="button" onclick="switchWorkspaceTab('receiving')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                            Receiving
+                        </button>
+                    @endif
                 @endif
                 <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     {{ $isEn ? 'History' : 'Histori' }}
                 </button>
             </div>
         </section>
+
+        @if ($isStaff)
+            <!-- Fokus Utama Layer STAFF: Tugas Revisi (Returned) & Draft Belum Dikirim -->
+            <section id="staff-action-center" class="{{ $card }} {{ $returnedTotal > 0 ? 'border-rose-300' : '' }} overflow-hidden">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 {{ $staffActionReports->isEmpty() ? '' : 'border-b border-slate-100' }}">
+                    <div class="flex items-center gap-3">
+                        <span class="w-8 h-8 rounded-lg {{ $returnedTotal > 0 ? 'bg-rose-50 text-crimson' : 'bg-emerald-50 text-emerald-700' }} flex items-center justify-center">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                @if ($returnedTotal > 0)
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a4 4 0 010 8H9m-6-8l4-4m-4 4l4 4"/>
+                                @else
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+                                @endif
+                            </svg>
+                        </span>
+                        <div>
+                            <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'My Action List (Revisions & Drafts)' : 'Daftar Tugas Saya (Revisi & Draft)' }}</h2>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-mono-num font-bold {{ $returnedTotal > 0 ? 'bg-rose-50 text-crimson-dark' : ($staffActionReports->isNotEmpty() ? 'bg-slate-100 text-navy' : 'bg-emerald-50 text-emerald-700') }}">{{ $staffActionReports->count() }}</span>
+                    </div>
+                    @if ($staffActionReports->isEmpty())
+                        <p class="text-xs font-medium text-emerald-700">
+                            {{ $isEn ? 'All submitted reports are on track — no revisions or unsent drafts.' : 'Semua laporan sudah terkirim — tidak ada revisi atau draft tertunda.' }}
+                        </p>
+                    @endif
+                </div>
+                @if ($staffActionReports->isNotEmpty())
+                    <ul class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        @foreach ($staffActionReports as $actRpt)
+                            @php $isRet = $actRpt->status === 'returned'; @endphp
+                            <li>
+                                <button type="button" onclick="openReportDetail({{ $actRpt->id }})" class="w-full flex flex-wrap items-center gap-x-4 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50 transition cursor-pointer">
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 {{ $isRet ? 'bg-rose-50 text-crimson-dark border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200' }}">
+                                        {{ $isRet ? ($isEn ? 'REVISE' : 'REVISI') : 'DRAFT' }}
+                                    </span>
+                                    <span class="min-w-0 grow">
+                                        <span class="block text-sm font-semibold text-navy truncate">{{ $actRpt->title }}</span>
+                                        <span class="block text-xs text-slate-500 truncate">
+                                            <span class="font-mono-num">{{ $actRpt->report_code }}</span>
+                                            @if ($isRet && $actRpt->review_note)
+                                                · <span class="text-crimson-dark font-medium">{{ $isEn ? 'Note:' : 'Catatan:' }} {{ $actRpt->review_note }}</span>
+                                            @endif
+                                        </span>
+                                    </span>
+                                    <span class="shrink-0 px-3 py-1.5 rounded-lg {{ $isRet ? 'bg-crimson text-white' : 'bg-navy text-white' }} text-xs font-semibold">
+                                        {{ $isRet ? ($isEn ? 'Fix Now' : 'Perbaiki') : ($isEn ? 'Open Draft' : 'Buka Draft') }}
+                                    </span>
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </section>
+        @else
+            <!-- Fokus Utama Layer HOD: Antrean Verifikasi Laporan Staf (setara pola Antrean GM) -->
+            <section id="hod-queue" class="{{ $card }} {{ $hodQueue->isEmpty() ? '' : 'border-amber-300' }} overflow-hidden">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 {{ $hodQueue->isEmpty() ? '' : 'border-b border-slate-100' }}">
+                    <div class="flex items-center gap-3">
+                        <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        </span>
+                        <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Awaiting HOD Verification' : 'Antrean Verifikasi HOD' }}</h2>
+                        <span id="hod-queue-count" class="px-2 py-0.5 rounded-full text-[11px] font-mono-num font-bold {{ $hodQueue->isEmpty() ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-800' }}">{{ $hodQueue->count() }}</span>
+                    </div>
+                    <p id="hod-queue-empty" class="{{ $hodQueue->isEmpty() ? '' : 'hidden' }} text-xs font-medium text-emerald-700">
+                        {{ $isEn ? 'All staff submissions have been verified.' : 'Semua laporan kiriman staf sudah diperiksa.' }}
+                    </p>
+                    @if ($hodQueue->isNotEmpty())
+                        <p class="w-full text-xs text-slate-500">{{ $isEn ? 'Verify completeness & accuracy before forwarding to the General Manager, or return to staff for correction.' : 'Periksa kelengkapan & kesesuaian angka sebelum diteruskan ke General Manager, atau kembalikan ke staf untuk revisi.' }}</p>
+                    @endif
+                </div>
+                @if ($hodQueue->isNotEmpty())
+                    <ul class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                        @foreach ($hodQueue as $hq)
+                            <li data-hod-queue-id="{{ $hq->id }}">
+                                <button type="button" onclick="openReportDetail({{ $hq->id }})" class="w-full flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-slate-50 transition cursor-pointer">
+                                    <span class="font-mono-num text-xs font-semibold text-navy w-40 shrink-0">{{ $hq->report_code }}</span>
+                                    <span class="min-w-0 grow">
+                                        <span class="block text-sm font-semibold text-navy truncate">{{ $hq->title }}</span>
+                                        <span class="block text-xs text-slate-500">{{ $hq->department?->code }} · {{ $hq->period_date?->locale($locale)->translatedFormat('d M Y') }}</span>
+                                    </span>
+                                    <span class="text-xs text-slate-500 shrink-0">{{ $isEn ? 'Author' : 'Penyusun' }}: <strong class="text-navy">{{ $hq->creator?->name ?? '-' }}</strong> · <span class="font-mono-num">{{ ($hq->submitted_at ?? $hq->updated_at)?->timezone('Asia/Makassar')->locale($locale)->translatedFormat('d M H:i') }}</span></span>
+                                    <span class="shrink-0 px-3 py-1.5 rounded-lg bg-navy text-white text-xs font-semibold">{{ $isEn ? 'Verify' : 'Periksa' }}</span>
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </section>
+        @endif
 
         <!-- Alur laporan: Draft → HOD → GM → Final -->
         <section class="{{ $card }} p-5 space-y-3">

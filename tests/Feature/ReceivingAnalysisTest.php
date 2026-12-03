@@ -5,6 +5,7 @@
 namespace Tests\Feature;
 
 use App\Models\DepartmentReport;
+use App\Models\ReceivingAllocation;
 use App\Models\ReceivingBatch;
 use App\Models\ReceivingDocument;
 use App\Models\ReceivingItem;
@@ -48,6 +49,8 @@ class ReceivingAnalysisTest extends TestCase
 
         $res->assertOk();
         $res->assertSee('id="receiving-root"', false);
+        $res->assertSee('data-input-only="1"', false);
+        $res->assertDontSee('id="receiving-chart-trend"', false);
         $res->assertSee('data-sidebar-module="receiving"', false);
         $res->assertSee('data-can-review="0"', false);
         $res->assertSee('data-can-approve="0"', false);
@@ -302,7 +305,7 @@ class ReceivingAnalysisTest extends TestCase
         });
 
         // Kode grup alokasi = prefiks part number, seperti file contoh (F601 Beef, B103 Mineral Water).
-        $this->assertSame(['Beef'], \App\Models\ReceivingAllocation::where('group_code', 'F601')->distinct()->pluck('group_name')->all());
-        $this->assertSame(['Mineral Water'], \App\Models\ReceivingAllocation::where('group_code', 'B103')->distinct()->pluck('group_name')->all());
+        $this->assertSame(['Beef'], ReceivingAllocation::where('group_code', 'F601')->distinct()->pluck('group_name')->all());
+        $this->assertSame(['Mineral Water'], ReceivingAllocation::where('group_code', 'B103')->distinct()->pluck('group_name')->all());
     }
 }

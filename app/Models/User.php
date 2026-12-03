@@ -183,11 +183,11 @@ class User extends Authenticatable
     }
 
     /**
-     * System Topology menu: IT Admin (full control) and General Manager (read-only summary).
+     * System Topology menu: IT Admin only (GM focuses strictly on business and executive views).
      */
     public function canViewTopology(): bool
     {
-        return $this->isItAdmin() || $this->isGm();
+        return $this->isItAdmin();
     }
 
     /**

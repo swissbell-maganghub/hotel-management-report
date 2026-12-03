@@ -2,14 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\ChatbotKnowledge;
 use App\Models\ChatbotTurn;
 use App\Models\DepartmentReport;
 use App\Models\PomecRecord;
 use App\Models\User;
 use App\Services\ChatbotAnalytics;
+use App\Services\SystemDiagnosticsService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -115,9 +118,9 @@ class ChatbotSpecTest extends TestCase
     public function test_invalid_intent_json_uses_keyword_router(): void
     {
         Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => 'not json']]]])]);
-        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+        $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
 
-        $this->ask($gm, 'status topologi sistem')->assertOk()->assertJsonPath('meta.source', 'topology_components');
+        $this->ask($itAdmin, 'status topologi sistem')->assertOk()->assertJsonPath('meta.source', 'topology_components');
     }
 
     public function test_pomec_compare_uses_equal_previous_window(): void
@@ -138,6 +141,7 @@ class ChatbotSpecTest extends TestCase
 
     public function test_pomec_compare_is_fully_deterministic(): void
     {
+        $this->travelTo('2026-11-20 10:00:00');
         $this->fakeIntent(['intent' => 'pomec_compare', 'period' => 'last_7_days', 'metric' => 'electricity'], 'Listrik naik 987654 kWh.');
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
 
@@ -310,14 +314,14 @@ class ChatbotSpecTest extends TestCase
         Http::fake(['*' => Http::response('boom', 500)]);
         $it = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
-        $hits = \App\Models\ChatbotKnowledge::where('slug', 'like', '%lwbp%')->value('hits');
+        $hits = ChatbotKnowledge::where('slug', 'like', '%lwbp%')->value('hits');
 
         $this->actingAs($gm)->postJson('/admin/chatbot/test', ['question' => 'apa itu LWBP?'])->assertForbidden();
         $this->actingAs($it)->postJson('/admin/chatbot/test', ['question' => 'apa itu LWBP?', 'user_id' => $gm->id])
             ->assertOk()->assertJsonPath('meta.source', 'Glossary')->assertJsonPath('debug.llm_calls', 0);
 
         $this->assertSame(0, ChatbotTurn::count()); // not counted as real usage
-        $this->assertSame($hits, \App\Models\ChatbotKnowledge::where('slug', 'like', '%lwbp%')->value('hits'));
+        $this->assertSame($hits, ChatbotKnowledge::where('slug', 'like', '%lwbp%')->value('hits'));
         $this->assertDatabaseHas('audit_logs', ['event' => 'chatbot.admin_test', 'user_id' => $it->id]);
     }
 
@@ -527,12 +531,12 @@ class ChatbotSpecTest extends TestCase
             ->assertJsonPath('meta.llm_error_type', 'quota_exceeded');
         $this->assertStringContainsString('kuota', strtolower((string) $res->json('meta.llm_issue')));
 
-        $diag = app(\App\Services\SystemDiagnosticsService::class)->probeChatbotAi(false, false);
+        $diag = app(SystemDiagnosticsService::class)->probeChatbotAi(false, false);
         $this->assertSame('warn', $diag['status']);
         $this->assertStringContainsString('QUOTA', strtoupper((string) $diag['current']));
 
         // Admin "Test connection" clears the cached error and probes live quota recovery.
-        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::swap(new Factory);
         Http::fake(['*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => 'OK']]]]]])]);
         $this->actingAs($it)->postJson('/admin/chatbot/check-ai')
             ->assertOk()
@@ -542,7 +546,7 @@ class ChatbotSpecTest extends TestCase
     public function test_guide_mode_answers_glossary_count_without_triggering_data_filter_block(): void
     {
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
-        $expectedGlossaryCount = \App\Models\ChatbotKnowledge::active()
+        $expectedGlossaryCount = ChatbotKnowledge::active()
             ->filter(fn ($k): bool => $k->visibleTo($gm) && $k->type === 'glossary')
             ->count();
 
@@ -572,7 +576,7 @@ class ChatbotSpecTest extends TestCase
         $msg = fn (string $c): array => ['choices' => [['message' => ['content' => $c]]]];
         $intentJson = fn (array $i): string => (string) json_encode($i + ['department' => null, 'status' => null, 'period' => null, 'metric' => null, 'report_code' => null]);
 
-        $finReport = \App\Models\DepartmentReport::with('department')
+        $finReport = DepartmentReport::with('department')
             ->whereHas('department', fn ($q) => $q->where('code', 'FIN'))
             ->latest('period_date')
             ->firstOrFail();

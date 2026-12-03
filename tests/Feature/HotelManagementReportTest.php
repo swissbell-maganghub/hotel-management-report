@@ -73,7 +73,7 @@ class HotelManagementReportTest extends TestCase
             ->assertOk()
             ->assertSee('Budi Santoso')
             ->assertSee('General Manager Executive View')
-            ->assertSee('System Topology');
+            ->assertDontSee('System Topology');
 
         $this->get('/locale/en')->assertRedirect();
         $this->assertEquals('en', auth()->user()->fresh()->locale);
@@ -390,17 +390,13 @@ class HotelManagementReportTest extends TestCase
         $comp = TopologyComponent::firstOrFail();
         $template = ReportTemplate::firstOrFail();
 
-        // GM can view System Topology in Read-Only mode (high-level summary only, no technical endpoints/edit controls/sysadmin audit)
+        // GM focuses on business/executive view only: System Topology is hidden from GM and falls back to Executive Dashboard
         $this->actingAs($gm)
             ->get('/?tab=topology')
             ->assertOk()
-            ->assertSee('Read-Only')
-            ->assertSee('Gambaran Topologi Sistem &amp; Jaringan', false)
-            ->assertDontSee('Jalankan Cek Status')
-            ->assertDontSee('openTopologyEditor')
-            ->assertDontSee('Audit Kesiapan Produksi')
-            ->assertDontSee('LIVE PROBE')
-            ->assertDontSee('APP_DEBUG');
+            ->assertSee('General Manager Executive View')
+            ->assertDontSee('Gambaran Topologi Sistem &amp; Jaringan', false)
+            ->assertDontSee('tab-panel-topology', false);
 
         // IT Admin sees full Production Readiness Audit & LIVE PROBE cards on System Topology
         $this->actingAs($itAdmin)
@@ -456,12 +452,11 @@ class HotelManagementReportTest extends TestCase
             ->assertOk()
             ->assertJsonPath('meta.source', 'RBAC Guard');
 
-        // GM can query high-level System Topology summary via Chatbot (Read-Only, no technical details)
+        // GM is also restricted from technical System Topology queries via Chatbot (IT Admin only)
         $this->actingAs($gm)
             ->postJson('/chatbot/ask', ['question' => 'Status System Topology'])
             ->assertOk()
-            ->assertJsonPath('meta.source', 'topology_components')
-            ->assertSee('Read-Only');
+            ->assertJsonPath('meta.source', 'RBAC Guard');
 
         // IT Admin has full system access and can query System Topology via Chatbot
         $this->actingAs($itAdmin)
@@ -985,7 +980,7 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('Biaya Utilitas')
             ->assertSee('gm-chart-pomec-trend')
             ->assertSee('Ringkasan Hasil Bisnis &amp; SDM', false)
-            ->assertSee('System Topology')
+            ->assertDontSee('System Topology')
             ->assertDontSee('Admin &amp; General', false)
             ->assertDontSee('tab-panel-admin')
             ->assertDontSee('tab-panel-audit')
@@ -999,6 +994,8 @@ class HotelManagementReportTest extends TestCase
             ->get('/?tab=dashboard')
             ->assertOk()
             ->assertSee('IT Administrator • System Control Center', false)
+            ->assertSee('Eksekutif &amp; Operasional', false)
+            ->assertSee('Sistem &amp; Teknis IT', false)
             ->assertSee('Executive Dashboard')
             ->assertSee('System Topology')
             ->assertSee('User Management')
@@ -1088,12 +1085,23 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('General Manager Executive View')
             ->assertDontSee('System Topology')
             ->assertDontSee('LAN / VPN HTTPS')
+            ->assertSee('Ruang Kerja Staf')
+            ->assertSee('id="staff-action-center"', false)
             ->assertSee('Laporan Terbaru')
             ->assertSee('Alur Laporan')
             ->assertSee('id="dash-cal-grid"', false)
             // Staf tidak melihat biaya.
             ->assertDontSee('id="dash-pomec-trend-chart"', false)
             ->assertSee('WITA');
+
+        $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
+        $this->actingAs($hodEng)
+            ->get('/?tab=dashboard')
+            ->assertOk()
+            ->assertSee('Supervisi Departemen')
+            ->assertSee('id="hod-queue"', false)
+            ->assertSee('Antrean Verifikasi HOD')
+            ->assertDontSee('System Topology');
     }
 
     public function test_it_admin_can_delegate_cross_department_and_read_only_permissions(): void

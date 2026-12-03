@@ -62,6 +62,7 @@ class WorkspaceController extends Controller
             DepartmentReport::STATUS_IN_REVIEW,
         ])->count();
         $returnedCount = $reports->where('status', DepartmentReport::STATUS_RETURNED)->count();
+        $draftCount = $reports->where('status', DepartmentReport::STATUS_DRAFT)->count();
         // Final = disetujui GM; "reviewed" kini berarti disetujui HOD dan menunggu GM.
         $reviewedCount = $reports->where('status', DepartmentReport::STATUS_APPROVED)->count();
         $awaitingGmCount = $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count();
@@ -333,6 +334,8 @@ class WorkspaceController extends Controller
         $canModifyReceiving = $user->canModifyReceiving();
         $canReviewReceiving = $user->canReviewReceiving();
         $canApproveReceiving = $user->canApproveReceiving();
+        $receivingReadOnly = $canReceiving && ! $canModifyReceiving;
+        $receivingInputOnly = $canModifyReceiving && ! $canReviewReceiving;
         $latestReceivingDate = $canReceiving ? ReceivingDocument::max('doc_date') : null;
         $receivingCutoff = $latestReceivingDate
             ? Carbon::parse($latestReceivingDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString()
@@ -425,6 +428,7 @@ class WorkspaceController extends Controller
             'reports' => $reports,
             'pendingReviewCount' => $pendingReviewCount,
             'returnedCount' => $returnedCount,
+            'draftCount' => $draftCount,
             'reviewedCount' => $reviewedCount,
             'canPomec' => $canPomec,
             'awaitingGmCount' => $awaitingGmCount,
@@ -471,6 +475,8 @@ class WorkspaceController extends Controller
             'canModifyReceiving' => $canModifyReceiving,
             'canReviewReceiving' => $canReviewReceiving,
             'canApproveReceiving' => $canApproveReceiving,
+            'receivingReadOnly' => $receivingReadOnly,
+            'receivingInputOnly' => $receivingInputOnly,
             'receivingBatchSummaries' => $receivingBatchSummaries,
             'receivingDocumentsPayload' => $receivingDocumentsPayload,
             // [RECEIVING-ANALYSIS] END
