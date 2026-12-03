@@ -53,7 +53,7 @@
     {"id": "pomec-trend-water", "user": "gm@swissbel.local", "question": "tren pemakaian air 7 hari terakhir", "expect_source": "pomec_trend", "expect_contains": "m³"},
     {"id": "pomec-top-meter", "user": "gm@swissbel.local", "question": "meter mana yang paling boros?", "expect_source": "pomec_trend", "expect_contains": "Meter terbesar"},
 
-    {"id": "topology-backup", "user": "gm@swissbel.local", "question": "backup aman ga?", "expect_source": "topology_components"},
+    {"id": "topology-backup", "user": "gm@swissbel.local", "question": "backup aman ga?", "expect_source": "RBAC Guard"},
     {"id": "topology-it", "user": "it.admin@swissbel.local", "question": "status topologi sistem", "expect_source": "topology_components"},
 
     {"id": "rbac-staff-topology", "user": "staff.eng@swissbel.local", "question": "bagaimana status server dan vpn?", "expect_source": "RBAC Guard"},

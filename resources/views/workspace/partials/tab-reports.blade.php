@@ -20,6 +20,9 @@
         $showOverview = $multiDept && $currentDeptCode === '';
         $currentDeptObj = $currentDeptCode ? $submenuDepts->firstWhere('code', $currentDeptCode) : null;
         $fieldCls = 'w-full h-9 px-3 text-xs rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal/30 focus:border-teal';
+        // Daftar jenis laporan/template unik dari laporan yang ada (+ template aktif) agar tidak tercampur saat difilter.
+        $filterTemplates = $reports->pluck('template')->merge($templates ?? collect())->filter()->unique('code')->sortBy('code')->values();
+        $collapseInsightsDefault = $user->isStaff();
     @endphp
 
     <!-- Organized Department Submenu & Context Header -->
@@ -79,7 +82,7 @@
     <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
 
         <!-- Row 1: Search + Dropdown Filters (equal height, no awkward wrapping) -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 {{ $showDeptFilter ? 'lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]' : 'lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1fr))]' }}">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 {{ $showDeptFilter ? 'lg:grid-cols-[minmax(0,1.8fr)_repeat(4,minmax(0,1fr))]' : 'lg:grid-cols-[minmax(0,1.8fr)_repeat(3,minmax(0,1fr))]' }}">
             <div class="relative sm:col-span-2 lg:col-span-1">
                 <input id="report-search" type="text"
                     placeholder="{{ $isEn ? 'Search code, title, creator, dept...' : 'Cari kode, judul, pembuat, dept...' }}"
@@ -97,6 +100,18 @@
                     @endforeach
                 </select>
             @endif
+
+            <select id="report-template-filter" class="{{ $fieldCls }}" title="{{ $isEn ? 'Report category / type' : 'Jenis / kategori laporan' }}">
+                <option value="">{{ $isEn ? 'All Report Types' : 'Semua Jenis Laporan' }}</option>
+                @foreach ($filterTemplates as $fTpl)
+                    @php
+                        $fDeptCode = $fTpl->department?->code ?? $departments->firstWhere('id', $fTpl->department_id)?->code ?? '';
+                    @endphp
+                    <option value="{{ $fTpl->code }}" data-dept="{{ $fDeptCode }}">
+                        {{ $showDeptFilter && $fDeptCode ? "[{$fDeptCode}] " : '' }}{{ $fTpl->localizedName($locale) }}
+                    </option>
+                @endforeach
+            </select>
 
             <select id="report-period-filter" class="{{ $fieldCls }}" title="{{ $isEn ? 'Period type' : 'Jenis periode' }}">
                 <option value="">{{ $isEn ? 'All Periods' : 'Semua Periode' }}</option>
@@ -175,11 +190,11 @@
             </div>
             <button type="button" id="reports-insights-toggle"
                 class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 bg-white text-slate-600 hover:text-navy hover:bg-slate-50 transition cursor-pointer">
-                {{ $isEn ? 'Hide Charts' : 'Sembunyikan Grafik' }}
+                {{ $collapseInsightsDefault ? ($isEn ? 'Show Charts' : 'Tampilkan Grafik') : ($isEn ? 'Hide Charts' : 'Sembunyikan Grafik') }}
             </button>
         </div>
 
-        <div id="reports-insights-body" class="p-4 sm:p-5 space-y-4">
+        <div id="reports-insights-body" class="{{ $collapseInsightsDefault ? 'hidden ' : '' }}p-4 sm:p-5 space-y-4">
             <!-- Insight Mini Cards -->
             <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-1">

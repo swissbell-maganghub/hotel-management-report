@@ -9,9 +9,13 @@
     $batches = collect($receivingBatchSummaries ?? []);
     $periods = $batches->pluck('period_month')->unique()->sortDesc()->values();
     $monthLabel = fn (string $period) => \Illuminate\Support\Carbon::parse($period.'-01')->locale($locale)->translatedFormat('F Y');
+    $receivingInputOnly = $receivingInputOnly ?? false;
+    $receivingReadOnly = $receivingReadOnly ?? false;
 @endphp
 
 <div id="receiving-root" class="space-y-5" data-own-kpis
+    data-input-only="{{ $receivingInputOnly ? '1' : '0' }}"
+    data-read-only="{{ $receivingReadOnly ? '1' : '0' }}"
     data-can-modify="{{ $canModifyReceiving ? '1' : '0' }}"
     data-can-review="{{ $canReviewReceiving ? '1' : '0' }}"
     data-can-approve="{{ $canApproveReceiving ? '1' : '0' }}">
@@ -28,17 +32,27 @@
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Receiving Analysis</span>
                     </nav>
-                    <h2 class="text-base font-heading font-extrabold text-navy truncate">Receiving Analysis</h2>
+                    <h2 class="text-base font-heading font-extrabold text-navy truncate">Receiving Analysis{{ $receivingInputOnly ? ($isEn ? ' · Daily Document Input' : ' · Input Dokumen Harian') : '' }}</h2>
                     <p class="text-xs text-slate-500">
-                        {{ $isEn
-                            ? 'Goods received from suppliers by document, supplier, item, and cost allocation. This module belongs to Finance only.'
-                            : 'Penerimaan barang dari supplier per dokumen, supplier, item, dan alokasi biaya. Modul ini khusus Finance.' }}
+                        @if ($receivingInputOnly)
+                            {{ $isEn
+                                ? 'Upload the Receiving Report Excel exported from Power Pro, then submit the monthly batch to the Head of Finance. Check your uploaded documents and batch status below.'
+                                : 'Unggah file Excel Receiving Report hasil ekspor Power Pro, lalu ajukan batch bulanannya ke Head of Finance. Cek dokumen yang tersimpan dan status laporan Anda di bawah.' }}
+                        @elseif ($receivingReadOnly)
+                            {{ $isEn
+                                ? 'Goods received from suppliers by document, supplier, item, and cost allocation. Reports not yet final are marked with their approval status.'
+                                : 'Penerimaan barang dari supplier per dokumen, supplier, item, dan alokasi biaya. Laporan yang belum final ditandai dengan status persetujuannya.' }}
+                        @else
+                            {{ $isEn
+                                ? 'Goods received from suppliers by document, supplier, item, and cost allocation. This module belongs to Finance only.'
+                                : 'Penerimaan barang dari supplier per dokumen, supplier, item, dan alokasi biaya. Modul ini khusus Finance.' }}
+                        @endif
                     </p>
                 </div>
                 @if ($canModifyReceiving)
                     <div class="flex flex-wrap items-center gap-2 shrink-0">
                         <button type="button" id="receiving-import-toggle" aria-haspopup="dialog"
-                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer">
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl {{ $receivingInputOnly ? 'bg-navy hover:bg-navy-light text-white' : 'border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy' }} text-xs font-semibold whitespace-nowrap transition cursor-pointer">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 20V8m0 0l-4 4m4-4l4 4M4 4h16"/></svg>
                             Import Excel
                         </button>
@@ -49,19 +63,23 @@
             <div id="receiving-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
         </div>
 
-        <nav aria-label="{{ $isEn ? 'Receiving sections' : 'Bagian Receiving' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-            @foreach ([
-                'overview' => $isEn ? 'Overview' : 'Ringkasan',
-                'documents' => $isEn ? 'Documents' : 'Dokumen',
-                'items' => $isEn ? 'Items' : 'Item',
-                'suppliers' => $isEn ? 'Suppliers' : 'Supplier',
-                'allocations' => $isEn ? 'Allocation' : 'Alokasi',
-            ] as $key => $label)
-                <button type="button" data-receiving-tab="{{ $key }}" aria-pressed="false"
-                    class="receiving-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
-            @endforeach
-        </nav>
+        @unless ($receivingInputOnly)
+            <nav aria-label="{{ $isEn ? 'Receiving sections' : 'Bagian Receiving' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
+                @foreach ([
+                    'overview' => $isEn ? 'Overview' : 'Ringkasan',
+                    'documents' => $isEn ? 'Documents' : 'Dokumen',
+                    'items' => $isEn ? 'Items' : 'Item',
+                    'suppliers' => $isEn ? 'Suppliers' : 'Supplier',
+                    'allocations' => $isEn ? 'Allocation' : 'Alokasi',
+                ] as $key => $label)
+                    <button type="button" data-receiving-tab="{{ $key }}" aria-pressed="false"
+                        class="receiving-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
+                @endforeach
+            </nav>
+        @endunless
     </div>
+
+    @unless ($receivingInputOnly)
 
     {{-- Filter di kiri, pencarian & periode di kanan; semua state disimpan di memori seperti POMEC/Wastage. --}}
     <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
@@ -227,6 +245,7 @@
             <div id="receiving-allocations-pagination"></div>
         </div>
     </section>
+    @endunless
 
     {{-- Satu batch bulanan = satu laporan Finance: Draft → Menunggu HOD → Menunggu GM → Final (pola Wastage). --}}
     <section class="{{ $rCard }} overflow-hidden" aria-labelledby="receiving-reports-title">
