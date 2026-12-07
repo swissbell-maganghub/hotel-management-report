@@ -211,7 +211,11 @@ function drawDiscDepth(chart, meta, dataset) {
         for (let off = depth; off > 0; off -= 1) {
             ctx.beginPath();
             ctx.arc(p.x, p.y + off, p.outerRadius, p.startAngle, p.endAngle);
-            ctx.arc(p.x, p.y + off, p.innerRadius, p.endAngle, p.startAngle, true);
+            if (p.innerRadius > 0) {
+                ctx.arc(p.x, p.y + off, p.innerRadius, p.endAngle, p.startAngle, true);
+            } else {
+                ctx.lineTo(p.x, p.y + off);
+            }
             ctx.closePath();
             ctx.fill();
         }
@@ -230,7 +234,11 @@ function dimDiscSlices(chart, meta) {
         const p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'], true);
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.outerRadius + 1, p.startAngle, p.endAngle);
-        ctx.arc(p.x, p.y, Math.max(0, p.innerRadius - 1), p.endAngle, p.startAngle, true);
+        if (p.innerRadius > 0) {
+            ctx.arc(p.x, p.y, Math.max(0, p.innerRadius - 1), p.endAngle, p.startAngle, true);
+        } else {
+            ctx.lineTo(p.x, p.y);
+        }
         ctx.closePath();
         ctx.fill();
     });
