@@ -249,7 +249,7 @@ class ChatbotSpecTest extends TestCase
         $fo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
         $article = ['type' => 'faq', 'title' => 'SOP check-in', 'triggers' => 'cara|sop|prosedur + check in|checkin', 'body_id' => 'Langkah **check-in** tamu: verifikasi identitas lalu serahkan kunci.', 'roles' => ['staff', 'hod']];
 
-        $this->actingAs($gm)->postJson('/admin/chatbot-knowledge', $article)->assertForbidden(); // only IT Admin edits
+        $this->actingAs($fo)->postJson('/admin/chatbot-knowledge', $article)->assertForbidden(); // only GM / IT Admin edit
         $id = $this->actingAs($it)->postJson('/admin/chatbot-knowledge', $article)->assertCreated()->json('knowledge.id');
 
         $this->ask($fo, 'bagaimana sop check in tamu?')->assertJsonPath('meta.source', 'FAQ')->assertSee('verifikasi identitas');
@@ -316,7 +316,7 @@ class ChatbotSpecTest extends TestCase
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $hits = ChatbotKnowledge::where('slug', 'like', '%lwbp%')->value('hits');
 
-        $this->actingAs($gm)->postJson('/admin/chatbot/test', ['question' => 'apa itu LWBP?'])->assertForbidden();
+        $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())->postJson('/admin/chatbot/test', ['question' => 'apa itu LWBP?'])->assertForbidden();
         $this->actingAs($it)->postJson('/admin/chatbot/test', ['question' => 'apa itu LWBP?', 'user_id' => $gm->id])
             ->assertOk()->assertJsonPath('meta.source', 'Glossary')->assertJsonPath('debug.llm_calls', 0);
 
@@ -334,7 +334,7 @@ class ChatbotSpecTest extends TestCase
         $try('sop|prosedur + check in|checkin', 'apa sop check in tamu?')->assertJson(['matched' => true, 'wins' => true]);
         $try('sop|prosedur + check in|checkin', 'cara export pdf')->assertJson(['matched' => false, 'wins' => false]);
         $try('lwbp', 'apa itu lwbp', -100)->assertJson(['matched' => true, 'wins' => false])->assertJsonPath('rival', fn ($r) => $r !== null);
-        $this->actingAs(User::where('email', 'gm@swissbel.local')->firstOrFail())
+        $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())
             ->postJson('/admin/chatbot-knowledge/match', ['triggers' => 'x', 'question' => 'x'])->assertForbidden();
     }
 
@@ -356,7 +356,7 @@ class ChatbotSpecTest extends TestCase
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
 
         try {
-            $this->actingAs($gm)->postJson('/admin/chatbot/toggle', ['enabled' => false])->assertForbidden();
+            $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())->postJson('/admin/chatbot/toggle', ['enabled' => false])->assertForbidden();
             $this->actingAs($it)->postJson('/admin/chatbot/toggle', ['enabled' => false])->assertOk();
             $this->ask($gm, 'apa itu LWBP?')->assertJsonPath('meta.source', 'Maintenance')->assertJsonMissingPath('turn_id');
             // IT can still verify answers while it is off.

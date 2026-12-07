@@ -45,12 +45,17 @@
                         @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
                             <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
                             <span aria-hidden="true">&rsaquo;</span>
+                            <button type="button" onclick="selectReportDepartment('FNB')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $fnbName }}</button>
+                        @else
+                            <span>{{ $fnbName }}</span>
                         @endif
-                        <span>{{ $fnbName }}</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Wastage Report</span>
                     </nav>
-                    <h2 class="text-base font-heading font-extrabold text-navy truncate">Wastage Report{{ $wastageInputOnly ? ($isEn ? ' · Daily Data Input' : ' · Input Data Harian') : '' }}</h2>
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="exec-icon" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'wastage', 'threeD' => true])</span>
+                        <h2 class="text-lg font-heading font-extrabold text-navy truncate">Wastage Report{{ $wastageInputOnly ? ($isEn ? ' · Daily Data Input' : ' · Input Data Harian') : '' }}</h2>
+                    </div>
                     <p class="text-xs text-slate-500">
                         @if ($wastageInputOnly)
                             {{ $isEn ? 'Upload the Excel file or add data manually, then send it to the Head of Department. Check below which dates are still missing and the status of your reports.' : 'Unggah file Excel atau tambah data manual, lalu kirim ke Head of Department. Cek di bawah tanggal yang belum diisi dan status laporan Anda.' }}
@@ -82,12 +87,13 @@
                 @endif
             </div>
             {{-- Status pembaruan: data terakhir, hari tertinggal, antrean laporan (diisi workspace.js). --}}
-            <div id="wastage-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
+            <div id="wastage-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
         </div>
 
         @unless ($wastageInputOnly)
             <nav aria-label="{{ $isEn ? 'Wastage sections' : 'Bagian Wastage' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-                @foreach (['all' => $isEn ? 'Overview' : 'Ringkasan'] + $wasteGroups + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
+                {{-- GM/IT Admin: ringkasan Wastage sudah ada di overview departemen F&B, jadi tab Ringkasan tidak diulang. --}}
+                @foreach (($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1 ? [] : ['all' => $isEn ? 'Overview' : 'Ringkasan']) + $wasteGroups + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
                     <button type="button" data-wastage-open="{{ $key }}" aria-pressed="false" class="wastage-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
                 @endforeach
             </nav>
@@ -118,23 +124,23 @@
                 </summary>
                 <div class="absolute left-0 z-20 mt-1 w-80 rounded-xl border border-slate-200 bg-white shadow-lg p-3 space-y-3">
                     <div class="space-y-1">
-                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Chart type' : 'Jenis grafik' }}</p>
+                        <p class="text-2xs font-semibold text-slate-500">{{ $isEn ? 'Chart type' : 'Jenis grafik' }}</p>
                         <div role="group" class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
-                            @foreach (['bar' => $isEn ? '3D Column' : 'Kolom 3D', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area', 'pie' => 'Pie', 'doughnut' => $isEn ? 'Doughnut' : 'Donat'] as $key => $label)
+                            @foreach (['bar' => $isEn ? 'Column' : 'Kolom', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area', 'pie' => 'Pie', 'doughnut' => $isEn ? 'Doughnut' : 'Donat'] as $key => $label)
                                 <button type="button" data-wst-chart="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
                             @endforeach
                         </div>
                     </div>
                     <div class="space-y-1">
-                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Series layout' : 'Tata letak seri' }}</p>
+                        <p class="text-2xs font-semibold text-slate-500">{{ $isEn ? 'Series layout' : 'Tata letak seri' }}</p>
                         <div role="group" class="flex gap-1 p-1 rounded-xl bg-slate-100">
                             @foreach (['stack' => $isEn ? 'Stacked' : 'Bertumpuk', 'group' => $isEn ? 'Grouped' : 'Berkelompok'] as $key => $label)
                                 <button type="button" data-wst-stack="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
                             @endforeach
                         </div>
-                        <p class="text-[10px] text-slate-400">{{ $isEn ? 'Same setting as POMEC Control. Line charts are always grouped.' : 'Pengaturan ini sama dengan POMEC Control. Grafik garis selalu berkelompok.' }}</p>
+                        <p class="text-2xs text-slate-400">{{ $isEn ? 'Same setting as POMEC Control. Line charts are always grouped.' : 'Pengaturan ini sama dengan POMEC Control. Grafik garis selalu berkelompok.' }}</p>
                     </div>
-                    <p id="wastage-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800"></p>
+                    <p id="wastage-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-2xs text-amber-800"></p>
                 </div>
             </details>
             <div data-wastage-compare class="hidden flex items-center gap-2 text-xs font-semibold text-slate-500">
@@ -165,7 +171,7 @@
             <div class="{{ $wCard }} p-5 space-y-4">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                        <h3 id="wastage-chart-title" class="text-sm font-heading font-bold text-navy"></h3>
+                        <h3 id="wastage-chart-title" class="text-base font-heading font-bold text-navy"></h3>
                         <p id="wastage-chart-note" class="text-xs text-slate-500"></p>
                     </div>
                     <div id="wastage-metric" role="group" aria-label="{{ $isEn ? 'Chart shows' : 'Grafik menampilkan' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
@@ -177,14 +183,14 @@
                 <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                     <canvas id="wastage-chart-trend" role="img"></canvas>
                 </div>
-                <p id="wastage-chart-hint" class="text-[11px] text-slate-500"></p>
+                <p id="wastage-chart-hint" class="text-2xs text-slate-500"></p>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 @foreach (['wastage-share-group', 'wastage-share-item'] as $id)
                     <div id="{{ $id }}" class="{{ $wCard }} p-5 space-y-3">
                         <div>
-                            <h3 id="{{ $id }}-title" class="text-sm font-heading font-bold text-navy"></h3>
+                            <h3 id="{{ $id }}-title" class="text-base font-heading font-bold text-navy"></h3>
                             <p id="{{ $id }}-note" class="text-xs text-slate-500"></p>
                         </div>
                         <div class="flex items-center gap-5">
@@ -202,13 +208,13 @@
             <div id="wastage-records-card" class="{{ $wCard }} overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h3 id="wastage-records-title" class="text-sm font-heading font-bold text-navy"></h3>
+                        <h3 id="wastage-records-title" class="text-base font-heading font-bold text-navy"></h3>
                         <p class="text-xs text-slate-500">{{ $isEn ? 'Same columns as the daily Excel template. Click a column header to sort.' : 'Kolom sama dengan template Excel harian. Klik judul kolom untuk mengurutkan.' }}</p>
                     </div>
                 </div>
                 <div class="overflow-x-auto">
                     <table id="wastage-records-table" class="w-full min-w-[720px] text-left border-collapse text-xs">
-                        <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                        <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                         <tbody class="divide-y divide-slate-100"></tbody>
                     </table>
                 </div>
@@ -220,7 +226,7 @@
         <div id="wastage-compare-view" class="hidden space-y-4">
             <div class="{{ $wCard }} p-5 space-y-5">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulanan' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulanan' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Changes are per day, so a month that is not yet complete is still compared fairly.' : 'Perubahan dihitung per hari, jadi bulan yang belum lengkap tetap dibandingkan dengan adil.' }}</p>
                 </div>
                 <p id="wastage-cmp-summary" class="rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 px-4 py-3 text-xs leading-relaxed text-slate-600"></p>
@@ -236,7 +242,7 @@
             <div class="{{ $wCard }} p-5 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Trend' : 'Tren' }}</h3>
+                        <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Trend' : 'Tren' }}</h3>
                         <p class="text-xs text-slate-500">{{ $isEn ? 'Category applies to both charts below.' : 'Pilihan kategori berlaku untuk kedua grafik di bawah.' }}</p>
                     </div>
                     <div role="group" aria-label="{{ $isEn ? 'Category' : 'Kategori' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
@@ -248,7 +254,7 @@
                 <div class="space-y-2">
                     <div>
                         <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Monthly trend' : 'Tren bulanan' }}</p>
-                        <p id="wastage-cmp-monthly-note" class="text-[11px] text-slate-500"></p>
+                        <p id="wastage-cmp-monthly-note" class="text-2xs text-slate-500"></p>
                     </div>
                     <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                         <canvas id="wastage-cmp-monthly" role="img"></canvas>
@@ -257,7 +263,7 @@
                 <div class="space-y-2 pt-4 border-t border-slate-100">
                     <div>
                         <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Day by day' : 'Per tanggal' }}</p>
-                        <p id="wastage-cmp-daily-note" class="text-[11px] text-slate-500"></p>
+                        <p id="wastage-cmp-daily-note" class="text-2xs text-slate-500"></p>
                     </div>
                     <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                         <canvas id="wastage-cmp-daily" role="img"></canvas>
@@ -267,7 +273,7 @@
 
             <div class="{{ $wCard }} overflow-x-auto">
                 <table class="w-full min-w-[640px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500">
                         <tr>
                             <th class="py-3 px-5">{{ $isEn ? 'Category' : 'Kategori' }}</th>
                             <th id="wastage-cmp-head-a" class="py-3 px-5 text-right"></th>
@@ -285,7 +291,7 @@
     <section class="{{ $wCard }} overflow-hidden" aria-labelledby="wastage-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
-                <h3 id="wastage-reports-title" class="text-sm font-heading font-bold text-navy">
+                <h3 id="wastage-reports-title" class="text-base font-heading font-bold text-navy">
                     {{ $isEn ? 'Wastage Reports' : 'Laporan Wastage' }}
                     <span id="wastage-batch-count" class="ml-1 font-mono-num text-slate-500"></span>
                 </h3>
@@ -301,7 +307,7 @@
         </div>
         <div class="overflow-x-auto">
             <table id="wastage-reports-table" class="w-full min-w-[860px] text-left border-collapse text-xs">
-                <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                 <tbody id="wastage-reports-tbody" class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
@@ -342,7 +348,7 @@
                 </div>
                 @foreach (collect($wasteFields)->groupBy('category', true) as $group => $items)
                     <fieldset class="space-y-2">
-                        <legend class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ $wasteGroups[$group] ?? $group }} (KG)</legend>
+                        <legend class="text-2xs font-semibold uppercase tracking-wider text-slate-400">{{ $wasteGroups[$group] ?? $group }} (KG)</legend>
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                             @foreach ($items as $key => $meta)
                                 <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
@@ -408,7 +414,7 @@
                         <span id="wst-file-name" data-empty="{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}"
                             class="block text-xs font-semibold text-navy truncate">{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}</span>
                         <span id="wst-file-info" data-empty="{{ $isEn ? '.xlsx, .xls, or .csv up to 5 MB (auto-detects month from date)' : '.xlsx, .xls, atau .csv, maksimal 5 MB (bulan otomatis dari tanggal)' }}"
-                            class="block text-[11px] text-slate-500">{{ $isEn ? '.xlsx, .xls, or .csv up to 5 MB (auto-detects month from date)' : '.xlsx, .xls, atau .csv, maksimal 5 MB (bulan otomatis dari tanggal)' }}</span>
+                            class="block text-2xs text-slate-500">{{ $isEn ? '.xlsx, .xls, or .csv up to 5 MB (auto-detects month from date)' : '.xlsx, .xls, atau .csv, maksimal 5 MB (bulan otomatis dari tanggal)' }}</span>
                     </span>
                     <span class="hidden sm:inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-navy shrink-0">{{ $isEn ? 'Browse' : 'Cari file' }}</span>
                     <input type="file" name="excel_file" id="wst-excel-file" accept=".xlsx,.xls,.csv" required aria-label="{{ $isEn ? 'Excel file' : 'File Excel' }}"
@@ -435,7 +441,7 @@
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50">
-            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
+            <p class="text-2xs text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
             <div class="flex items-center gap-2 ml-auto">
                 <button type="button" data-wastage-close
                     class="py-2 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-navy text-xs font-semibold transition cursor-pointer">{{ $isEn ? 'Cancel' : 'Batal' }}</button>
@@ -645,12 +651,12 @@
                             <td class="py-2.5 px-4 font-mono-num text-xs font-semibold text-teal whitespace-nowrap">${escHtml(r.display_record_code || '-')}</td>
                             <td class="py-2.5 px-4 font-mono-num whitespace-nowrap">
                                 <div class="font-medium text-navy">${escHtml(dateLabel(r.date))}</div>
-                                ${r.errors?.length ? `<div class="text-[11px] mt-0.5 ${r.status === 'changed' ? 'text-amber-800' : 'text-crimson-dark'}">${escHtml(r.errors.join(', '))}</div>` : ''}
+                                ${r.errors?.length ? `<div class="text-2xs mt-0.5 ${r.status === 'changed' ? 'text-amber-800' : 'text-crimson-dark'}">${escHtml(r.errors.join(', '))}</div>` : ''}
                             </td>
                             <td class="py-2.5 px-4 text-right font-mono-num font-semibold whitespace-nowrap">${Number(r.total_kg || 0).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} KG</td>
                             <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${Number(r.covers || 0).toLocaleString('id-ID')}</td>
                             <td class="py-2.5 px-4 whitespace-nowrap">
-                                <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusTone[r.status] || statusTone.error}">${escHtml(statusLabel[r.status] || r.status)}</span>
+                                <span class="px-2 py-0.5 rounded-full text-2xs font-semibold ${statusTone[r.status] || statusTone.error}">${escHtml(statusLabel[r.status] || r.status)}</span>
                             </td>
                         </tr>
                     `).join('');
@@ -727,7 +733,7 @@
             <div class="min-w-0">
                 <h3 id="wastage-pdf-preview-title"
                     data-prefix="{{ $isEn ? 'Food Waste PDF Preview — ' : 'Preview PDF Laporan Food Waste — ' }}"
-                    class="font-heading font-extrabold text-navy text-sm truncate">
+                    class="font-heading font-extrabold text-navy text-base truncate">
                     {{ $isEn ? "Food Waste PDF Preview — {$selectedPeriodLabel}" : "Preview PDF Laporan Food Waste — {$selectedPeriodLabel}" }}
                 </h3>
                 <p class="text-xs text-slate-500">

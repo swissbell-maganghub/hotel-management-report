@@ -34,11 +34,13 @@ class WastageReportTest extends TestCase
 
         $res = $this->actingAs($admin)->get('/?tab=wastage');
         $res->assertOk();
-        // Struktur sama dengan POMEC: tab Ringkasan / per kategori / Perbandingan, tabel harian, pengaturan grafik, Export.
+        // Struktur sama dengan POMEC: tab per kategori / Perbandingan, tabel harian, pengaturan grafik, Export.
+        // Ringkasan bulanan IT Admin ada di overview departemen F&B, jadi tab Ringkasan tidak ditampilkan di sini.
         $res->assertSee('id="wastage-root"', false);
-        foreach (['all', 'Buffet', 'Preparation', 'Plate', 'Breakfast', 'compare'] as $tab) {
+        foreach (['Buffet', 'Preparation', 'Plate', 'Breakfast', 'compare'] as $tab) {
             $res->assertSee("data-wastage-open=\"{$tab}\"", false);
         }
+        $res->assertDontSee('data-wastage-open="all"', false);
         $res->assertSee('id="wastage-records-table"', false);
         $res->assertSee('data-wst-chart="bar"', false);
         $res->assertSee('id="wastage-export-excel"', false);
@@ -490,7 +492,7 @@ class WastageReportTest extends TestCase
     }
 
     // [WASTAGE-REPORT] Tampilan per peran seperti POMEC: staf input saja, HOD lengkap + hapus, GM hanya data final
-    public function test_wastage_role_views_staff_input_only_hod_full_gm_read_only_all_statuses(): void
+    public function test_wastage_role_views_staff_input_only_hod_and_gm_full_all_statuses(): void
     {
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
         $hodFnb = User::where('email', 'hod.fnb@swissbel.local')->firstOrFail();
@@ -528,9 +530,9 @@ class WastageReportTest extends TestCase
         $this->assertSame(['2026-09-01', '2026-10-01'], $dates($hod));
 
         $gmRes = $this->actingAs($gm)->get('/?tab=wastage')->assertOk();
-        $gmRes->assertSee('data-read-only="1"', false);
-        $gmRes->assertDontSee('id="wastage-manual-toggle"', false);
-        // GM melihat data yang sama dengan HOD/IT Admin, hanya tanpa kontrol input.
+        $gmRes->assertSee('data-input-only="0"', false);
+        $gmRes->assertSee('data-can-delete="1"', false);
+        // GM melihat data dan kontrol yang sama dengan HOD/IT Admin.
         $this->assertSame(['2026-09-01', '2026-10-01'], $dates($gmRes));
     }
 
@@ -618,16 +620,16 @@ class WastageReportTest extends TestCase
         $this->actingAs($staffFo)->get('/wastage/template')->assertStatus(403);
         $this->actingAs($staffFo)->get('/wastage/export/monthly/pdf?period=2026-10')->assertStatus(403);
 
-        // GM boleh lihat/unduh template & PDF, namun ditolak mengubah data
+        // GM boleh lihat/unduh template & PDF; non-F&B ditolak mengubah data
         $this->actingAs($gm)->get('/wastage/template')->assertOk();
         $this->actingAs($gm)->get('/wastage/export/monthly/pdf?period=2026-10')->assertOk();
-        $this->actingAs($gm)->post('/wastage/daily', [
+        $this->actingAs($staffFo)->post('/wastage/daily', [
             'period_month' => '2026-10',
             'record_date' => '2026-10-01',
             'covers' => 100,
         ])->assertStatus(403);
-        $this->actingAs($gm)->postJson('/wastage/preview', [])->assertStatus(403);
-        $this->actingAs($gm)->postJson('/wastage/commit', ['preview_token' => 'abc'])->assertStatus(403);
+        $this->actingAs($staffFo)->postJson('/wastage/preview', [])->assertStatus(403);
+        $this->actingAs($staffFo)->postJson('/wastage/commit', ['preview_token' => 'abc'])->assertStatus(403);
     }
 
     // [WASTAGE-REPORT] Verifikasi storeDaily tidak duplikat dengan batch Excel & YTD kumulatif terhitung ulang lintas bulan

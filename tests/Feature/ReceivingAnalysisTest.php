@@ -51,7 +51,7 @@ class ReceivingAnalysisTest extends TestCase
         $res->assertSee('id="receiving-root"', false);
         $res->assertSee('data-input-only="1"', false);
         $res->assertDontSee('id="receiving-chart-trend"', false);
-        $res->assertSee('data-sidebar-module="receiving"', false);
+        $res->assertSee('data-tab="receiving"', false);
         $res->assertSee('data-can-review="0"', false);
         $res->assertSee('data-can-approve="0"', false);
         // Payload batch & dokumen contoh ikut terkirim ke browser.
@@ -60,7 +60,7 @@ class ReceivingAnalysisTest extends TestCase
         $res->assertSee('62044');
     }
 
-    public function test_gm_can_view_and_approve_but_not_modify(): void
+    public function test_gm_has_full_receiving_access_like_it_admin(): void
     {
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
 
@@ -69,7 +69,7 @@ class ReceivingAnalysisTest extends TestCase
         $res->assertOk();
         $res->assertSee('id="receiving-root"', false);
         $res->assertSee('data-can-approve="1"', false);
-        $this->assertFalse($gm->canModifyReceiving());
+        $this->assertTrue($gm->canModifyReceiving());
         $this->assertTrue($gm->canApproveReceiving());
     }
 

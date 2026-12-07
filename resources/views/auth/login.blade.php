@@ -11,7 +11,7 @@
                 <div class="flex items-center gap-3 min-w-0">
                     <img src="{{ asset('images/swissbel-logo.png') }}" alt="Swiss-Belhotel Makassar" class="h-11 w-11 object-contain shrink-0">
                     <div class="min-w-0">
-                        <div class="text-[11px] uppercase tracking-wider text-teal font-semibold truncate">
+                        <div class="text-2xs uppercase tracking-wider text-teal font-semibold truncate">
                             Swiss-Belhotel Waterfront
                         </div>
                         <h1 class="text-base font-heading font-extrabold text-navy leading-tight truncate">
@@ -42,7 +42,7 @@
                         </span>
                     </button>
 
-                    <div class="inline-flex rounded-full bg-slate-100 p-0.5 border border-slate-200 text-[11px] font-semibold shrink-0">
+                    <div class="inline-flex rounded-full bg-slate-100 p-0.5 border border-slate-200 text-2xs font-semibold shrink-0">
                         <a href="{{ route('locale.switch', 'id') }}" class="px-2.5 py-1 rounded-full transition {{ $locale === 'id' ? 'bg-navy text-white' : 'text-slate-600 hover:text-navy' }}">ID</a>
                         <a href="{{ route('locale.switch', 'en') }}" class="px-2.5 py-1 rounded-full transition {{ $locale === 'en' ? 'bg-navy text-white' : 'text-slate-600 hover:text-navy' }}">EN</a>
                     </div>
@@ -52,7 +52,7 @@
             <!-- Compact Sign-In Form -->
             <div class="p-5 sm:p-6 space-y-4">
                 <div>
-                    <h2 class="text-sm font-heading font-bold text-navy">
+                    <h2 class="text-base font-heading font-bold text-navy">
                         {{ $locale === 'en' ? 'Sign In' : 'Masuk Sistem' }}
                     </h2>
                     <p class="text-xs text-slate-500 mt-0.5">
@@ -120,10 +120,10 @@
                         @csrf
                         <input type="hidden" id="login-as-email-input" name="email" value="{{ $firstTu->email }}">
                         <div class="flex items-center justify-between gap-2">
-                            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                            <label class="block text-2xs font-semibold uppercase tracking-wider text-slate-400">
                                 {{ $locale === 'en' ? 'Login As (Testing)' : 'Login Sebagai (Testing)' }}
                             </label>
-                            <span class="font-mono-num text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
+                            <span class="font-mono-num text-2xs px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
                                 pass: password
                             </span>
                         </div>
@@ -134,7 +134,7 @@
                                     class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50/80 hover:border-slate-300 hover:bg-white focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal flex items-center justify-between gap-2 transition cursor-pointer">
                                     <span class="flex items-center gap-2 min-w-0">
                                         <span id="login-as-label-name" class="font-semibold text-navy truncate">{{ $firstTu->name }}</span>
-                                        <span id="login-as-label-badge" class="font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal/10 text-teal shrink-0">
+                                        <span id="login-as-label-badge" class="font-mono-num text-2xs font-semibold px-1.5 py-0.5 rounded bg-teal/10 text-teal shrink-0">
                                             {{ strtoupper($firstTu->role) }} &bull; {{ $firstTu->department?->code ?? 'ALL' }}
                                         </span>
                                     </span>
@@ -151,7 +151,7 @@
                                             data-badge="{{ strtoupper($tu->role) }} • {{ $tu->department?->code ?? 'ALL' }}"
                                             class="login-as-option w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-100/80 flex items-center justify-between gap-2 text-xs transition cursor-pointer {{ $loop->first ? 'bg-slate-100/70' : '' }}">
                                             <span class="font-semibold text-navy truncate">{{ $tu->name }}</span>
-                                            <span class="font-mono-num text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
+                                            <span class="font-mono-num text-2xs font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
                                                 {{ strtoupper($tu->role) }} &bull; {{ $tu->department?->code ?? 'ALL' }}
                                             </span>
                                         </button>
@@ -169,7 +169,7 @@
             </div>
 
             <!-- Compact Footer -->
-            <div class="px-5 py-3 bg-slate-50/80 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-4 text-[11px] text-slate-500">
+            <div class="px-5 py-3 bg-slate-50/80 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-4 text-2xs text-slate-500">
                 <span>{{ $locale === 'en' ? 'Intranet & VPN' : 'Intranet & VPN' }}</span>
                 <span>{{ $locale === 'en' ? 'IT Support' : 'Bantuan: IT Dept' }}</span>
             </div>

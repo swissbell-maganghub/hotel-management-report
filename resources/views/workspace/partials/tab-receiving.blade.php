@@ -26,13 +26,20 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-1 min-w-0 max-w-3xl">
                     <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
-                        <span aria-hidden="true">&rsaquo;</span>
-                        <span>{{ $isEn ? 'Finance' : 'Finance' }}</span>
+                        @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
+                            <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
+                            <span aria-hidden="true">&rsaquo;</span>
+                            <button type="button" onclick="selectReportDepartment('FIN')" class="font-semibold text-teal hover:underline cursor-pointer">Finance</button>
+                        @else
+                            <span>Finance</span>
+                        @endif
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Receiving Analysis</span>
                     </nav>
-                    <h2 class="text-base font-heading font-extrabold text-navy truncate">Receiving Analysis{{ $receivingInputOnly ? ($isEn ? ' · Daily Document Input' : ' · Input Dokumen Harian') : '' }}</h2>
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="exec-icon" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'receiving', 'threeD' => true])</span>
+                        <h2 class="text-lg font-heading font-extrabold text-navy truncate">Receiving Analysis{{ $receivingInputOnly ? ($isEn ? ' · Daily Document Input' : ' · Input Dokumen Harian') : '' }}</h2>
+                    </div>
                     <p class="text-xs text-slate-500">
                         @if ($receivingInputOnly)
                             {{ $isEn
@@ -60,13 +67,13 @@
                 @endif
             </div>
             {{-- Status pembaruan seperti Wastage: dokumen terakhir dan antrean laporan (diisi workspace.js). --}}
-            <div id="receiving-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
+            <div id="receiving-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
         </div>
 
         @unless ($receivingInputOnly)
             <nav aria-label="{{ $isEn ? 'Receiving sections' : 'Bagian Receiving' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-                @foreach ([
-                    'overview' => $isEn ? 'Overview' : 'Ringkasan',
+                {{-- GM/IT Admin: ringkasan Receiving sudah ada di overview departemen Finance, jadi tab Ringkasan tidak diulang. --}}
+                @foreach ((($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1) ? [] : ['overview' => $isEn ? 'Overview' : 'Ringkasan']) + [
                     'documents' => $isEn ? 'Documents' : 'Dokumen',
                     'items' => $isEn ? 'Items' : 'Item',
                     'suppliers' => $isEn ? 'Suppliers' : 'Supplier',
@@ -132,7 +139,7 @@
         <div class="{{ $rCard }} p-5 space-y-4" data-rcv-trend-card>
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Receiving Trend' : 'Tren Penerimaan' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Receiving Trend' : 'Tren Penerimaan' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Value received and number of documents per period.' : 'Nilai penerimaan dan jumlah dokumen per periode.' }}</p>
                 </div>
                 <div role="group" aria-label="{{ $isEn ? 'Trend period' : 'Periode tren' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
@@ -148,14 +155,14 @@
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
             <div class="{{ $rCard }} p-5 space-y-4">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Top Suppliers' : 'Top Supplier' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Top Suppliers' : 'Top Supplier' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Highest receiving value in the selected period.' : 'Nilai penerimaan terbesar pada periode terpilih.' }}</p>
                 </div>
                 <div class="relative h-64 w-full"><canvas id="receiving-chart-supplier" role="img" aria-label="{{ $isEn ? 'Top suppliers chart' : 'Grafik top supplier' }}"></canvas></div>
             </div>
             <div class="{{ $rCard }} p-5 space-y-4">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Cost Composition' : 'Komposisi Biaya' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Cost Composition' : 'Komposisi Biaya' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Direct Used versus Inventory allocation.' : 'Alokasi Direct Used dibanding Inventory.' }}</p>
                 </div>
                 <div id="receiving-share">
@@ -171,14 +178,14 @@
             </div>
             <div class="{{ $rCard }} p-5 space-y-4">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Top Items' : 'Top Item' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Top Items' : 'Top Item' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Items with the largest amount in the selected period.' : 'Item dengan nilai terbesar pada periode terpilih.' }}</p>
                 </div>
                 <div class="relative h-64 w-full"><canvas id="receiving-chart-item" role="img" aria-label="{{ $isEn ? 'Top items chart' : 'Grafik top item' }}"></canvas></div>
             </div>
             <div class="{{ $rCard }} p-5 space-y-4">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Allocation by Account' : 'Alokasi per Akun' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Allocation by Account' : 'Alokasi per Akun' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Debit value posted to each account.' : 'Nilai debit yang dibebankan ke tiap akun.' }}</p>
                 </div>
                 <div class="relative h-64 w-full"><canvas id="receiving-chart-allocation" role="img" aria-label="{{ $isEn ? 'Allocation chart' : 'Grafik alokasi' }}"></canvas></div>
@@ -190,12 +197,12 @@
     <section data-receiving-panel="documents" class="hidden space-y-5">
         <div class="{{ $rCard }} p-5 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Receiving Documents' : 'Dokumen Penerimaan' }}</h3>
-                <p class="text-[11px] text-slate-500">{{ $isEn ? 'Click a row to see its items and allocation.' : 'Klik baris untuk melihat item dan alokasinya.' }}</p>
+                <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Receiving Documents' : 'Dokumen Penerimaan' }}</h3>
+                <p class="text-2xs text-slate-500">{{ $isEn ? 'Click a row to see its items and allocation.' : 'Klik baris untuk melihat item dan alokasinya.' }}</p>
             </div>
             <div class="overflow-x-auto">
                 <table id="receiving-documents-table" class="w-full min-w-[860px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                     <tbody class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
@@ -207,10 +214,10 @@
     {{-- Item: semua baris item periode terpilih. --}}
     <section data-receiving-panel="items" class="hidden">
         <div class="{{ $rCard }} p-5 space-y-3">
-            <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Received Items' : 'Item Diterima' }}</h3>
+            <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Received Items' : 'Item Diterima' }}</h3>
             <div class="overflow-x-auto">
                 <table id="receiving-items-table" class="w-full min-w-[820px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                     <tbody class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
@@ -221,10 +228,10 @@
     {{-- Supplier: agregat per supplier. --}}
     <section data-receiving-panel="suppliers" class="hidden">
         <div class="{{ $rCard }} p-5 space-y-3">
-            <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Supplier Summary' : 'Rekap Supplier' }}</h3>
+            <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Supplier Summary' : 'Rekap Supplier' }}</h3>
             <div class="overflow-x-auto">
                 <table id="receiving-suppliers-table" class="w-full min-w-[720px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                     <tbody class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
@@ -235,10 +242,10 @@
     {{-- Alokasi: akun Direct Used dan Inventory. --}}
     <section data-receiving-panel="allocations" class="hidden">
         <div class="{{ $rCard }} p-5 space-y-3">
-            <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Cost Allocation' : 'Alokasi Biaya' }}</h3>
+            <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Cost Allocation' : 'Alokasi Biaya' }}</h3>
             <div class="overflow-x-auto">
                 <table id="receiving-allocations-table" class="w-full min-w-[720px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                     <tbody class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
@@ -251,7 +258,7 @@
     <section class="{{ $rCard }} overflow-hidden" aria-labelledby="receiving-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
-                <h3 id="receiving-reports-title" class="text-sm font-heading font-bold text-navy">
+                <h3 id="receiving-reports-title" class="text-base font-heading font-bold text-navy">
                     {{ $isEn ? 'Receiving Reports' : 'Laporan Receiving' }}
                     <span id="receiving-batch-count" class="ml-1 font-mono-num text-slate-500"></span>
                 </h3>
@@ -267,7 +274,7 @@
         </div>
         <div class="overflow-x-auto">
             <table id="receiving-reports-table" class="w-full min-w-[760px] text-left border-collapse text-xs">
-                <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                 <tbody class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
@@ -306,7 +313,7 @@
                     <span class="min-w-0 flex-1">
                         <span id="rcv-file-name" data-empty="{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}"
                             class="block text-xs font-semibold text-navy truncate">{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}</span>
-                        <span class="block text-[11px] text-slate-500">{{ $isEn ? '.xls, .xlsx, or .csv up to 5 MB (month detected from document dates)' : '.xls, .xlsx, atau .csv, maksimal 5 MB (bulan otomatis dari tanggal dokumen)' }}</span>
+                        <span class="block text-2xs text-slate-500">{{ $isEn ? '.xls, .xlsx, or .csv up to 5 MB (month detected from document dates)' : '.xls, .xlsx, atau .csv, maksimal 5 MB (bulan otomatis dari tanggal dokumen)' }}</span>
                     </span>
                     <span class="hidden sm:inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-navy shrink-0">{{ $isEn ? 'Browse' : 'Cari file' }}</span>
                     <input type="file" name="excel_file" id="rcv-excel-file" accept=".xls,.xlsx,.csv" required aria-label="{{ $isEn ? 'Excel file' : 'File Excel' }}"
@@ -334,7 +341,7 @@
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50">
-            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
+            <p class="text-2xs text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
             <div class="flex items-center gap-2 ml-auto">
                 <button type="button" data-rcv-import-close
                     class="py-2 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-navy text-xs font-semibold transition cursor-pointer">{{ $isEn ? 'Cancel' : 'Batal' }}</button>

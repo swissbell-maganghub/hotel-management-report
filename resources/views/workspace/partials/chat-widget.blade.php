@@ -85,7 +85,7 @@
     </span>
     <span class="text-left">
         <span class="block text-xs font-heading font-bold text-navy leading-tight">Report Assistant</span>
-        <span class="block text-[10px] font-mono-num text-teal leading-tight">Read-Only &bull; {{ $user->scopeLabel($locale) }}</span>
+        <span class="block text-2xs font-mono-num text-teal leading-tight">Read-Only{!! $user->hasFullAccess() ? '' : ' &bull; '.e($user->scopeLabel($locale)) !!}</span>
     </span>
 </button>
 
@@ -116,13 +116,15 @@
             <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
                     <span class="text-xs font-heading font-bold text-navy truncate">Report Assistant</span>
-                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                    <span class="text-2xs font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                         Read-Only
                     </span>
                 </div>
-                <div class="text-[11px] font-mono-num text-slate-500 truncate">
-                    {{ $user->scopeLabel($locale) }}
-                </div>
+                @unless ($user->hasFullAccess())
+                    <div class="text-2xs font-mono-num text-slate-500 truncate">
+                        {{ $user->scopeLabel($locale) }}
+                    </div>
+                @endunless
             </div>
         </div>
 
@@ -152,11 +154,11 @@
     <div id="chat-filter-bar" class="hidden px-3.5 py-2 bg-slate-50/80 border-b border-slate-100 shrink-0">
         <div class="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/60">
             <button type="button" data-chat-filter="guide"
-                class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-navy transition cursor-pointer truncate">
+                class="px-2.5 py-1.5 rounded-lg text-2xs font-semibold text-slate-600 hover:text-navy transition cursor-pointer truncate">
                 {{ $isEn ? 'System Guide & SOP' : 'Panduan Sistem & SOP' }}
             </button>
             <button type="button" data-chat-filter="data"
-                class="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-navy transition cursor-pointer truncate">
+                class="px-2.5 py-1.5 rounded-lg text-2xs font-semibold text-slate-600 hover:text-navy transition cursor-pointer truncate">
                 {{ $isEn ? 'Reports & Analytics' : 'Laporan & Analisis Data' }}
             </button>
         </div>
@@ -177,7 +179,7 @@
                     <img src="{{ asset('images/swissbel-logo.png') }}" alt="Swiss-Belhotel" class="h-6 w-auto object-contain self-center opacity-90 shrink-0">
                 </div>
                 <div class="space-y-1">
-                    <div class="text-[13px] font-heading font-bold text-navy">
+                    <div class="text-sm font-heading font-bold text-navy">
                         {{ $isEn ? "Hello, {$user->name}" : "Halo, {$user->name}" }}
                     </div>
                     <p class="text-xs text-slate-500 leading-relaxed">
@@ -199,7 +201,7 @@
                             </span>
                             <div class="min-w-0">
                                 <div class="text-xs font-semibold text-navy leading-snug">{{ $isEn ? 'System Guide & SOP' : 'Panduan Sistem & SOP' }}</div>
-                                <div class="text-[11px] text-slate-500 leading-snug">{{ $isEn ? 'Workflows, export steps & hotel glossary' : 'Cara penggunaan, alur kerja & glosarium' }}</div>
+                                <div class="text-2xs text-slate-500 leading-snug">{{ $isEn ? 'Workflows, export steps & hotel glossary' : 'Cara penggunaan, alur kerja & glosarium' }}</div>
                             </div>
                         </div>
                         <svg class="w-4 h-4 text-slate-300 group-hover:text-teal shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -216,7 +218,7 @@
                             </span>
                             <div class="min-w-0">
                                 <div class="text-xs font-semibold text-navy leading-snug">{{ $isEn ? 'Reports & Analytics' : 'Laporan & Analisis Data' }}</div>
-                                <div class="text-[11px] text-slate-500 leading-snug">{{ $isEn ? 'Department reports, KPIs & POMEC utilities' : 'Status laporan, KPI departemen & POMEC' }}</div>
+                                <div class="text-2xs text-slate-500 leading-snug">{{ $isEn ? 'Department reports, KPIs & POMEC utilities' : 'Status laporan, KPI departemen & POMEC' }}</div>
                             </div>
                         </div>
                         <svg class="w-4 h-4 text-slate-300 group-hover:text-navy shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24">

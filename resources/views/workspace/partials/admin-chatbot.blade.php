@@ -34,7 +34,7 @@
         <div class="{{ $card }} p-5 flex flex-col gap-4">
             <div class="flex items-start justify-between gap-4">
                 <div class="space-y-1">
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ $isEn ? 'Chatbot service' : 'Layanan Chatbot' }}</div>
+                    <div class="text-2xs font-semibold uppercase tracking-wider text-slate-400">{{ $isEn ? 'Chatbot service' : 'Layanan Chatbot' }}</div>
                     <div class="flex items-center gap-2">
                         <span class="w-2.5 h-2.5 rounded-full {{ $off ? 'bg-slate-400' : 'bg-emerald-500 ring-4 ring-emerald-500/15' }}"></span>
                         <span class="font-heading font-bold text-lg text-navy">{{ $off ? ($isEn ? 'Off' : 'Nonaktif') : ($isEn ? 'Active' : 'Aktif') }}</span>
@@ -60,7 +60,7 @@
         <div class="{{ $card }} p-5 flex flex-col gap-4">
             <div class="flex items-start justify-between gap-4">
                 <div class="space-y-1 min-w-0">
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ $isEn ? 'AI connection' : 'Koneksi AI' }} • <span class="font-mono-num normal-case tracking-normal">{{ $resolvedCb['provider'] }} / {{ $resolvedCb['model'] }}</span></div>
+                    <div class="text-2xs font-semibold uppercase tracking-wider text-slate-400">{{ $isEn ? 'AI connection' : 'Koneksi AI' }} • <span class="font-mono-num normal-case tracking-normal">{{ $resolvedCb['provider'] }} / {{ $resolvedCb['model'] }}</span></div>
                     <div class="flex items-center gap-2" data-ai-status>
                         <span data-ai-dot class="w-2.5 h-2.5 rounded-full {{ $aiOk ? 'bg-emerald-500 ring-4 ring-emerald-500/15' : 'bg-amber-500 ring-4 ring-amber-500/15' }}"></span>
                         <span data-ai-current class="font-heading font-bold text-lg text-navy truncate">{{ $aiCheck['current'] ?? '-' }}</span>
@@ -71,7 +71,7 @@
                 </button>
             </div>
             <p data-ai-advice class="text-xs text-slate-500 leading-relaxed">{{ $aiCheck['advice'] ?? '' }}</p>
-            <p class="text-[11px] text-slate-400">{{ $isEn ? 'Testing also clears the automatic AI pause after repeated failures, so a recovered model is used immediately.' : 'Tes juga membuka jeda otomatis AI (setelah gagal berturut-turut), sehingga AI yang sudah pulih langsung dipakai lagi.' }} <span data-ai-time></span></p>
+            <p class="text-2xs text-slate-400">{{ $isEn ? 'Testing also clears the automatic AI pause after repeated failures, so a recovered model is used immediately.' : 'Tes juga membuka jeda otomatis AI (setelah gagal berturut-turut), sehingga AI yang sudah pulih langsung dipakai lagi.' }} <span data-ai-time></span></p>
         </div>
     </div>
 
@@ -117,12 +117,12 @@
                 @endphp
                 @foreach ($stats as [$label, $value])
                     <div class="rounded-xl border border-slate-200/80 bg-alabaster px-3 py-2.5">
-                        <div class="text-[11px] text-slate-500">{{ $label }}</div>
-                        <div class="font-mono-num font-bold text-navy text-lg">{{ $value }}</div>
+                        <div class="text-2xs text-slate-500">{{ $label }}</div>
+                        <div class="font-mono-num font-bold text-navy text-2xl">{{ $value }}</div>
                     </div>
                 @endforeach
             </div>
-            <p class="text-[11px] text-slate-400">{{ $isEn ? 'Latency is measured only on answers that used the AI model.' : 'Latensi hanya dihitung untuk jawaban yang memakai model AI.' }}</p>
+            <p class="text-2xs text-slate-400">{{ $isEn ? 'Latency is measured only on answers that used the AI model.' : 'Latensi hanya dihitung untuk jawaban yang memakai model AI.' }}</p>
 
             <div class="grid lg:grid-cols-2 gap-5">
                 <div>
@@ -151,8 +151,8 @@
                                         {{ $isEn ? 'Make article' : 'Jadikan artikel' }}
                                     </button>
                                 </div>
-                                <div class="text-[11px] text-slate-400 font-mono-num">{{ $d->source }} • {{ $d->user?->name ?? '-' }} • {{ $d->created_at?->timezone('Asia/Makassar')->format('d M H:i') }}</div>
-                                @if ($d->comment)<div class="text-[11px] text-slate-500 italic">“{{ $d->comment }}”</div>@endif
+                                <div class="text-2xs text-slate-400 font-mono-num">{{ $d->source }} • {{ $d->user?->name ?? '-' }} • {{ $d->created_at?->timezone('Asia/Makassar')->format('d M H:i') }}</div>
+                                @if ($d->comment)<div class="text-2xs text-slate-500 italic">“{{ $d->comment }}”</div>@endif
                             </li>
                         @empty
                             <li class="px-3 py-4 text-center text-slate-400">{{ $isEn ? 'No down-votes yet.' : 'Belum ada jawaban yang dinilai kurang tepat.' }}</li>
@@ -162,7 +162,7 @@
             </div>
 
             @if (! empty($ins['by_source']))
-                <div class="flex flex-wrap gap-1.5 text-[11px]">
+                <div class="flex flex-wrap gap-1.5 text-2xs">
                     @foreach ($ins['by_source'] as $src => $n)
                         <span class="px-2 py-0.5 rounded-full border border-slate-200 bg-slate-50 text-slate-600 font-mono-num">{{ $src }}: {{ $n }}</span>
                     @endforeach
@@ -200,7 +200,7 @@
                             <td class="py-3 px-4 text-slate-500">{{ $k->roles ? collect($k->roles)->map(fn ($r) => $roleOptions[$r] ?? $r)->implode(', ') : ($isEn ? 'All' : 'Semua') }}</td>
                             <td class="py-3 px-4 text-right font-mono-num">{{ $k->hits }}</td>
                             <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border {{ $k->is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200' }}">{{ $k->is_active ? ($isEn ? 'Active' : 'Aktif') : ($isEn ? 'Inactive' : 'Nonaktif') }}</span>
+                                <span class="px-2 py-0.5 rounded-full text-2xs font-semibold border {{ $k->is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200' }}">{{ $k->is_active ? ($isEn ? 'Active' : 'Aktif') : ($isEn ? 'Inactive' : 'Nonaktif') }}</span>
                             </td>
                             <td class="py-3 px-4 text-right whitespace-nowrap">
                                 <button type="button" data-kb-edit="{{ json_encode($k->only(['id', 'type', 'title', 'triggers', 'body_id', 'body_en', 'roles', 'priority', 'is_active', 'hits'])) }}" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy font-semibold transition cursor-pointer">{{ $isEn ? 'Edit' : 'Ubah' }}</button>
@@ -240,7 +240,7 @@
     {{-- Editor (native <dialog>) --}}
     @php
         $field = 'w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 placeholder:text-slate-400 transition focus:outline-none focus:border-navy/40 focus:ring-4 focus:ring-navy/10 aria-[invalid=true]:border-rose-400 aria-[invalid=true]:ring-rose-100';
-        $sectionTitle = 'text-[11px] font-semibold uppercase tracking-wider text-slate-400';
+        $sectionTitle = 'text-2xs font-semibold uppercase tracking-wider text-slate-400';
         $typeHelp = [
             'glossary' => $isEn ? 'Meaning of a term or abbreviation' : 'Arti istilah atau singkatan',
             'guide' => $isEn ? 'Steps to use the application' : 'Langkah memakai aplikasi',
@@ -260,7 +260,7 @@
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
                     </div>
                     <div class="min-w-0">
-                        <h3 id="kb-dialog-title" class="font-heading font-bold text-navy text-lg leading-tight">{{ $isEn ? 'New article' : 'Artikel baru' }}</h3>
+                        <h3 id="kb-dialog-title" class="font-heading font-bold text-navy text-base leading-tight">{{ $isEn ? 'New article' : 'Artikel baru' }}</h3>
                         <p class="text-xs text-slate-500 mt-0.5">{{ $isEn ? 'The assistant shows this answer word-for-word. It goes live as soon as you save.' : 'Asisten menampilkan jawaban ini apa adanya. Langsung berlaku setelah disimpan.' }}</p>
                     </div>
                 </div>
@@ -287,7 +287,7 @@
                                 <label class="relative flex flex-col gap-0.5 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer transition hover:border-slate-300 has-[:checked]:border-navy has-[:checked]:bg-navy/[0.03] has-[:checked]:ring-4 has-[:checked]:ring-navy/5 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-navy/15">
                                     <input type="radio" name="type" value="{{ $v }}" class="sr-only peer">
                                     <span class="text-sm font-semibold text-slate-700 peer-checked:text-navy">{{ $l }}</span>
-                                    <span class="text-[11px] text-slate-500">{{ $typeHelp[$v] }}</span>
+                                    <span class="text-2xs text-slate-500">{{ $typeHelp[$v] }}</span>
                                     <svg class="hidden peer-checked:block absolute top-2.5 right-2.5 w-4 h-4 text-navy" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
                                 </label>
                             @endforeach
@@ -300,9 +300,9 @@
                     <div class="{{ $sectionTitle }}">2 · {{ $isEn ? 'When is it used?' : 'Kapan artikel ini dipakai?' }}</div>
                     <label class="block space-y-1.5">
                         <span class="text-xs font-semibold text-slate-700">{{ $isEn ? 'Triggers — one rule per line' : 'Pemicu — satu aturan per baris' }}</span>
-                        <textarea name="triggers" required rows="4" spellcheck="false" class="{{ $field }} font-mono-num text-[13px] leading-relaxed resize-y" placeholder="cara|sop|prosedur + check in|checkin&#10;=checkin"></textarea>
+                        <textarea name="triggers" required rows="4" spellcheck="false" class="{{ $field }} font-mono-num text-xs leading-relaxed resize-y" placeholder="cara|sop|prosedur + check in|checkin&#10;=checkin"></textarea>
                     </label>
-                    <div class="grid sm:grid-cols-3 gap-2 text-[11px] text-slate-600">
+                    <div class="grid sm:grid-cols-3 gap-2 text-2xs text-slate-600">
                         <div class="rounded-lg bg-slate-50 border border-slate-100 px-3 py-2"><code class="font-mono-num font-semibold text-navy">a|b</code> — {{ $isEn ? 'any of these words' : 'salah satu kata ini' }}</div>
                         <div class="rounded-lg bg-slate-50 border border-slate-100 px-3 py-2"><code class="font-mono-num font-semibold text-navy">a + b</code> — {{ $isEn ? 'every group must appear' : 'semua kelompok harus ada' }}</div>
                         <div class="rounded-lg bg-slate-50 border border-slate-100 px-3 py-2"><code class="font-mono-num font-semibold text-navy">=a</code> — {{ $isEn ? 'the whole message is exactly a' : 'pesan persis berisi a' }}</div>
@@ -329,14 +329,14 @@
                         <div class="space-y-1.5">
                             <textarea name="body_id" required rows="9" maxlength="5000" data-kb-body="id" class="{{ $field }} leading-relaxed resize-y" placeholder="{{ $isEn ? 'Write the answer…' : 'Tulis jawaban…' }}&#10;&#10;**{{ $isEn ? 'Steps' : 'Langkah' }}:**&#10;1. …&#10;2. …"></textarea>
                             <textarea name="body_en" rows="9" maxlength="5000" data-kb-body="en" class="{{ $field }} leading-relaxed resize-y hidden" placeholder="{{ $isEn ? 'English answer (falls back to Indonesian when empty)' : 'Jawaban bahasa Inggris (kosong = pakai Bahasa Indonesia)' }}"></textarea>
-                            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                            <div class="flex items-center justify-between text-2xs text-slate-400">
                                 <span><code class="font-mono-num">**{{ $isEn ? 'bold' : 'tebal' }}**</code> · <code class="font-mono-num">- {{ $isEn ? 'bullet' : 'poin' }}</code> · <code class="font-mono-num">1. {{ $isEn ? 'step' : 'langkah' }}</code></span>
                                 <span class="font-mono-num" data-count-for="body">0/5000</span>
                             </div>
                         </div>
                         <div class="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 flex flex-col min-h-[180px]">
-                            <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">{{ $isEn ? 'Preview — as users will see it' : 'Pratinjau — seperti yang dilihat user' }}</div>
-                            <div data-kb-preview class="bg-white border border-slate-200/80 rounded-2xl rounded-tl-md px-3.5 py-2.5 text-[13px] text-slate-700 leading-relaxed space-y-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"></div>
+                            <div class="text-2xs font-semibold uppercase tracking-wider text-slate-400 mb-2">{{ $isEn ? 'Preview — as users will see it' : 'Pratinjau — seperti yang dilihat user' }}</div>
+                            <div data-kb-preview class="bg-white border border-slate-200/80 rounded-2xl rounded-tl-md px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed space-y-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"></div>
                         </div>
                     </div>
                 </section>
@@ -354,13 +354,13 @@
                                     </label>
                                 @endforeach
                             </div>
-                            <p class="text-[11px] text-slate-400">{{ $isEn ? 'None selected = everyone.' : 'Tidak ada yang dipilih = semua role.' }}</p>
+                            <p class="text-2xs text-slate-400">{{ $isEn ? 'None selected = everyone.' : 'Tidak ada yang dipilih = semua role.' }}</p>
                         </fieldset>
                         <div class="flex gap-5">
                             <label class="space-y-1.5">
                                 <span class="block text-xs font-semibold text-slate-700">{{ $isEn ? 'Priority' : 'Prioritas' }}</span>
                                 <input name="priority" type="number" min="-100" max="100" value="0" class="{{ $field }} w-24 font-mono-num">
-                                <span class="block text-[11px] text-slate-400 max-w-[150px]">{{ $isEn ? 'Higher wins when two articles match.' : 'Lebih tinggi menang bila dua artikel cocok.' }}</span>
+                                <span class="block text-2xs text-slate-400 max-w-[150px]">{{ $isEn ? 'Higher wins when two articles match.' : 'Lebih tinggi menang bila dua artikel cocok.' }}</span>
                             </label>
                             <div class="space-y-1.5">
                                 <span class="block text-xs font-semibold text-slate-700">Status</span>
@@ -379,9 +379,9 @@
 
             {{-- Footer --}}
             <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-t border-slate-100 bg-slate-50/70">
-                <span data-kb-meta class="text-[11px] text-slate-400"></span>
+                <span data-kb-meta class="text-2xs text-slate-400"></span>
                 <div class="flex items-center gap-2 ml-auto">
-                    <span class="hidden sm:inline text-[11px] text-slate-400 mr-1"><kbd class="font-mono-num">Ctrl</kbd> + <kbd class="font-mono-num">Enter</kbd> {{ $isEn ? 'to save' : 'untuk simpan' }}</span>
+                    <span class="hidden sm:inline text-2xs text-slate-400 mr-1"><kbd class="font-mono-num">Ctrl</kbd> + <kbd class="font-mono-num">Enter</kbd> {{ $isEn ? 'to save' : 'untuk simpan' }}</span>
                     <button type="button" data-kb-cancel class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 transition cursor-pointer">{{ $isEn ? 'Cancel' : 'Batal' }}</button>
                     <button type="submit" data-kb-save class="px-5 py-2 rounded-xl bg-navy text-white text-xs font-semibold hover:bg-navy/90 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait">{{ $isEn ? 'Save article' : 'Simpan artikel' }}</button>
                 </div>

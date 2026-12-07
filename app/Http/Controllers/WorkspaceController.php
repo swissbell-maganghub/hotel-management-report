@@ -62,7 +62,6 @@ class WorkspaceController extends Controller
             DepartmentReport::STATUS_IN_REVIEW,
         ])->count();
         $returnedCount = $reports->where('status', DepartmentReport::STATUS_RETURNED)->count();
-        $draftCount = $reports->where('status', DepartmentReport::STATUS_DRAFT)->count();
         // Final = disetujui GM; "reviewed" kini berarti disetujui HOD dan menunggu GM.
         $reviewedCount = $reports->where('status', DepartmentReport::STATUS_APPROVED)->count();
         $awaitingGmCount = $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count();
@@ -281,10 +280,6 @@ class WorkspaceController extends Controller
             ? $this->buildTopologySummary($topologyComponents)
             : [];
 
-        $gmCharts = $user->canViewExecutiveDashboard()
-            ? $this->buildGmCharts($reports, $hotelPulse)
-            : null;
-
         // Admin User, Template & Audit Data (IT Admin only)
         $managedUsers = collect();
         if ($user->canManageUsers()) {
@@ -307,7 +302,7 @@ class WorkspaceController extends Controller
         $allTemplates = $user->canManageUsers()
             ? ReportTemplate::with('department')->orderBy('department_id')->get()
             : collect();
-        $auditLogs = $user->canManageUsers()
+        $auditLogs = $user->canViewAuditTrail()
             ? AuditLog::with('user')->latest('created_at')->limit(250)->get()
             : collect();
         $reportHistories = $reports->isNotEmpty()
@@ -364,9 +359,16 @@ class WorkspaceController extends Controller
         // [RECEIVING-ANALYSIS] END
 
         // Available tabs based on RBAC
-        $allowedTabs = ['dashboard'];
-        if ($user->isItAdmin()) {
+        // GM dan IT Admin mendapat menu yang sama; Audit Trail khusus IT Admin.
+        // 'home' = Main Navigation: halaman awal berisi shortcut ke departemen & fitur.
+        $allowedTabs = ['home', 'dashboard'];
+        if ($user->canViewExecutiveDashboard()) {
             $allowedTabs[] = 'executive';
+            // Modul eksekutif baru: Regional Report, WhatsApp Revenue, dan Online Revenue Sync.
+            // Halamannya masih kerangka (placeholder), jadi hanya GM & IT Admin yang melihat menunya.
+            $allowedTabs[] = 'regional';
+            $allowedTabs[] = 'whatsapp';
+            $allowedTabs[] = 'online';
         }
         $allowedTabs[] = 'reports';
         if ($canPomec) {
@@ -377,7 +379,11 @@ class WorkspaceController extends Controller
         }
         if ($user->canManageUsers()) {
             $allowedTabs[] = 'admin';
+        }
+        if ($user->canViewAuditTrail()) {
             $allowedTabs[] = 'audit';
+        }
+        if ($user->canManageUsers()) {
             $allowedTabs[] = 'chatbot';
         }
 
@@ -391,7 +397,7 @@ class WorkspaceController extends Controller
             $allowedTabs[] = 'receiving';
         }
 
-        $activeTab = $request->query('tab', 'dashboard');
+        $activeTab = $request->query('tab', 'home');
         if (! in_array($activeTab, $allowedTabs, true)) {
             $activeTab = 'dashboard';
         }
@@ -402,14 +408,12 @@ class WorkspaceController extends Controller
             : $operationalDepartments->whereIn('id', $accessibleDeptIds)
         )->values();
         $requestedDept = strtoupper(trim((string) $request->query('dept', '')));
-        // Departemen yang melapor lewat modul: halaman departemennya adalah halaman modul (pola POMEC).
-        // Finance sengaja tidak masuk daftar ini: baris Finance tetap membuka laporan FIN-RECON,
-        // Receiving Analysis hanya dibuka lewat submenu.
+        // Staf/HOD Engineering & F&B tidak punya menu Laporan: halaman laporannya adalah modulnya.
+        // GM/IT Admin tetap ke overview departemen; modul dibuka lewat sub-menu.
         $moduleTabs = array_filter(['ENG' => $canPomec ? 'pomec' : null, 'FNB' => $canWastage ? 'wastage' : null]);
         $onlyDept = $accessibleDepts->count() === 1 ? $accessibleDepts->first()->code : null;
-        $moduleDept = $requestedDept !== '' ? $requestedDept : $onlyDept;
-        if ($activeTab === 'reports' && isset($moduleTabs[$moduleDept])) {
-            $activeTab = $moduleTabs[$moduleDept];
+        if ($activeTab === 'reports' && isset($moduleTabs[$onlyDept])) {
+            $activeTab = $moduleTabs[$onlyDept];
         }
         $activeReportDept = ($activeTab === 'reports' && $accessibleDepts->contains(fn ($d) => $d->code === $requestedDept))
             ? $requestedDept
@@ -428,7 +432,6 @@ class WorkspaceController extends Controller
             'reports' => $reports,
             'pendingReviewCount' => $pendingReviewCount,
             'returnedCount' => $returnedCount,
-            'draftCount' => $draftCount,
             'reviewedCount' => $reviewedCount,
             'canPomec' => $canPomec,
             'awaitingGmCount' => $awaitingGmCount,
@@ -440,7 +443,6 @@ class WorkspaceController extends Controller
             'departmentMatrix' => $departmentMatrix,
             'hotelPulse' => $hotelPulse,
             'topologySummary' => $topologySummary,
-            'gmCharts' => $gmCharts,
             'reportHistories' => $reportHistories,
             'databaseStats' => $databaseStats,
             'backupFiles' => $backupFiles,
@@ -495,8 +497,9 @@ class WorkspaceController extends Controller
     private function buildDepartmentMatrix($departments, $reports)
     {
         $byDept = $reports->groupBy('department_id');
+        $currentMonth = now()->timezone('Asia/Makassar')->format('Y-m');
 
-        return $departments->map(function (Department $dept) use ($byDept) {
+        return $departments->map(function (Department $dept) use ($byDept, $currentMonth) {
             $deptReports = $byDept->get($dept->id, collect());
             /** @var DepartmentReport|null $latest */
             $latest = $deptReports->first();
@@ -505,6 +508,9 @@ class WorkspaceController extends Controller
             return [
                 'department' => $dept,
                 'latest' => $latest,
+                // Sudah mengirim laporan untuk bulan berjalan; draft dan yang dikembalikan belum dihitung.
+                'reported_this_month' => $deptReports->contains(fn (DepartmentReport $r) => $r->period_date?->format('Y-m') === $currentMonth
+                    && ! in_array($r->status, [DepartmentReport::STATUS_DRAFT, DepartmentReport::STATUS_RETURNED], true)),
                 'latest_wita' => $latestTs
                     ? $latestTs->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA'
                     : null,
@@ -645,31 +651,6 @@ class WorkspaceController extends Controller
             'last_checked_wita' => $latestChecked
                 ? $latestChecked->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA'
                 : null,
-        ];
-    }
-
-    /**
-     * Prepare clean time-series and distribution datasets for GM Executive Dashboard charts.
-     */
-    private function buildGmCharts($reports, array $hotelPulse): array
-    {
-        $hk = $hotelPulse['hk'] ?? [];
-
-        return [
-            'reportStatus' => [
-                'approved' => $reports->where('status', DepartmentReport::STATUS_APPROVED)->count(),
-                'reviewed' => $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count(),
-                'submitted' => $reports->whereIn('status', [DepartmentReport::STATUS_SUBMITTED, DepartmentReport::STATUS_IN_REVIEW])->count(),
-                'returned' => $reports->where('status', DepartmentReport::STATUS_RETURNED)->count(),
-                'draft' => $reports->where('status', DepartmentReport::STATUS_DRAFT)->count(),
-                'total' => $reports->count(),
-            ],
-            'hkRooms' => [
-                'vc' => (int) ($hk['vc'] ?? 0),
-                'oc' => (int) ($hk['oc'] ?? 0),
-                'vd' => (int) ($hk['vd'] ?? 0),
-                'ooo' => (int) ($hk['ooo'] ?? 0),
-            ],
         ];
     }
 }

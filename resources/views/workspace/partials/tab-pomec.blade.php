@@ -21,12 +21,17 @@
                         @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
                             <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
                             <span aria-hidden="true">&rsaquo;</span>
+                            <button type="button" onclick="selectReportDepartment('ENG')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $engName }}</button>
+                        @else
+                            <span>{{ $engName }}</span>
                         @endif
-                        <span>{{ $engName }}</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">POMEC Control</span>
                     </nav>
-                    <h2 class="text-base font-heading font-extrabold text-navy truncate">POMEC Control{{ $pomecInputOnly ? ($isEn ? ' · Daily Data Input' : ' · Input Data Harian') : '' }}</h2>
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="exec-icon" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'pomec', 'threeD' => true])</span>
+                        <h2 class="text-lg font-heading font-extrabold text-navy truncate">POMEC Control{{ $pomecInputOnly ? ($isEn ? ' · Daily Data Input' : ' · Input Data Harian') : '' }}</h2>
+                    </div>
                     @if ($pomecInputOnly)
                         <p class="text-xs text-slate-500">{{ $isEn
                             ? 'Upload the Excel file or add data manually, then send it to the Head of Department. Check below which dates are still missing and the status of your reports.'
@@ -51,13 +56,14 @@
                     </div>
                 @endif
             </div>
-            <div id="pomec-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
+            <div id="pomec-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
         </div>
 
         @unless ($pomecInputOnly)
             {{-- Tab navigasi bergaris bawah: berbeda bentuk dari filter supaya tidak tertukar. --}}
             <nav aria-label="{{ $isEn ? 'POMEC sections' : 'Bagian POMEC' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-                @foreach (['all' => $isEn ? 'Overview' : 'Ringkasan'] + array_map(fn ($type) => $type[$isEn ? 'en' : 'id'], $pomecTypes) + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
+                {{-- GM/IT Admin: ringkasan POMEC sudah ada di overview departemen Engineering, jadi tab Ringkasan tidak diulang. --}}
+                @foreach (($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1 ? [] : ['all' => $isEn ? 'Overview' : 'Ringkasan']) + array_map(fn ($type) => $type[$isEn ? 'en' : 'id'], $pomecTypes) + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
                     <button type="button" data-pomec-open="{{ $key }}" aria-pressed="false" class="pomec-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
                 @endforeach
             </nav>
@@ -90,24 +96,24 @@
                 </summary>
                 <div class="absolute left-0 z-20 mt-1 w-80 rounded-xl border border-slate-200 bg-white shadow-lg p-3 space-y-3">
                     <div class="space-y-1">
-                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Chart type' : 'Jenis grafik' }}</p>
+                        <p class="text-2xs font-semibold text-slate-500">{{ $isEn ? 'Chart type' : 'Jenis grafik' }}</p>
                         <div role="group" class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
-                            @foreach (['bar' => $isEn ? '3D Column' : 'Kolom 3D', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area', 'pie' => 'Pie', 'doughnut' => $isEn ? 'Doughnut' : 'Donat'] as $key => $label)
+                            @foreach (['bar' => $isEn ? 'Column' : 'Kolom', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area', 'pie' => 'Pie', 'doughnut' => $isEn ? 'Doughnut' : 'Donat'] as $key => $label)
                                 <button type="button" data-pomec-chart="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
                             @endforeach
                         </div>
                     </div>
                     <div class="space-y-1">
-                        <p class="text-[11px] font-semibold text-slate-500">{{ $isEn ? 'Series layout' : 'Tata letak seri' }}</p>
+                        <p class="text-2xs font-semibold text-slate-500">{{ $isEn ? 'Series layout' : 'Tata letak seri' }}</p>
                         <div role="group" class="flex gap-1 p-1 rounded-xl bg-slate-100">
                             @foreach (['stack' => $isEn ? 'Stacked' : 'Bertumpuk', 'group' => $isEn ? 'Grouped' : 'Berkelompok'] as $key => $label)
                                 <button type="button" data-pomec-stack="{{ $key }}" aria-pressed="false" class="{{ $segBtn }}">{{ $label }}</button>
                             @endforeach
                         </div>
-                        <p class="text-[10px] text-slate-400">{{ $isEn ? 'Line charts are always grouped. Pie and doughnut show each series\' share of the period.' : 'Grafik garis selalu berkelompok. Pie dan donat menampilkan porsi tiap seri dalam periode.' }}</p>
+                        <p class="text-2xs text-slate-400">{{ $isEn ? 'Line charts are always grouped. Pie and doughnut show each series\' share of the period.' : 'Grafik garis selalu berkelompok. Pie dan donat menampilkan porsi tiap seri dalam periode.' }}</p>
                     </div>
                     {{-- Validasi: grafik di tab ini yang tidak bisa memakai jenis terpilih (diisi workspace.js). --}}
-                    <p id="pomec-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800"></p>
+                    <p id="pomec-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-2xs text-amber-800"></p>
                 </div>
             </details>
             {{-- Tab Perbandingan: kontrol periodenya dua bulan. --}}
@@ -167,7 +173,7 @@
                         </span>
                         <span class="min-w-0 flex-1">
                             <span id="pomec-file-name" data-empty="{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}" class="block text-xs font-semibold text-navy truncate">{{ $isEn ? 'Choose a file or drop it here' : 'Pilih file atau seret ke sini' }}</span>
-                            <span id="pomec-file-info" data-empty="{{ $isEn ? '.xlsx or .xls, up to 5 MB' : '.xlsx atau .xls, maksimal 5 MB' }}" class="block text-[11px] text-slate-500">{{ $isEn ? '.xlsx or .xls, up to 5 MB' : '.xlsx atau .xls, maksimal 5 MB' }}</span>
+                            <span id="pomec-file-info" data-empty="{{ $isEn ? '.xlsx or .xls, up to 5 MB' : '.xlsx atau .xls, maksimal 5 MB' }}" class="block text-2xs text-slate-500">{{ $isEn ? '.xlsx or .xls, up to 5 MB' : '.xlsx atau .xls, maksimal 5 MB' }}</span>
                         </span>
                         <span class="hidden sm:inline-block px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-navy shrink-0">{{ $isEn ? 'Browse' : 'Cari file' }}</span>
                         <input type="file" name="excel_file" id="pomec-file-input" accept=".xlsx,.xls" required aria-label="{{ $isEn ? 'Excel file' : 'File Excel' }}" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
@@ -192,7 +198,7 @@
             </div>
 
             <div class="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50">
-                <p class="text-[11px] text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
+                <p class="text-2xs text-slate-500">{{ $isEn ? 'Nothing is saved until you confirm.' : 'Belum ada yang tersimpan sebelum dikonfirmasi.' }}</p>
                 <div class="flex items-center gap-2 ml-auto">
                     <button type="button" data-pomec-close class="py-2 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-navy text-xs font-semibold transition cursor-pointer">{{ $isEn ? 'Cancel' : 'Batal' }}</button>
                     <button type="submit" form="pomec-preview-form" id="pomec-preview-btn" data-busy="{{ $isEn ? 'Checking…' : 'Memeriksa…' }}" class="py-2 px-4 rounded-xl bg-teal hover:bg-teal-light text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">{{ $isEn ? 'Check File' : 'Periksa File' }}</button>
@@ -271,7 +277,7 @@
     <div id="pomec-compare-view" class="hidden space-y-4">
         <div class="{{ $pomecCard }} p-5 space-y-5">
             <div>
-                <h3 id="pomec-cmp-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulanan' }}</h3>
+                <h3 id="pomec-cmp-title" class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Monthly Comparison' : 'Perbandingan Bulanan' }}</h3>
                 <p class="text-xs text-slate-500">{{ $isEn ? 'Changes are per day, so a month that is not yet complete is still compared fairly.' : 'Perubahan dihitung per hari, jadi bulan yang belum lengkap tetap dibandingkan dengan adil.' }}</p>
             </div>
             {{-- Ringkasan otomatis: utilitas yang paling berubah, tanggal dengan selisih terbesar, selisih biaya. --}}
@@ -289,7 +295,7 @@
         <div class="{{ $pomecCard }} p-5 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Trend by Utility' : 'Tren per Utilitas' }}</h3>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Trend by Utility' : 'Tren per Utilitas' }}</h3>
                     <p class="text-xs text-slate-500">{{ $isEn ? 'Utility and measure apply to both charts below.' : 'Pilihan utilitas dan ukuran berlaku untuk kedua grafik di bawah.' }}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
@@ -309,7 +315,7 @@
             <div class="space-y-2">
                 <div>
                     <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Monthly trend' : 'Tren bulanan' }}</p>
-                    <p id="pomec-cmp-monthly-note" class="text-[11px] text-slate-500"></p>
+                    <p id="pomec-cmp-monthly-note" class="text-2xs text-slate-500"></p>
                 </div>
                 <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                     <canvas id="pomec-cmp-monthly" role="img"></canvas>
@@ -318,7 +324,7 @@
             <div class="space-y-2 pt-4 border-t border-slate-100">
                 <div>
                     <p class="text-xs font-semibold text-navy">{{ $isEn ? 'Day by day' : 'Per tanggal' }}</p>
-                    <p id="pomec-cmp-daily-note" class="text-[11px] text-slate-500"></p>
+                    <p id="pomec-cmp-daily-note" class="text-2xs text-slate-500"></p>
                 </div>
                 <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                     <canvas id="pomec-cmp-daily" role="img"></canvas>
@@ -329,7 +335,7 @@
 
         <div class="{{ $pomecCard }} overflow-x-auto">
             <table class="w-full min-w-[640px] text-left border-collapse text-xs">
-                <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
                         <th class="py-3 px-5">{{ $isEn ? 'Utility' : 'Utilitas' }}</th>
                         <th id="pomec-cmp-head-a" class="py-3 px-5 text-right"></th>
@@ -347,36 +353,36 @@
         {{-- Kartu ringkas berwarna, gaya sama dengan "Analitik Laporan" di halaman departemen lain. --}}
         <dl class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div class="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-1 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
-                <dt id="pomec-cost-title" class="text-[11px] font-medium text-slate-500"></dt>
-                <dd id="pomec-month-cost" class="text-xl font-heading font-extrabold font-mono-num text-navy">-</dd>
-                <dd id="pomec-cost-note" class="text-[10px] font-mono-num text-slate-400"></dd>
+                <dt id="pomec-cost-title" class="text-2xs font-medium text-slate-500"></dt>
+                <dd id="pomec-month-cost" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</dd>
+                <dd id="pomec-cost-note" class="text-2xs font-mono-num text-slate-400"></dd>
             </div>
             <div class="rounded-xl border border-emerald-200/70 bg-emerald-50/50 p-3.5 space-y-1">
-                <dt class="text-[11px] font-medium text-emerald-800">{{ $isEn ? 'Daily average' : 'Rata-rata harian' }}</dt>
-                <dd id="pomec-cost-avg" class="text-xl font-heading font-extrabold font-mono-num text-emerald-700">-</dd>
-                <dd class="text-[10px] font-mono-num text-emerald-700/80">{{ $isEn ? 'cost per recorded day' : 'biaya per hari tercatat' }}</dd>
+                <dt class="text-2xs font-medium text-emerald-800">{{ $isEn ? 'Daily average' : 'Rata-rata harian' }}</dt>
+                <dd id="pomec-cost-avg" class="text-2xl font-heading font-extrabold font-mono-num text-emerald-700">-</dd>
+                <dd class="text-2xs font-mono-num text-emerald-700/80">{{ $isEn ? 'cost per recorded day' : 'biaya per hari tercatat' }}</dd>
             </div>
             <div id="pomec-kpi-action-card" role="button" tabindex="0" title="{{ $isEn ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD' }}" class="rounded-xl border border-amber-200/70 bg-amber-50/50 hover:border-amber-300 p-3.5 space-y-1 transition cursor-pointer">
-                <dt class="text-[11px] font-medium text-amber-800">{{ $isEn ? 'Needs Action' : 'Perlu Tindakan' }} &rarr;</dt>
-                <dd id="pomec-kpi-action" class="text-xl font-heading font-extrabold font-mono-num text-amber-700">0</dd>
-                <dd id="pomec-kpi-action-sub" class="text-[10px] font-mono-num text-amber-700/80"></dd>
+                <dt class="text-2xs font-medium text-amber-800">{{ $isEn ? 'Needs Action' : 'Perlu Tindakan' }} &rarr;</dt>
+                <dd id="pomec-kpi-action" class="text-2xl font-heading font-extrabold font-mono-num text-amber-700">0</dd>
+                <dd id="pomec-kpi-action-sub" class="text-2xs font-mono-num text-amber-700/80"></dd>
             </div>
             <div class="rounded-xl border border-cyan-200/70 bg-cyan-50/50 p-3.5 space-y-1">
-                <dt id="pomec-cost-vs-label" class="text-[11px] font-medium text-teal"></dt>
-                <dd id="pomec-cost-vs" class="text-xl font-heading font-extrabold font-mono-num text-teal">-</dd>
-                <dd class="text-[10px] font-mono-num text-slate-500">{{ $isEn ? 'cost per day' : 'biaya per hari' }}</dd>
+                <dt id="pomec-cost-vs-label" class="text-2xs font-medium text-teal"></dt>
+                <dd id="pomec-cost-vs" class="text-2xl font-heading font-extrabold font-mono-num text-teal">-</dd>
+                <dd class="text-2xs font-mono-num text-slate-500">{{ $isEn ? 'cost per day' : 'biaya per hari' }}</dd>
             </div>
         </dl>
 
         <div id="pomec-cost-card" class="{{ $pomecCard }} p-5 space-y-4">
             <div>
-                <h3 id="pomec-cost-chart-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Daily Utility Cost' : 'Biaya Utilitas Harian' }}</h3>
+                <h3 id="pomec-cost-chart-title" class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Daily Utility Cost' : 'Biaya Utilitas Harian' }}</h3>
                 <p class="text-xs text-slate-500">{{ $isEn ? 'Electricity + Water, before tax' : 'Listrik + Air, sebelum pajak' }}</p>
             </div>
             <div class="relative h-56 lg:h-64 2xl:h-72 w-full">
                 <canvas id="pomec-chart-cost" role="img" aria-label="{{ $isEn ? 'Daily cost per utility' : 'Biaya harian per utilitas' }}"></canvas>
             </div>
-            <p id="pomec-chart-hint" class="text-[11px] text-slate-500"></p>
+            <p id="pomec-chart-hint" class="text-2xs text-slate-500"></p>
         </div>
 
         {{-- Komposisi bulan terpilih: donut + legenda bernilai; diisi pomecDonut() di workspace.js. --}}
@@ -387,7 +393,7 @@
             ] as $id => [$title, $note])
                 <div id="{{ $id }}" class="{{ $pomecCard }} p-5 space-y-3">
                     <div>
-                        <h3 id="{{ $id }}-title" class="text-sm font-heading font-bold text-navy">{{ $title }}</h3>
+                        <h3 id="{{ $id }}-title" class="text-base font-heading font-bold text-navy">{{ $title }}</h3>
                         <p class="text-xs text-slate-500">{{ $note }}</p>
                     </div>
                     <div class="flex items-center gap-5">
@@ -402,8 +408,8 @@
         </div>
 
         <div class="flex flex-wrap items-baseline justify-between gap-x-3 pt-2">
-            <h3 id="pomec-usage-title" class="text-sm font-heading font-bold text-navy"></h3>
-            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Select a card for details' : 'Pilih kartu untuk rincian' }}</p>
+            <h3 id="pomec-usage-title" class="text-base font-heading font-bold text-navy"></h3>
+            <p class="text-2xs text-slate-500">{{ $isEn ? 'Select a card for details' : 'Pilih kartu untuk rincian' }}</p>
         </div>
         {{-- Dua kolom: kartu cukup lebar untuk grafik harian yang terbaca. --}}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -417,11 +423,11 @@
                         <span data-value class="block text-2xl font-heading font-extrabold font-mono-num text-navy">
                             <span data-total></span> <span class="text-xs font-normal text-slate-500">{{ $type['unit'] }}</span>
                         </span>
-                        <span class="flex flex-wrap gap-x-3 min-h-4 text-[11px]">
+                        <span class="flex flex-wrap gap-x-3 min-h-4 text-2xs">
                             <span data-sub class="text-slate-500"></span>
                             <span data-trend></span>
                         </span>
-                        <span data-cost class="block text-[11px] text-slate-500"></span>
+                        <span data-cost class="block text-2xs text-slate-500"></span>
                     </button>
                     <div class="relative h-36 lg:h-40 2xl:h-44 w-full">
                         <canvas id="pomec-mini-{{ $key }}" role="img" aria-label="{{ $isEn ? 'Daily usage' : 'Pemakaian harian' }} {{ $type[$isEn ? 'en' : 'id'] }}"></canvas>
@@ -434,7 +440,7 @@
     <div id="pomec-detail" class="hidden {{ $pomecCard }} overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
             <div>
-                <h3 id="pomec-detail-title" class="text-sm font-heading font-bold text-navy"></h3>
+                <h3 id="pomec-detail-title" class="text-base font-heading font-bold text-navy"></h3>
                 <p id="pomec-detail-note" class="text-xs text-slate-500"></p>
             </div>
             {{-- Listrik & Air: pilih meter (Gabungan / per meter); Listrik: PPJ dengan tarif dari file PLN, seperti di tagihan. Diisi workspace.js. --}}
@@ -480,7 +486,7 @@
         <div class="overflow-x-auto">
             <table id="pomec-records-table" class="w-full min-w-[640px] text-left border-collapse text-xs">
                 {{-- Kepala dan isi tabel dirender TanStack Table (workspace.js). --}}
-                <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                 <tbody id="pomec-records-tbody" class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
@@ -493,7 +499,7 @@
     <section class="{{ $pomecCard }} overflow-hidden" aria-labelledby="pomec-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
-                <h3 id="pomec-reports-title" class="text-sm font-heading font-bold text-navy">
+                <h3 id="pomec-reports-title" class="text-base font-heading font-bold text-navy">
                     {{ $isEn ? 'POMEC Reports' : 'Laporan POMEC' }}
                     <span id="pomec-batch-count" class="ml-1 font-mono-num text-slate-500">{{ $pomecImports->count() }}</span>
                 </h3>
@@ -508,7 +514,7 @@
         {{-- relative: label sr-only (absolute) di kepala tabel tidak bocor keluar area gulir di HP. --}}
         <div class="relative overflow-x-auto">
             <table id="pomec-reports-table" class="w-full min-w-[860px] text-left border-collapse text-xs">
-                <thead class="bg-slate-50/70 border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
+                <thead class="bg-slate-50/70 border-b border-slate-100 text-2xs font-semibold uppercase tracking-wider text-slate-500"></thead>
                 <tbody id="pomec-imports-tbody" class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
