@@ -1072,7 +1072,7 @@ html.dark .main-nav-dial__base {
     --icon-ink: #0F2942;
     --icon-accent: #F9B5A8;
     color: #334155;
-    background: #fff;
+    background: color-mix(in srgb, var(--seg-hue, #fff) 9%, #fff);
     transition: background-color 0.2s ease, color 0.2s ease;
     -webkit-tap-highlight-color: transparent;
 }
@@ -1080,7 +1080,7 @@ html.dark .main-nav-dial__seg {
     --icon-ink: #E8EEF6;
     --icon-accent: #8A3322;
     color: #CBD5E1;
-    background: #161B26;
+    background: color-mix(in srgb, var(--seg-hue, #161B26) 14%, #161B26);
 }
 .main-nav-dial__seg:hover,
 .main-nav-dial__seg:focus-visible {
@@ -1131,10 +1131,10 @@ html.dark .main-nav-dial__seg:focus-visible {
 }
 /* Irisan terbelah dua (luar = departemen, dalam = sub-modul seperti POMEC/Wastage/Receiving). */
 .main-nav-dial__seg--sub {
-    background: #FFF6F3;
+    background: color-mix(in srgb, var(--seg-hue, #fff) 18%, #fff);
 }
 html.dark .main-nav-dial__seg--sub {
-    background: #1D2434;
+    background: color-mix(in srgb, var(--seg-hue, #161B26) 24%, #161B26);
 }
 .main-nav-dial__seg--sub:hover,
 .main-nav-dial__seg--sub:focus-visible {
