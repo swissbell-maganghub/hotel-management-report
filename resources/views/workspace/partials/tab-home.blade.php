@@ -237,7 +237,8 @@
                                 ? $dialSegment($loop->index, count($dial['items']), 36.8, 49.5)
                                 : $dialSegment($loop->index, count($dial['items']));
                         @endphp
-                        <span class="main-nav-dial__wrap" style="--i: {{ $loop->index }};">
+                        {{-- Warna lembut per irisan (bukan merah/oranye: itu warna brand & masalah); sub-modul mewarisi warna departemennya. --}}
+                        <span class="main-nav-dial__wrap" style="--i: {{ $loop->index }}; --seg-hue: {{ ['#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#14B8A6', '#EC4899', '#0EA5E9', '#84CC16'][$loop->index % 8] }};">
                             <button type="button" class="main-nav-dial__seg {{ $sub ? 'main-nav-dial__seg--half' : '' }}"
                                 style="clip-path: {{ $seg['clip'] }};" data-dx="{{ $seg['dx'] }}" data-dy="{{ $seg['dy'] }}" data-angle="{{ $seg['angle'] }}"
                                 onclick="{!! $item['onclick'] !!}" aria-label="{{ $fullLabel($item) }}" data-dial-label="{{ $fullLabel($item) }}">
