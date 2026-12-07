@@ -257,8 +257,8 @@ class HotelManagementReportTest extends TestCase
         $expected = [
             'electricity' => ['rows' => 2, 'usage' => 75, 'cost' => 40730],
             'water' => ['rows' => 3, 'usage' => 76, 'cost' => 3252332],
-            'gas' => ['rows' => 1, 'usage' => 6, 'cost' => null],
-            'solar' => ['rows' => 1, 'usage' => 100, 'cost' => null],
+            'gas' => ['rows' => 1, 'usage' => 6, 'cost' => 5400000],
+            'solar' => ['rows' => 1, 'usage' => 100, 'cost' => 1500000],
         ];
 
         foreach ($files as $type => $sheets) {
@@ -736,7 +736,7 @@ class HotelManagementReportTest extends TestCase
             ->assertJsonPath('report.rows_data.0.total_usage', 40)
             ->assertJsonPath('import.report.status', 'draft');
         $reportId = $draft->json('report.id');
-        $this->assertSame(['reading_date', 'total_usage', 'notes'], array_column($draft->json('report.template.columns_schema'), 'key'));
+        $this->assertSame(['reading_date', 'total_usage', 'cost', 'notes'], array_column($draft->json('report.template.columns_schema'), 'key'));
 
         // Isi laporan POMEC tidak bisa diubah lewat form; draft dikirim ke HOD.
         $this->actingAs($staffEng)->postJson("/reports/{$reportId}", [
