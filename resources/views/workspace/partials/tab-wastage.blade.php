@@ -95,16 +95,28 @@
     </div>
 
     @unless ($wastageInputOnly)
-        {{-- Filter periode di kiri (disembunyikan di Perbandingan yang punya pemilih bulan sendiri), ekspor di kanan. --}}
+        {{-- Filter tahun & periode di kiri (seragam dengan Lost & Breakage), ekspor di kanan. --}}
         <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>{{ $isEn ? 'Year' : 'Tahun' }}</span>
+                <select id="wastage-year-filter" aria-label="{{ $isEn ? 'Filter year' : 'Filter tahun' }}"
+                    class="{{ $field }} !w-auto font-semibold font-mono-num text-navy"></select>
+            </label>
             <label data-wastage-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
-                <select id="wastage-month-filter" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                <select id="wastage-month-filter" aria-label="{{ $isEn ? 'Filter month' : 'Filter bulan' }}"
+                    class="{{ $field }} !w-auto font-semibold text-navy"></select>
             </label>
+            <div data-wastage-compare class="hidden flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>{{ $isEn ? 'Compare' : 'Bandingkan' }}</span>
+                <select id="wastage-cmp-a" aria-label="{{ $isEn ? 'Month' : 'Bulan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                <span>vs</span>
+                <select id="wastage-cmp-b" aria-label="{{ $isEn ? 'Compared with' : 'Dibandingkan dengan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+            </div>
             <div data-wastage-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <span id="wastage-view-label">{{ $isEn ? 'Chart by' : 'Grafik per' }}</span>
                 <div role="group" aria-labelledby="wastage-view-label" class="flex gap-1 p-1 rounded-xl bg-slate-100">
-                    @foreach (['day' => $isEn ? 'Day' : 'Hari', 'week' => $isEn ? 'Week' : 'Minggu'] as $key => $label)
+                    @foreach (['day' => $isEn ? 'Day' : 'Hari', 'week' => $isEn ? 'Week' : 'Minggu', 'month' => $isEn ? 'Month' : 'Bulan'] as $key => $label)
                         <button type="button" data-wastage-view="{{ $key }}" aria-pressed="false" class="{{ $pill }}">{{ $label }}</button>
                     @endforeach
                 </div>
@@ -137,12 +149,6 @@
                     <p id="wastage-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800"></p>
                 </div>
             </details>
-            <div data-wastage-compare class="hidden flex items-center gap-2 text-xs font-semibold text-slate-500">
-                <span>{{ $isEn ? 'Compare' : 'Bandingkan' }}</span>
-                <select id="wastage-cmp-a" aria-label="{{ $isEn ? 'Month' : 'Bulan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
-                <span>vs</span>
-                <select id="wastage-cmp-b" aria-label="{{ $isEn ? 'Compared with' : 'Dibandingkan dengan' }}" class="{{ $field }} !w-auto font-semibold text-navy"></select>
-            </div>
             <details class="relative ml-auto group">
                 <summary class="list-none inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer [&::-webkit-details-marker]:hidden">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg>

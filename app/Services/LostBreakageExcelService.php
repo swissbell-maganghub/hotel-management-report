@@ -49,9 +49,32 @@ class LostBreakageExcelService
             return (float) $raw;
         }
 
-        $normalized = str_replace([',', ' ', 'Rp', 'rp'], ['.', '', '', ''], trim((string) $raw));
+        $clean = str_ireplace(['Rp', 'IDR', "\xC2\xA0", ' '], '', trim((string) $raw));
+        if ($clean === '') {
+            return 0.0;
+        }
 
-        return is_numeric($normalized) ? (float) $normalized : 0.0;
+        $hasDot = str_contains($clean, '.');
+        $hasComma = str_contains($clean, ',');
+        if ($hasDot && $hasComma) {
+            // Gunakan pemisah desimal yang muncul terakhir; yang satunya adalah pemisah ribuan.
+            if (strrpos($clean, ',') > strrpos($clean, '.')) {
+                $clean = str_replace('.', '', $clean);
+                $clean = str_replace(',', '.', $clean);
+            } else {
+                $clean = str_replace(',', '', $clean);
+            }
+        } elseif ($hasComma) {
+            $clean = preg_match('/^-?\d{1,3}(,\d{3})+$/', $clean)
+                ? str_replace(',', '', $clean)
+                : str_replace(',', '.', $clean);
+        } elseif ($hasDot) {
+            if (preg_match('/^-?\d{1,3}(\.\d{3})+$/', $clean)) {
+                $clean = str_replace('.', '', $clean);
+            }
+        }
+
+        return is_numeric($clean) ? (float) $clean : 0.0;
     }
 
     private function readTextCell(Worksheet $sheet, string $coordinate): string
@@ -132,6 +155,21 @@ class LostBreakageExcelService
         return $clean;
     }
 
+    public static function detectIncidentType(?string $explicitType = null, ?string $cause = null, ?string $remarks = null): string
+    {
+        $raw = strtolower(trim((string) $explicitType));
+        if ($raw !== '') {
+            return (str_contains($raw, 'lost') || str_contains($raw, 'hilang')) ? 'lost' : 'breakage';
+        }
+
+        $haystack = trim(((string) $cause).' '.((string) $remarks));
+        if ($haystack !== '' && preg_match('/\b(lost|hilang)\b/i', $haystack)) {
+            return 'lost';
+        }
+
+        return 'breakage';
+    }
+
     private static function buildIdentityBase(array $row): string
     {
         return implode('|', [
@@ -185,8 +223,8 @@ class LostBreakageExcelService
         $rawRows = [];
         for ($row = $startRow; $row <= $highestRow; $row++) {
             [$rawDate, $parsedDate] = $this->parseExcelDate($sheet, "A{$row}");
-            $dept = self::normalizeDepartment($this->readTextCell($sheet, "B{$row}"));
             $rawDept = $this->readTextCell($sheet, "B{$row}");
+            $dept = self::normalizeDepartment($rawDept);
             $location = self::normalizeLocation($this->readTextCell($sheet, "C{$row}"));
             $itemCode = $this->readTextCell($sheet, "D{$row}");
             $itemDesc = $this->readTextCell($sheet, "E{$row}");
@@ -199,6 +237,7 @@ class LostBreakageExcelService
             $remarks = $this->readTextCell($sheet, "O{$row}");
             $monthLabel = $this->readTextCell($sheet, "P{$row}");
             $rawRecordCode = $this->readTextCell($sheet, "Q{$row}");
+            $rawIncidentType = $this->readTextCell($sheet, "R{$row}");
 
             // Abaikan baris kosong (misal ratusan baris kosong `,,,,,,,,,,,,,,,` di akhir file CSV/Excel).
             if (
@@ -247,6 +286,7 @@ class LostBreakageExcelService
                 'remarks' => $remarks !== '' ? $remarks : null,
                 'month_label' => $monthLabel !== '' ? $monthLabel : null,
                 'record_code' => $rawRecordCode !== '' ? $rawRecordCode : null,
+                'incident_type' => self::detectIncidentType($rawIncidentType, $cause, $remarks),
             ];
         }
 
@@ -293,6 +333,8 @@ class LostBreakageExcelService
         $rows = [];
         $errors = [];
         $counts = ['valid' => 0, 'existing' => 0, 'changed' => 0, 'error' => 0];
+        $sumLostQty = 0;
+        $sumBreakageQty = 0;
         $sumQty = 0;
         $sumValue = 0.0;
 
@@ -351,7 +393,13 @@ class LostBreakageExcelService
             }
             $counts[$status]++;
 
+            $incidentType = $item['incident_type'] ?? 'breakage';
+            $rowLostQty = $incidentType === 'lost' ? $item['qty'] : 0;
+            $rowBreakageQty = $incidentType === 'lost' ? 0 : $item['qty'];
+
             if ($status === 'valid') {
+                $sumLostQty += $rowLostQty;
+                $sumBreakageQty += $rowBreakageQty;
                 $sumQty += $item['qty'];
                 $sumValue = round($sumValue + $item['total_value'], 2);
             } elseif ($rowErrors) {
@@ -370,9 +418,10 @@ class LostBreakageExcelService
                 'item_name' => $item['item_name'],
                 'category' => $item['category'] ?? $item['raw_category'],
                 'raw_category' => $item['raw_category'],
+                'incident_type' => $incidentType,
                 'qty' => $item['qty'],
-                'lost_qty' => 0,
-                'breakage_qty' => $item['qty'],
+                'lost_qty' => $rowLostQty,
+                'breakage_qty' => $rowBreakageQty,
                 'total_qty' => $item['qty'],
                 'unit_price' => $item['unit_price'],
                 'total_value' => $item['total_value'],
@@ -405,8 +454,8 @@ class LostBreakageExcelService
             'existing_count' => $counts['existing'],
             'changed_count' => $counts['changed'],
             'error_count' => $counts['error'],
-            'total_lost_qty' => 0,
-            'total_breakage_qty' => $sumQty,
+            'total_lost_qty' => $sumLostQty,
+            'total_breakage_qty' => $sumBreakageQty,
             'total_qty' => $sumQty,
             'total_value' => round($sumValue, 2),
             'errors' => $errors,
@@ -553,64 +602,131 @@ class LostBreakageExcelService
                 $report->source_type === 'manual' ? 'input manual' : "file {$report->original_filename}"
             );
 
-            return $report->load(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'records', 'departmentReport:id,report_code']);
+            return $report->load(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'records', 'departmentReport:id,lost_breakage_report_id,report_code']);
         });
     }
 
     /**
-     * Input manual satu kejadian Lost & Breakage sesuai 16 kolom template Excel.
+     * Input manual satu atau beberapa kejadian Lost & Breakage sekaligus sesuai 16 kolom template Excel.
      *
      * @param  array<string, mixed>  $data
      */
     public function manualEntry(array $data, User $user, string $intent = 'submit', ?DepartmentReport $replace = null): LostBreakageReport
     {
         $date = $data['record_date'];
-        $qty = (int) ($data['qty'] ?? 0);
-        if ($qty <= 0) {
-            throw new \RuntimeException('Qty harus lebih dari 0.');
-        }
-
         $oldId = $replace?->lost_breakage_report_id;
-        $code = trim((string) ($data['record_code'] ?? ''));
-        if (
-            $code !== ''
-            && LostBreakageRecord::where('record_code', $code)
-                ->when($oldId, fn ($q) => $q->where('lost_breakage_report_id', '!=', $oldId))
-                ->exists()
-        ) {
-            throw new \RuntimeException("ID Laporan {$code} sudah digunakan pada catatan lain.");
+        $sharedDept = self::normalizeDepartment((string) ($data['department_name'] ?? 'F&B'));
+        $sharedLocation = self::normalizeLocation((string) ($data['location'] ?? ''));
+        $sharedReportedBy = trim((string) ($data['reported_by'] ?? ''));
+        $sharedVerifiedBy = trim((string) ($data['verified_by'] ?? ''));
+        $sharedAction = trim((string) ($data['action'] ?? ''));
+
+        $rawItems = is_array($data['items'] ?? null) && $data['items'] !== []
+            ? array_values($data['items'])
+            : [$data];
+
+        $existingOnDate = LostBreakageRecord::query()
+            ->when($oldId, fn ($q) => $q->where('lost_breakage_report_id', '!=', $oldId))
+            ->whereDate('record_date', $date)
+            ->get();
+
+        $baseCounts = [];
+        foreach ($existingOnDate as $r) {
+            $b = self::buildIdentityBase([
+                'parsed_date' => $r->record_date?->format('Y-m-d') ?? $date,
+                'department_name' => $r->department_name,
+                'location' => $r->location ?: $r->outlet,
+                'item_code' => $r->item_code,
+                'item_name' => $r->item_name,
+                'cause' => $r->cause,
+                'lb_by' => $r->lb_by,
+                'reported_by' => $r->reported_by,
+                'remarks' => $r->remarks ?: $r->notes,
+            ]);
+            $baseCounts[$b] = ($baseCounts[$b] ?? 0) + 1;
         }
 
-        $dept = self::normalizeDepartment((string) ($data['department_name'] ?? 'F&B'));
-        $location = self::normalizeLocation((string) ($data['location'] ?? ''));
-        $itemCode = trim((string) ($data['item_code'] ?? ''));
-        $itemName = trim((string) $data['item_name']);
-        $unitPrice = round((float) ($data['unit_price'] ?? 0), 2);
-        $totalValue = round($qty * $unitPrice, 2);
-        $cause = trim((string) ($data['cause'] ?? ''));
-        $lbBy = trim((string) ($data['lb_by'] ?? ''));
-        $reportedBy = trim((string) ($data['reported_by'] ?? ''));
-        $verifiedBy = trim((string) ($data['verified_by'] ?? ''));
-        $action = trim((string) ($data['action'] ?? ''));
-        $remarks = trim((string) ($data['remarks'] ?? ''));
+        $seenCodes = [];
+        $rows = [];
+        $firstRemarks = null;
+        $monthLabel = Carbon::createFromFormat('Y-m-d', $date)->format('M-Y');
 
-        return $this->commitPreview([
-            'is_duplicate_file' => false,
-            'period_month' => substr($date, 0, 7),
-            'original_filename' => 'Input manual',
-            'source_type' => 'manual',
-            'file_hash' => hash('sha256', "lb-manual|{$date}|{$dept}|{$location}|{$itemName}|{$user->id}|".microtime(true)),
-            'rows' => [[
+        foreach ($rawItems as $entry) {
+            $qty = (int) ($entry['qty'] ?? 0);
+            if ($qty <= 0) {
+                throw new \RuntimeException('Qty harus lebih dari 0.');
+            }
+
+            $code = trim((string) ($entry['record_code'] ?? ''));
+            if ($code !== '') {
+                if (isset($seenCodes[$code])) {
+                    throw new \RuntimeException("ID Laporan {$code} ganda dalam satu kiriman.");
+                }
+                if (
+                    LostBreakageRecord::where('record_code', $code)
+                        ->when($oldId, fn ($q) => $q->where('lost_breakage_report_id', '!=', $oldId))
+                        ->exists()
+                ) {
+                    throw new \RuntimeException("ID Laporan {$code} sudah digunakan pada catatan lain.");
+                }
+                $seenCodes[$code] = true;
+            }
+
+            $dept = isset($entry['department_name']) && trim((string) $entry['department_name']) !== ''
+                ? self::normalizeDepartment((string) $entry['department_name'])
+                : $sharedDept;
+            $location = isset($entry['location']) && trim((string) $entry['location']) !== ''
+                ? self::normalizeLocation((string) $entry['location'])
+                : $sharedLocation;
+            $itemCode = trim((string) ($entry['item_code'] ?? ''));
+            $itemName = trim((string) ($entry['item_name'] ?? ''));
+            $unitPrice = round((float) ($entry['unit_price'] ?? 0), 2);
+            $totalValue = round($qty * $unitPrice, 2);
+            $cause = trim((string) ($entry['cause'] ?? ''));
+            $lbBy = trim((string) ($entry['lb_by'] ?? ''));
+            $reportedBy = trim((string) ($entry['reported_by'] ?? $sharedReportedBy));
+            $verifiedBy = trim((string) ($entry['verified_by'] ?? $sharedVerifiedBy));
+            $action = trim((string) ($entry['action'] ?? $sharedAction));
+            $remarks = trim((string) ($entry['remarks'] ?? ''));
+            $incidentType = self::detectIncidentType(
+                isset($entry['incident_type']) ? (string) $entry['incident_type'] : null,
+                $cause,
+                $remarks
+            );
+            $lostQty = $incidentType === 'lost' ? $qty : 0;
+            $breakageQty = $incidentType === 'lost' ? 0 : $qty;
+
+            if ($firstRemarks === null && $remarks !== '') {
+                $firstRemarks = $remarks;
+            }
+
+            $base = self::buildIdentityBase([
+                'parsed_date' => $date,
+                'department_name' => $dept,
+                'location' => $location,
+                'item_code' => $itemCode !== '' ? $itemCode : null,
+                'item_name' => $itemName,
+                'cause' => $cause !== '' ? $cause : null,
+                'lb_by' => $lbBy !== '' ? $lbBy : null,
+                'reported_by' => $reportedBy !== '' ? $reportedBy : null,
+                'remarks' => $remarks !== '' ? $remarks : null,
+            ]);
+            $occ = ($baseCounts[$base] ?? 0) + 1;
+            $baseCounts[$base] = $occ;
+            $rowFingerprint = hash('sha256', "{$base}#{$occ}");
+
+            $rows[] = [
                 'status' => 'valid',
                 'date' => $date,
                 'department_name' => $dept,
                 'location' => $location,
                 'item_code' => $itemCode !== '' ? $itemCode : null,
                 'item_name' => $itemName,
-                'category' => $data['category'],
+                'category' => $entry['category'],
+                'incident_type' => $incidentType,
                 'qty' => $qty,
-                'lost_qty' => 0,
-                'breakage_qty' => $qty,
+                'lost_qty' => $lostQty,
+                'breakage_qty' => $breakageQty,
                 'total_qty' => $qty,
                 'unit_price' => $unitPrice,
                 'total_value' => $totalValue,
@@ -620,10 +736,20 @@ class LostBreakageExcelService
                 'verified_by' => $verifiedBy !== '' ? $verifiedBy : null,
                 'action' => $action !== '' ? $action : null,
                 'remarks' => $remarks !== '' ? $remarks : null,
-                'month_label' => Carbon::createFromFormat('Y-m-d', $date)->format('M-Y'),
+                'month_label' => $monthLabel,
+                'row_fingerprint' => $rowFingerprint,
                 'record_code' => $code !== '' ? $code : null,
-            ]],
-        ], $user, $remarks !== '' ? $remarks : null, $intent, $replace);
+            ];
+        }
+
+        return $this->commitPreview([
+            'is_duplicate_file' => false,
+            'period_month' => substr($date, 0, 7),
+            'original_filename' => 'Input manual',
+            'source_type' => 'manual',
+            'file_hash' => hash('sha256', "lb-manual|{$date}|{$sharedDept}|{$sharedLocation}|".count($rows)."|{$user->id}|".microtime(true)),
+            'rows' => $rows,
+        ], $user, $firstRemarks, $intent, $replace);
     }
 
     /** Unduh template Excel resmi 16 kolom Lost & Breakage Swiss-Belhotel. */
@@ -684,6 +810,170 @@ class LostBreakageExcelService
         return response()->streamDownload(function () use ($spreadsheet): void {
             (new Xlsx($spreadsheet))->save('php://output');
         }, 'Template_Lost_Breakage_Report.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    /** Ekspor Excel (.xlsx) Lost & Breakage per bulan atau per tahun mengikuti filter aktif & RBAC GM final-only. */
+    public function exportExcel(
+        string $period,
+        string $category,
+        string $department,
+        string $statusScope,
+        string $incidentType,
+        bool $finalOnly
+    ): StreamedResponse {
+        $query = LostBreakageRecord::with('report');
+
+        if ($finalOnly) {
+            $query->whereHas('report', fn ($r) => $r->where('status', DepartmentReport::STATUS_APPROVED));
+        } elseif ($statusScope === 'active') {
+            $query->whereHas('report', fn ($r) => $r->whereIn('status', [
+                DepartmentReport::STATUS_SUBMITTED,
+                DepartmentReport::STATUS_IN_REVIEW,
+                DepartmentReport::STATUS_REVIEWED,
+                DepartmentReport::STATUS_APPROVED,
+            ]));
+        } elseif ($statusScope === 'hod_approved') {
+            $query->whereHas('report', fn ($r) => $r->whereIn('status', [
+                DepartmentReport::STATUS_REVIEWED,
+                DepartmentReport::STATUS_APPROVED,
+            ]));
+        } elseif ($statusScope === 'approved') {
+            $query->whereHas('report', fn ($r) => $r->where('status', DepartmentReport::STATUS_APPROVED));
+        }
+
+        if (strlen($period) === 4) {
+            $query->whereDate('record_date', '>=', "{$period}-01-01")
+                ->whereDate('record_date', '<=', "{$period}-12-31");
+        } elseif ($period !== '') {
+            $start = Carbon::createFromFormat('Y-m-d', "{$period}-01")->startOfMonth();
+            $query->whereDate('record_date', '>=', $start->format('Y-m-d'))
+                ->whereDate('record_date', '<=', $start->copy()->endOfMonth()->format('Y-m-d'));
+        }
+
+        if ($category !== '' && isset(LostBreakageRecord::CATEGORIES[$category])) {
+            $query->where('category', $category);
+        }
+
+        if ($department !== '') {
+            $query->where('department_name', $department);
+        }
+
+        if ($incidentType === 'lost') {
+            $query->where('lost_qty', '>', 0);
+        } elseif ($incidentType === 'breakage') {
+            $query->where('breakage_qty', '>', 0);
+        }
+
+        $records = $query->orderBy('record_date')->orderBy('id')->get();
+
+        $label = strlen($period) === 4
+            ? "TAHUN {$period}"
+            : ($period !== ''
+                ? mb_strtoupper(Carbon::createFromFormat('Y-m-d', "{$period}-01")->locale('id')->translatedFormat('F Y'))
+                : 'SEMUA PERIODE');
+
+        $spreadsheet = new Spreadsheet;
+        $ws = $spreadsheet->getActiveSheet();
+        $ws->setTitle('Lost & Breakage');
+
+        $ws->mergeCells('A1:R1');
+        $ws->setCellValue('A1', "LOST & BREAKAGE REPORT SWISS-BELHOTEL WATERFRONT MAKASSAR — {$label}");
+        $ws->getStyle('A1')->getFont()->setBold(true)->setSize(12)->getColor()->setRGB('FFFFFF');
+        $ws->getStyle('A1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('0F2942');
+        $ws->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $ws->getRowDimension(1)->setRowHeight(26);
+
+        $headers = [
+            'A2' => 'Date',
+            'B2' => 'Department',
+            'C2' => 'Location',
+            'D2' => 'Item Code',
+            'E2' => 'Item Description',
+            'F2' => 'Category',
+            'G2' => 'Qty',
+            'H2' => 'Unit Cost (IDR)',
+            'I2' => 'Breakage Value (IDR)',
+            'J2' => 'Cause',
+            'K2' => 'L & B By',
+            'L2' => 'Reported By',
+            'M2' => 'Verified By',
+            'N2' => 'Action',
+            'O2' => 'Remarks',
+            'P2' => 'Month',
+            'Q2' => 'Record ID',
+            'R2' => 'Type',
+        ];
+        foreach ($headers as $cell => $text) {
+            $ws->setCellValue($cell, $text);
+        }
+        $ws->getStyle('A2:R2')->getFont()->setBold(true)->getColor()->setRGB('0F2942');
+        $ws->getStyle('A2:R2')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER)->setWrapText(true);
+        $ws->getStyle('A2:R2')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
+        $ws->getRowDimension(2)->setRowHeight(22);
+
+        $categories = LostBreakageRecord::CATEGORIES;
+        $rowNum = 3;
+        foreach ($records as $rec) {
+            $qty = (int) $rec->total_qty;
+            $unitCost = (float) $rec->unit_price;
+            $totalVal = (float) $rec->total_value;
+            $isLost = (int) $rec->lost_qty > 0 && (int) $rec->breakage_qty === 0;
+            $computedVal = abs($totalVal - round($qty * $unitCost, 2)) < 0.01 ? "=G{$rowNum}*H{$rowNum}" : $totalVal;
+
+            $ws->setCellValue("A{$rowNum}", $rec->record_date?->format('Y-m-d') ?? '');
+            $ws->setCellValue("B{$rowNum}", $rec->department_name ?: 'F&B');
+            $ws->setCellValue("C{$rowNum}", $rec->location ?: ($rec->outlet ?: ''));
+            $ws->setCellValue("D{$rowNum}", $rec->item_code ?? '');
+            $ws->setCellValue("E{$rowNum}", $rec->item_name);
+            $ws->setCellValue("F{$rowNum}", $categories[$rec->category]['label'] ?? $rec->category);
+            $ws->setCellValue("G{$rowNum}", $qty);
+            $ws->setCellValue("H{$rowNum}", $unitCost);
+            $ws->setCellValue("I{$rowNum}", $computedVal);
+            $ws->setCellValue("J{$rowNum}", $rec->cause ?? '');
+            $ws->setCellValue("K{$rowNum}", $rec->lb_by ?? '');
+            $ws->setCellValue("L{$rowNum}", $rec->reported_by ?? '');
+            $ws->setCellValue("M{$rowNum}", $rec->verified_by ?? '');
+            $ws->setCellValue("N{$rowNum}", $rec->action ?? '');
+            $ws->setCellValue("O{$rowNum}", $rec->remarks ?: ($rec->notes ?? ''));
+            $ws->setCellValue("P{$rowNum}", $rec->month_label ?: ($rec->record_date?->format('M-Y') ?? ''));
+            $ws->setCellValue("Q{$rowNum}", $rec->record_code ?: ($rec->report?->report_code ?? ''));
+            $ws->setCellValue("R{$rowNum}", $isLost ? 'Lost' : 'Breakage');
+            $rowNum++;
+        }
+
+        if ($rowNum > 3) {
+            $lastDataRow = $rowNum - 1;
+            $ws->setCellValue("A{$rowNum}", 'TOTAL');
+            $ws->setCellValue("G{$rowNum}", "=SUM(G3:G{$lastDataRow})");
+            $ws->setCellValue("I{$rowNum}", "=SUM(I3:I{$lastDataRow})");
+            $ws->getStyle("A{$rowNum}:R{$rowNum}")->getFont()->setBold(true)->getColor()->setRGB('0F2942');
+            $ws->getStyle("A{$rowNum}:R{$rowNum}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F1F5F9');
+            $ws->getStyle("G3:G{$rowNum}")->getNumberFormat()->setFormatCode('#,##0');
+            $ws->getStyle("H3:I{$rowNum}")->getNumberFormat()->setFormatCode('#,##0');
+            $ws->getStyle("A2:R{$rowNum}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+        } else {
+            $ws->mergeCells('A3:R3');
+            $ws->setCellValue('A3', 'Belum ada data Lost & Breakage untuk kriteria filter yang dipilih.');
+            $ws->getStyle('A3')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $ws->getStyle('A2:R3')->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+        }
+
+        $widths = [
+            'A' => 13, 'B' => 14, 'C' => 18, 'D' => 12, 'E' => 24, 'F' => 22,
+            'G' => 8, 'H' => 16, 'I' => 20, 'J' => 24, 'K' => 18, 'L' => 16,
+            'M' => 14, 'N' => 15, 'O' => 36, 'P' => 12, 'Q' => 18, 'R' => 12,
+        ];
+        foreach ($widths as $col => $w) {
+            $ws->getColumnDimension($col)->setWidth($w);
+        }
+
+        $suffix = $period !== '' ? $period : 'semua-periode';
+
+        return response()->streamDownload(function () use ($spreadsheet): void {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, "lost_breakage_report_{$suffix}.xlsx", [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
@@ -800,7 +1090,11 @@ class LostBreakageExcelService
         $first = $records->first()?->record_date ?? Carbon::parse("{$batch->period_month}-01");
         $last = $records->last()?->record_date ?? $first;
         $label = fn (Carbon $d, string $format) => $d->copy()->locale('id')->translatedFormat($format);
-        $range = $first->isSameDay($last) ? $label($last, 'j M Y') : $first->day.'–'.$label($last, 'j M Y');
+        $range = match (true) {
+            $first->isSameDay($last) => $label($last, 'j M Y'),
+            $first->format('Y-m') === $last->format('Y-m') => $first->day.'–'.$label($last, 'j M Y'),
+            default => $label($first, 'j M Y').'–'.$label($last, 'j M Y'),
+        };
         $valFormatted = number_format((float) $batch->total_value, 0, ',', '.');
 
         $report->fill([
