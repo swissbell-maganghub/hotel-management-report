@@ -99,7 +99,7 @@ class PomecController extends Controller
             'lwbp_value' => [Rule::requiredIf($isElec), 'nullable', 'numeric', 'min:0'],
             'wbp_value' => [Rule::requiredIf($isElec), 'nullable', 'numeric', 'min:0'],
             'total_usage' => [Rule::requiredIf(! $isElec), 'nullable', 'numeric', 'min:0'],
-            'cost' => [Rule::requiredIf((bool) (PomecRecord::TYPES[$type]['cost'] ?? false)), 'nullable', 'numeric', 'min:0'],
+            'cost' => [Rule::requiredIf((bool) (PomecRecord::TYPES[$type]['cost'] ?? false) && ! isset(PomecRecord::TYPES[$type]['unit_price'])), 'nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:255'],
             'intent' => ['nullable', Rule::in(['draft', 'submit'])],
             // Perbaikan laporan yang dikembalikan HOD/GM: data lama diganti, laporan dikirim ulang ke HOD.

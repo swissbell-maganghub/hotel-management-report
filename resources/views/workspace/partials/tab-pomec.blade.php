@@ -60,11 +60,24 @@
         </div>
 
         @unless ($pomecInputOnly)
+            @php
+                $pomecTabIcons = [
+                    'all' => 'home',
+                    'electricity' => 'pomec',
+                    'water' => 'water',
+                    'gas' => 'gas',
+                    'solar' => 'solar',
+                    'compare' => 'executive',
+                ];
+            @endphp
             {{-- Tab navigasi bergaris bawah: berbeda bentuk dari filter supaya tidak tertukar. --}}
             <nav aria-label="{{ $isEn ? 'POMEC sections' : 'Bagian POMEC' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
                 {{-- GM/IT Admin: ringkasan POMEC sudah ada di overview departemen Engineering, jadi tab Ringkasan tidak diulang. --}}
                 @foreach (($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1 ? [] : ['all' => $isEn ? 'Overview' : 'Ringkasan']) + array_map(fn ($type) => $type[$isEn ? 'en' : 'id'], $pomecTypes) + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
-                    <button type="button" data-pomec-open="{{ $key }}" aria-pressed="false" class="pomec-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
+                    <button type="button" data-pomec-open="{{ $key }}" aria-pressed="false" class="pomec-tab inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                        <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $pomecTabIcons[$key] ?? 'pomec', 'threeD' => true])</span>
+                        <span>{{ $label }}</span>
+                    </button>
                 @endforeach
             </nav>
         @endunless
@@ -226,7 +239,7 @@
                         <span>{{ $isEn ? 'Utility' : 'Jenis utilitas' }}</span>
                         <select name="utility_type" id="pomec-manual-type" class="{{ $field }} font-normal">
                             @foreach ($pomecTypes as $key => $type)
-                                <option value="{{ $key }}" data-unit="{{ $type['unit'] }}" data-cost="{{ $type['cost'] ? 1 : 0 }}">{{ $type[$isEn ? 'en' : 'id'] }}</option>
+                                <option value="{{ $key }}" data-unit="{{ $type['unit'] }}" data-cost="{{ $type['cost'] ? 1 : 0 }}" data-unit-price="{{ $type['unit_price'] ?? '' }}">{{ $type[$isEn ? 'en' : 'id'] }}</option>
                             @endforeach
                         </select>
                     </label>
@@ -253,6 +266,7 @@
                     <label data-manual-for="cost" class="block text-xs font-semibold text-slate-700 space-y-1.5">
                         <span>{{ $isEn ? 'Cost before tax (IDR)' : 'Biaya sebelum pajak (Rp)' }}</span>
                         <input type="number" name="cost" min="0" step="1" inputmode="numeric" class="{{ $field }} font-normal font-mono-num">
+                        <span id="pomec-manual-rate-hint" class="hidden block text-2xs font-normal text-slate-500"></span>
                     </label>
                     <label class="block text-xs font-semibold text-slate-700 space-y-1.5 sm:col-span-2">
                         <span>{{ $isEn ? 'Notes (optional)' : 'Catatan (opsional)' }}</span>

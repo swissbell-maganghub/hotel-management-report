@@ -11,8 +11,8 @@ class PomecRecord extends Model
     public const TYPES = [
         'electricity' => ['id' => 'Listrik', 'en' => 'Electricity', 'unit' => 'kWh', 'prefix' => 'ELC', 'cost' => true],
         'water' => ['id' => 'Air', 'en' => 'Water', 'unit' => 'm³', 'prefix' => 'WTR', 'cost' => true],
-        'gas' => ['id' => 'Gas LPG', 'en' => 'LPG Gas', 'unit' => 'tabung', 'prefix' => 'GAS', 'cost' => false],
-        'solar' => ['id' => 'Solar Genset', 'en' => 'Genset Diesel', 'unit' => 'liter', 'prefix' => 'SOL', 'cost' => false],
+        'gas' => ['id' => 'Gas LPG', 'en' => 'LPG Gas', 'unit' => 'tabung', 'prefix' => 'GAS', 'cost' => true, 'unit_price' => 900000],
+        'solar' => ['id' => 'Solar Genset', 'en' => 'Genset Diesel', 'unit' => 'liter', 'prefix' => 'SOL', 'cost' => true, 'unit_price' => 15000],
     ];
 
     /** Meter per utilitas, sama dengan nama yang dibaca dari file Excel; dipakai input manual. */
@@ -65,6 +65,17 @@ class PomecRecord extends Model
     public static function unitFor(string $type): string
     {
         return self::TYPES[$type]['unit'] ?? '';
+    }
+
+    /** Hitung biaya default untuk utilitas bertarif satuan (Gas LPG & Solar Genset). */
+    public static function defaultCostFor(string $type, float $usage): ?float
+    {
+        $unitPrice = self::TYPES[$type]['unit_price'] ?? null;
+        if ($unitPrice === null) {
+            return null;
+        }
+
+        return round($usage * (float) $unitPrice, 2);
     }
 
     public function import(): BelongsTo
