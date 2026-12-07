@@ -2524,11 +2524,11 @@ function initWorkspace() {
                     groupKey: grp ? null : groupCol?.key,
                 });
             }
-            return `<dl class="grid grid-cols-2 lg:grid-cols-3 gap-2">
+            return `<dl>
                 ${subsetCols.map((c) => `
-                    <div class="px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                        <dt class="text-2xs text-slate-500">${reportColLabel(c)}</dt>
-                        <dd class="mt-0.5 text-sm font-semibold text-navy ${isNumericCol(c) ? 'font-mono-num' : ''}">${escapeHtml(formatReportCell(c, rows[0][c.key]) || '-')}</dd>
+                    <div class="flex items-baseline justify-between gap-4 py-2.5 border-b border-slate-100">
+                        <dt class="text-xs text-slate-500">${reportColLabel(c)}</dt>
+                        <dd class="text-sm font-semibold text-navy text-right ${isNumericCol(c) ? 'font-mono-num' : ''}">${escapeHtml(formatReportCell(c, rows[0][c.key]) || '-')}</dd>
                     </div>`).join('')}
             </dl>`;
         };
@@ -2594,14 +2594,14 @@ function initWorkspace() {
             const days = new Date(y, m, 0).getDate();
             const cells = Array.from({ length: offset }, () => '<span></span>').concat(Array.from({ length: days }, (_, i) => {
                 const iso = `${month}-${String(i + 1).padStart(2, '0')}`;
-                if (!validDates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-2xs text-slate-300 dark:text-slate-600">${i + 1}</span>`;
+                if (!validDates.includes(iso)) return `<span class="h-7 flex items-center justify-center text-2xs text-slate-300 dark:text-slate-600">${i + 1}</span>`;
                 const on = iso === current;
                 return `<button type="button" data-day="${iso}" aria-pressed="${on}" aria-label="${escapeHtml(formatWitaDateLabel(iso, IS_EN))}"
-                    class="h-8 rounded-lg text-2xs font-mono-num font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white shadow-sm' : 'bg-cyan-50 text-navy hover:bg-cyan-100 dark:bg-white/5 dark:hover:bg-white/10'}">${i + 1}</button>`;
+                    class="h-7 rounded-md text-2xs font-mono-num font-semibold cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white' : 'text-navy hover:bg-slate-100 dark:hover:bg-white/10'}">${i + 1}</button>`;
             }));
-            return `<div class="space-y-2">
+            return `<div class="space-y-1.5">
                 <div class="text-xs font-semibold text-navy">${escapeHtml(pomecMonthName(month))}</div>
-                <div class="grid grid-cols-7 gap-1 text-center">
+                <div class="grid grid-cols-7 gap-0.5 text-center">
                     ${weekdays.map((w) => `<span class="text-2xs font-medium text-slate-400">${w}</span>`).join('')}
                     ${cells.join('')}
                 </div>
@@ -2614,9 +2614,9 @@ function initWorkspace() {
         const tableHtml = daily ? `
             <section id="detail-day-section" class="space-y-4" aria-labelledby="detail-day-title">
                 <div id="detail-group-recap"></div>
-                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                        <h4 id="detail-day-title" class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'Daily detail' : 'Detail harian'}</h4>
+                        <h4 id="detail-day-title" class="text-sm font-semibold text-navy">${IS_EN ? 'Daily detail' : 'Detail harian'}</h4>
                         <p id="detail-day-subtitle" class="text-2xs text-slate-500"></p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2.5">
@@ -2635,15 +2635,15 @@ function initWorkspace() {
                         </div>
                     </div>
                 </div>
-                <div id="detail-day-grid" class="grid gap-4 md:grid-cols-[15rem_1fr] items-start">
-                    <div id="detail-cal" class="p-3 rounded-xl border border-slate-200/80 space-y-3"></div>
+                <div id="detail-day-grid" class="grid gap-6 md:grid-cols-[14rem_1fr] items-start">
+                    <div id="detail-cal" class="space-y-3"></div>
                     <div id="detail-day"></div>
                 </div>
                 <div id="detail-full-table" class="hidden"></div>
             </section>` : reportTableHtml(allRows, cols);
         // Laporan bulanan: catatan ringkasan menjadi "Ringkasan bulan" di atas detail harian.
         const summaryHtml = rpt.summary_notes
-            ? `<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs dark:bg-white/5 dark:border-white/10"><span class="font-bold text-navy uppercase tracking-wider text-2xs">${daily ? (IS_EN ? 'Month summary' : 'Ringkasan bulan') : T.summaryNotes}</span><span class="text-slate-600 dark:text-slate-300">${escapeHtml(rpt.summary_notes)}</span></div>`
+            ? `<p class="text-xs text-slate-600 dark:text-slate-300"><span class="font-semibold text-navy">${daily ? (IS_EN ? 'Month summary' : 'Ringkasan bulan') : T.summaryNotes}:</span> ${escapeHtml(rpt.summary_notes)}</p>`
             : '';
 
         // Riwayat alur dalam kalimat: siapa (peran), melakukan apa, status dari → ke, catatan, dan jarak dari langkah sebelumnya.
@@ -2654,22 +2654,19 @@ function initWorkspace() {
             ? { staff: 'Staff', hod: 'Head of Department', gm: 'General Manager', it_admin: 'IT Administrator' }
             : { staff: 'Staf', hod: 'Head of Department', gm: 'General Manager', it_admin: 'IT Administrator' };
         const ICON = {
-            send: 'M14 5l7 7m0 0l-7 7m7-7H3',
             back: 'M3 10h10a4 4 0 010 8H9m-6-8l4-4m-4 4l4 4',
             check: 'M5 13l4 4L19 7',
-            final: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
-            eye: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z',
-            edit: 'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z',
         };
+        // [kalimat aksi, warna titik di linimasa]
         const ACTION_META = {
-            submitted: [IS_EN ? 'submitted the report to the HOD' : 'mengirim laporan ke HOD', 'send', 'bg-navy text-white'],
-            in_review: [IS_EN ? 'started reviewing the report' : 'mulai memeriksa laporan', 'eye', 'bg-amber-100 text-amber-700'],
-            reviewed: [IS_EN ? 'approved and forwarded it to the GM' : 'menyetujui dan meneruskan ke GM', 'check', 'bg-teal text-white'],
-            approved: [IS_EN ? 'approved the report as final' : 'menyetujui laporan sebagai final', 'final', 'bg-emerald-600 text-white'],
-            returned: [IS_EN ? 'returned the report for revision' : 'mengembalikan laporan untuk revisi', 'back', 'bg-crimson text-white'],
-            returned_by_gm: [IS_EN ? 'rejected the report back to staff' : 'menolak laporan kembali ke staf', 'back', 'bg-crimson text-white'],
-            created: [IS_EN ? 'saved the report as a draft' : 'menyimpan laporan sebagai draft', 'edit', 'bg-slate-200 text-slate-600'],
-            updated: [IS_EN ? 'updated the report' : 'memperbarui laporan', 'edit', 'bg-slate-200 text-slate-600'],
+            submitted: [IS_EN ? 'submitted the report to the HOD' : 'mengirim laporan ke HOD', 'bg-navy dark:bg-slate-300'],
+            in_review: [IS_EN ? 'started reviewing the report' : 'mulai memeriksa laporan', 'bg-amber-500'],
+            reviewed: [IS_EN ? 'approved and forwarded it to the GM' : 'menyetujui dan meneruskan ke GM', 'bg-teal'],
+            approved: [IS_EN ? 'approved the report as final' : 'menyetujui laporan sebagai final', 'bg-emerald-600'],
+            returned: [IS_EN ? 'returned the report for revision' : 'mengembalikan laporan untuk revisi', 'bg-crimson'],
+            returned_by_gm: [IS_EN ? 'rejected the report back to staff' : 'menolak laporan kembali ke staf', 'bg-crimson'],
+            created: [IS_EN ? 'saved the report as a draft' : 'menyimpan laporan sebagai draft', 'bg-slate-300'],
+            updated: [IS_EN ? 'updated the report' : 'memperbarui laporan', 'bg-slate-300'],
         };
         const gapText = (ms) => {
             if (ms < 60000) return IS_EN ? `${Math.max(1, Math.round(ms / 1000))} sec` : `${Math.max(1, Math.round(ms / 1000))} detik`;
@@ -2686,32 +2683,25 @@ function initWorkspace() {
         const revisionNo = new Map();
         [...histories].reverse().filter((h) => h.action === 'submitted' && h.from_status === 'returned').forEach((h, n) => revisionNo.set(h, n + 1));
         const historiesHtml = histories.map((h, i) => {
-            let [verb, icon, tone] = ACTION_META[h.action] || [String(h.action || '').replaceAll('_', ' '), 'edit', 'bg-slate-200 text-slate-600'];
+            let [verb, dot] = ACTION_META[h.action] || [String(h.action || '').replaceAll('_', ' '), 'bg-slate-300'];
             const rev = revisionNo.get(h);
             if (rev) verb = IS_EN ? 'resubmitted the revised report to the HOD' : 'mengirim ulang laporan hasil revisi ke HOD';
             const prev = histories[i + 1];
-            const role = ROLE_WORD[h.user?.role] || '';
-            const flow = h.to_status
-                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-2xs font-semibold text-slate-600 dark:bg-white/5">${h.from_status ? `${escapeHtml(STATUS_WORD[h.from_status] || h.from_status)} <span aria-hidden="true">→</span> ` : ''}${escapeHtml(STATUS_WORD[h.to_status] || h.to_status)}</span>`
-                : '';
+            const meta = [
+                ROLE_WORD[h.user?.role] || '',
+                h.to_status ? `${h.from_status ? `${STATUS_WORD[h.from_status] || h.from_status} → ` : ''}${STATUS_WORD[h.to_status] || h.to_status}` : '',
+                rev ? (IS_EN ? `Revision ${rev}` : `Revisi ke-${rev}`) : '',
+                prev ? `${gapText(timeOf(h) - timeOf(prev))} ${IS_EN ? 'after the previous step' : 'setelah langkah sebelumnya'}` : '',
+            ].filter(Boolean).join(' · ');
             return `
-            <li class="flex gap-3.5">
-                <span class="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${tone}">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${ICON[icon]}"/></svg>
-                </span>
-                <div class="flex-1 min-w-0 space-y-1.5">
-                    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                        <p class="text-sm text-slate-700 dark:text-slate-200"><strong class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</strong> ${escapeHtml(verb)}</p>
-                        <time class="font-mono-num text-2xs text-slate-400 whitespace-nowrap" datetime="${escapeHtml(h.created_at || '')}">${escapeHtml(formatWita(h.created_at, true))}</time>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-500">
-                        ${role ? `<span>${escapeHtml(role)}</span>` : ''}
-                        ${flow}
-                        ${rev ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-2xs font-semibold">${IS_EN ? `Revision ${rev}` : `Revisi ke-${rev}`}</span>` : ''}
-                        ${prev ? `<span class="text-slate-400">${escapeHtml(gapText(timeOf(h) - timeOf(prev)))} ${IS_EN ? 'after the previous step' : 'setelah langkah sebelumnya'}</span>` : `<span class="text-slate-400">${IS_EN ? 'First step' : 'Langkah pertama'}</span>`}
-                    </div>
-                    ${h.note ? `<p class="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/70 text-xs text-slate-600 dark:bg-white/5 dark:border-white/10"><span class="font-semibold text-slate-500">${IS_EN ? 'Note' : 'Catatan'}:</span> ${escapeHtml(h.note)}</p>` : ''}
+            <li class="relative pl-5">
+                <span class="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ring-4 ring-white dark:ring-[#11151E] ${dot}" aria-hidden="true"></span>
+                <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <p class="text-sm text-slate-700 dark:text-slate-200"><strong class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</strong> ${escapeHtml(verb)}</p>
+                    <time class="font-mono-num text-2xs text-slate-400 whitespace-nowrap" datetime="${escapeHtml(h.created_at || '')}">${escapeHtml(formatWita(h.created_at, true))}</time>
                 </div>
+                <p class="mt-0.5 text-2xs text-slate-400">${escapeHtml(meta)}</p>
+                ${h.note ? `<p class="mt-1 text-xs text-slate-600 dark:text-slate-300">“${escapeHtml(h.note)}”</p>` : ''}
             </li>`;
         }).join('');
         const returnCount = histories.filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).length;
@@ -2722,11 +2712,11 @@ function initWorkspace() {
         ].filter(Boolean).join(' · ') : '';
 
         const hodReviewBox = canReviewReport(rpt) ? `
-            <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
-                <div class="text-xs font-bold text-navy uppercase tracking-wider">${T.hodVerification}</div>
+            <div class="p-4 rounded-xl border border-slate-200 space-y-3">
+                <div class="text-sm font-semibold text-navy">${T.hodVerification}</div>
                 <div id="hod-review-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-crimson-dark"></div>
                 <textarea id="hod-review-note" rows="2" placeholder="${escapeHtml(T.reviewPlaceholder)}"
-                    class="w-full px-3 py-2 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"></textarea>
+                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"></textarea>
                 <div class="flex flex-wrap gap-2">
                     ${rpt.status === 'submitted' ? `
                         <button type="button" onclick="submitHodReview(${rpt.id}, 'in_review')" class="px-4 py-2 rounded-xl bg-teal hover:bg-teal-light text-white text-xs font-semibold cursor-pointer">
@@ -2743,14 +2733,14 @@ function initWorkspace() {
         ` : '';
 
         const gmApproveBox = canApproveReport(rpt) ? `
-            <div class="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 space-y-3">
+            <div class="p-4 rounded-xl border border-slate-200 space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <div class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'GM Approval (final)' : 'Persetujuan GM (final)'}</div>
+                    <div class="text-sm font-semibold text-navy">${IS_EN ? 'GM Approval (final)' : 'Persetujuan GM (final)'}</div>
                     <div class="text-2xs text-slate-500">${IS_EN ? 'Approved by HOD' : 'Disetujui HOD'}: <strong class="text-navy">${escapeHtml(rpt.reviewer?.name || '-')}</strong>${rpt.reviewed_at ? ` · ${escapeHtml(formatWita(rpt.reviewed_at, true))}` : ''}</div>
                 </div>
                 <div id="gm-approve-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-crimson-dark"></div>
                 <textarea id="gm-approve-note" rows="2" placeholder="${escapeHtml(IS_EN ? 'Note for staff (required when rejecting)' : 'Catatan untuk staf (wajib saat menolak)')}"
-                    class="w-full px-3 py-2 text-xs rounded-xl border border-cyan-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"></textarea>
+                    class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"></textarea>
                 <div class="flex flex-wrap gap-2">
                     <button type="button" onclick="submitGmApproval(${rpt.id}, 'approved')" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer">
                         ${IS_EN ? 'Approve (Final)' : 'Setujui (Final)'}
@@ -2765,10 +2755,9 @@ function initWorkspace() {
 
         // Laporan POMEC: isi dari Excel. Staf mengirim draft atau mengunggah ulang perbaikan.
         const canInputRpt = ['gm', 'it_admin'].includes(CURRENT_USER.role) || (CURRENT_USER.inputtableDepartmentIds || []).includes(rpt.department_id);
-        const pomecBtn = (action, label, tone) => `<button type="button" onclick="pomecReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const pomecBtn = (action, label, tone) => `<button type="button" onclick="pomecReportAction(${rpt.id}, '${action}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
         const pomecActions = rpt.pomec_import_id ? `
-            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from the POMEC Excel upload.' : 'Data dari unggahan Excel POMEC.'}</span>
+            <div class="contents">
                 ${pomecBtn('view', IS_EN ? 'View in POMEC' : 'Lihat di POMEC', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
                 ${canInputRpt && rpt.status === 'draft' ? pomecBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
                 ${canInputRpt && rpt.status === 'draft' ? pomecBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
@@ -2776,11 +2765,10 @@ function initWorkspace() {
                 ${canInputRpt && rpt.status === 'returned' ? pomecBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
-        const wastageBtn = (action, label, tone) => `<button type="button" onclick="wastageReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const wastageBtn = (action, label, tone) => `<button type="button" onclick="wastageReportAction(${rpt.id}, '${action}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
         const wastageManual = WASTAGE_REPORTS.find((w) => w.id === rpt.wastage_report_id)?.source_type === 'manual';
         const wastageActions = rpt.wastage_report_id ? `
-            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from the Wastage Report (F&B food waste).' : 'Data dari Wastage Report (food waste F&B).'}</span>
+            <div class="contents">
                 ${wastageBtn('view', IS_EN ? 'View in Wastage' : 'Lihat di Wastage', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
                 ${canInputRpt && rpt.status === 'draft' ? wastageBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
                 ${canInputRpt && rpt.status === 'draft' ? wastageBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
@@ -2788,19 +2776,17 @@ function initWorkspace() {
                 ${canInputRpt && rpt.status === 'returned' ? wastageBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
-        const receivingBtn = (action, label, tone) => `<button type="button" onclick="receivingReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const receivingBtn = (action, label, tone) => `<button type="button" onclick="receivingReportAction(${rpt.id}, '${action}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
         const receivingActions = rpt.receiving_batch_id ? `
-            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from Receiving Analysis (Finance goods received).' : 'Data dari Receiving Analysis (penerimaan barang Finance).'}</span>
+            <div class="contents">
                 ${receivingBtn('view', IS_EN ? 'View in Receiving' : 'Lihat di Receiving', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
                 ${canInputRpt && ['draft', 'returned'].includes(rpt.status) ? receivingBtn('submit', rpt.status === 'returned' ? (IS_EN ? 'Submit Again' : 'Kirim Ulang ke HOD') : (IS_EN ? 'Submit to HOD' : 'Kirim ke HOD'), 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
-        const lbBtn = (action, label, tone) => `<button type="button" onclick="lostBreakageReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const lbBtn = (action, label, tone) => `<button type="button" onclick="lostBreakageReportAction(${rpt.id}, '${action}')" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
         const lbManual = LB_REPORTS.find((l) => l.id === rpt.lost_breakage_report_id)?.source_type === 'manual';
         const lbActions = rpt.lost_breakage_report_id ? `
-            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from the F&B Lost & Breakage Report.' : 'Data dari modul Lost & Breakage F&B.'}</span>
+            <div class="contents">
                 ${lbBtn('view', IS_EN ? 'View in Lost & Breakage' : 'Lihat di Lost & Breakage', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
                 ${canInputRpt && rpt.status === 'draft' ? lbBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
                 ${canInputRpt && rpt.status === 'draft' ? lbBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
@@ -2833,76 +2819,62 @@ function initWorkspace() {
             const done = rpt.status === 'returned' ? i < currentStep : i <= currentStep;
             const current = rpt.status !== 'returned' && i === currentStep + 1;
             const dot = returnedHere
-                ? `<span class="w-7 h-7 rounded-full bg-crimson text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${ICON.back}"/></svg></span>`
+                ? `<span class="w-5 h-5 rounded-full bg-crimson text-white flex items-center justify-center shrink-0"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${ICON.back}"/></svg></span>`
                 : done
-                    ? `<span class="w-7 h-7 rounded-full bg-teal text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="${ICON.check}"/></svg></span>`
-                    : `<span class="w-7 h-7 rounded-full flex items-center justify-center text-2xs font-bold font-mono-num ${current ? 'bg-white border-2 border-navy text-navy ring-4 ring-navy/10 dark:bg-transparent' : 'bg-white border border-slate-300 text-slate-400 dark:bg-transparent dark:border-white/20'}">${i + 1}</span>`;
+                    ? `<span class="w-5 h-5 rounded-full bg-teal text-white flex items-center justify-center shrink-0"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="${ICON.check}"/></svg></span>`
+                    : `<span class="w-5 h-5 rounded-full shrink-0 ${current ? 'border-2 border-navy' : 'border border-slate-300 dark:border-white/20'}" aria-hidden="true"></span>`;
             const connector = i < steps.length - 1
-                ? `<span class="flex-1 h-0.5 rounded-full mx-1.5 ${done && (i < currentStep || rpt.status === 'approved') ? 'bg-teal' : 'bg-slate-200 dark:bg-white/10'}" aria-hidden="true"></span>`
+                ? `<span class="flex-1 h-px mx-2 ${done && (i < currentStep || rpt.status === 'approved') ? 'bg-teal' : 'bg-slate-200 dark:bg-white/10'}" aria-hidden="true"></span>`
                 : '';
             const text = returnedHere ? (IS_EN ? `Returned by ${actor}` : `Dikembalikan ${actor}`) : label;
             const when = returnedHere ? dateShort(lastReturn?.created_at) : (done ? dateShort(stepDate[i]) : (current ? (IS_EN ? 'waiting' : 'menunggu') : ''));
             return `<li class="flex-1 min-w-0 ${i === steps.length - 1 ? 'flex-none' : ''}">
                 <div class="flex items-center">${dot}${connector}</div>
-                <div class="mt-2 pr-2">
+                <div class="mt-1.5 pr-2">
                     <div class="text-2xs font-semibold ${returnedHere ? 'text-crimson-dark' : (done || current ? 'text-navy' : 'text-slate-400')}">${escapeHtml(text)}</div>
                     <div class="text-2xs text-slate-400">${actor}${when ? ` · ${escapeHtml(when)}` : ''}</div>
                 </div>
             </li>`;
         }).join('');
-        const headline = {
-            approved: IS_EN ? `Final report — approved by ${rpt.approver?.name || 'GM'}${rpt.approved_at ? ` on ${dateShort(rpt.approved_at)}` : ''}.` : `Laporan final — disetujui ${rpt.approver?.name || 'GM'}${rpt.approved_at ? ` pada ${dateShort(rpt.approved_at)}` : ''}.`,
-            reviewed: IS_EN ? `Approved by HOD ${rpt.reviewer?.name || ''} — awaiting GM approval.` : `Disetujui HOD ${rpt.reviewer?.name || ''} — menunggu persetujuan GM.`,
-            in_review: IS_EN ? 'The Head of Department is reviewing this report.' : 'Head of Department sedang memeriksa laporan ini.',
-            submitted: IS_EN ? `Submitted${rpt.submitted_at ? ` on ${dateShort(rpt.submitted_at)}` : ''} — awaiting HOD review.` : `Dikirim${rpt.submitted_at ? ` ${dateShort(rpt.submitted_at)}` : ''} — menunggu pemeriksaan HOD.`,
-            returned: IS_EN ? `Returned by ${lastReturn?.user?.name || (returnedByGm ? 'GM' : 'HOD')} for revision.` : `Dikembalikan ${lastReturn?.user?.name || (returnedByGm ? 'GM' : 'HOD')} untuk direvisi.`,
-            draft: IS_EN ? 'Draft — not yet submitted to the HOD.' : 'Draft — belum dikirim ke HOD.',
-        }[rpt.status] || '';
         const pillTone = {
-            approved: 'bg-emerald-50 text-emerald-700 border-emerald-200', reviewed: 'bg-cyan-50 text-teal border-cyan-200',
-            in_review: 'bg-amber-50 text-amber-700 border-amber-200', submitted: 'bg-amber-50 text-amber-700 border-amber-200',
-            returned: 'bg-rose-50 text-crimson-dark border-rose-200', draft: 'bg-slate-100 text-slate-600 border-slate-200',
-        }[rpt.status] || 'bg-slate-100 text-slate-600 border-slate-200';
+            approved: 'bg-emerald-50 text-emerald-700', reviewed: 'bg-cyan-50 text-teal',
+            in_review: 'bg-amber-50 text-amber-700', submitted: 'bg-amber-50 text-amber-700',
+            returned: 'bg-rose-50 text-crimson-dark', draft: 'bg-slate-100 text-slate-600',
+        }[rpt.status] || 'bg-slate-100 text-slate-600';
         const periodLabel = rpt.period_type === 'monthly'
             ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' }).format(new Date(`${String(rpt.period_date).slice(0, 10)}T12:00:00+08:00`))
             : `${formatWitaDateLabel(rpt.period_date, IS_EN)}${rpt.period_type === 'weekly' ? (IS_EN ? ' (week)' : ' (mingguan)') : ''}`;
-        const metaItem = (label, value) => `<div><dt class="text-2xs text-slate-400">${label}</dt><dd class="mt-0.5 text-sm font-semibold text-navy">${value}</dd></div>`;
-        const workflowStepperHtml = `
-            <section class="rounded-2xl border border-slate-200/80 p-5 space-y-5" aria-label="${IS_EN ? 'Report status' : 'Status laporan'}">
-                <div class="flex flex-wrap items-center gap-3">
-                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${pillTone}"><span class="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true"></span>${escapeHtml(STATUS_WORD[rpt.status] || rpt.status)}</span>
-                    <p class="text-sm text-slate-600 dark:text-slate-300">${escapeHtml(headline)}</p>
-                </div>
-                <ol class="flex items-start">${stepsHtml}</ol>
-                <dl class="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-100 dark:border-white/10">
-                    ${metaItem(T.department, escapeHtml(deptName || '-'))}
-                    ${metaItem(T.period, escapeHtml(periodLabel))}
-                    ${metaItem(T.author, escapeHtml(rpt.creator?.name || '-'))}
-                    ${metaItem(IS_EN ? 'Last updated' : 'Terakhir diperbarui', `<span class="font-mono-num">${escapeHtml(formatWita(rpt.updated_at || histories[0]?.created_at, true))}</span>`)}
-                </dl>
-            </section>
-        `;
+
+        // Kepala modal: status + satu baris info (departemen · periode · pembuat · diperbarui).
+        document.getElementById('detail-status-pill').innerHTML = `<span class="inline-flex px-2 py-0.5 rounded-md text-2xs font-semibold ${pillTone}">${escapeHtml(STATUS_WORD[rpt.status] || rpt.status)}</span>`;
+        document.getElementById('detail-meta').textContent = [
+            deptName || '-',
+            periodLabel,
+            rpt.creator?.name || '-',
+            `${IS_EN ? 'updated' : 'diperbarui'} ${formatWita(rpt.updated_at || histories[0]?.created_at, true)}`,
+        ].join(' · ');
+
+        const returnLabel = returnedByGm ? (IS_EN ? 'Rejected by GM' : 'Ditolak GM') : (IS_EN ? 'Returned by HOD' : 'Dikembalikan HOD');
+        const reviewNoteHtml = rpt.review_note
+            ? `<p class="pl-3 border-l-2 ${rpt.status === 'returned' ? 'border-crimson' : 'border-amber-400'} text-xs text-slate-600 dark:text-slate-300"><span class="font-semibold text-navy">${rpt.status === 'returned' ? returnLabel + (lastReturn?.user?.name ? ` (${escapeHtml(lastReturn.user.name)})` : '') : T.reviewNotes}:</span> ${escapeHtml(rpt.review_note)}</p>`
+            : '';
 
         document.getElementById('detail-body').innerHTML = `
-            ${workflowStepperHtml}
+            <ol class="flex items-start" aria-label="${IS_EN ? 'Report status' : 'Status laporan'}">${stepsHtml}</ol>
 
-            ${daily ? summaryHtml + tableHtml : tableHtml + summaryHtml}
-            ${rpt.review_note ? `<div class="p-3.5 rounded-xl ${rpt.status === 'returned' ? 'bg-rose-50 border-rose-200' : 'bg-amber-50 border-amber-200'} border text-xs"><strong class="text-navy">${rpt.status === 'returned' ? (returnedByGm ? (IS_EN ? 'Rejected by GM' : 'Ditolak GM') : (IS_EN ? 'Returned by HOD' : 'Dikembalikan HOD')) + (lastReturn?.user?.name ? ` (${escapeHtml(lastReturn.user.name)})` : '') : T.reviewNotes}:</strong> ${escapeHtml(rpt.review_note)}</div>` : ''}
-            ${rpt.attachment_name ? `<div class="text-xs"><a href="/reports/${rpt.id}/attachment" class="inline-flex items-center gap-1.5 font-semibold text-teal hover:underline"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>${T.downloadAttachment}: ${escapeHtml(rpt.attachment_name)}</a></div>` : ''}
-
-            ${pomecActions}
-            ${wastageActions}
-            ${receivingActions}
-            ${lbActions}
+            ${reviewNoteHtml}
             ${hodReviewBox}
             ${gmApproveBox}
 
-            <section class="border border-slate-200/80 rounded-2xl p-5 space-y-4" aria-labelledby="detail-history-title">
+            ${daily ? summaryHtml + tableHtml : tableHtml + summaryHtml}
+            ${rpt.attachment_name ? `<div class="text-xs"><a href="/reports/${rpt.id}/attachment" class="inline-flex items-center gap-1.5 font-semibold text-teal hover:underline"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>${T.downloadAttachment}: ${escapeHtml(rpt.attachment_name)}</a></div>` : ''}
+
+            <section class="pt-5 border-t border-slate-100 space-y-4" aria-labelledby="detail-history-title">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                    <h4 id="detail-history-title" class="text-xs font-bold text-navy uppercase tracking-wider">${T.workflowHistory}</h4>
-                    ${historySummary ? `<span class="text-2xs text-slate-500">${escapeHtml(historySummary)}</span>` : ''}
+                    <h4 id="detail-history-title" class="text-sm font-semibold text-navy">${T.workflowHistory}</h4>
+                    ${historySummary ? `<span class="text-2xs text-slate-400">${escapeHtml(historySummary)}</span>` : ''}
                 </div>
-                ${historiesHtml ? `<ol class="space-y-4">${historiesHtml}</ol>` : `<p class="text-xs text-slate-400">${IS_EN ? 'No activity yet.' : 'Belum ada aktivitas.'}</p>`}
+                ${historiesHtml ? `<ol class="ml-1.5 border-l border-slate-200 space-y-5">${historiesHtml}</ol>` : `<p class="text-xs text-slate-400">${IS_EN ? 'No activity yet.' : 'Belum ada aktivitas.'}</p>`}
             </section>
         `;
 
@@ -2998,11 +2970,18 @@ function initWorkspace() {
         const detailFooter = document.getElementById('detail-footer');
         if (detailFooter) {
             detailFooter.innerHTML = `
-                <div class="flex flex-wrap gap-2">
-                    <a href="/reports/${rpt.id}/export/excel" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-navy hover:bg-slate-100 transition">Export Excel (.xlsx)</a>
-                    <a href="/reports/${rpt.id}/export/pdf" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-crimson-dark hover:bg-rose-50 transition">Export PDF</a>
+                <div class="flex flex-wrap items-center gap-1 text-xs font-semibold">
+                    <span class="text-slate-400 font-normal mr-1">Export</span>
+                    <a href="/reports/${rpt.id}/export/excel" class="px-2.5 py-1.5 rounded-lg text-navy hover:bg-slate-100 transition">Excel</a>
+                    <a href="/reports/${rpt.id}/export/pdf" class="px-2.5 py-1.5 rounded-lg text-navy hover:bg-slate-100 transition">PDF</a>
                 </div>
-                <button type="button" onclick="closeModal('modal-report-detail')" class="px-4 py-2 rounded-xl bg-navy hover:bg-navy-light text-white text-xs font-semibold transition cursor-pointer">${T.close}</button>
+                <div class="flex flex-wrap items-center gap-2">
+                    ${pomecActions}
+                    ${wastageActions}
+                    ${receivingActions}
+                    ${lbActions}
+                    <button type="button" onclick="closeModal('modal-report-detail')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-navy hover:bg-slate-100 text-xs font-semibold transition cursor-pointer">${T.close}</button>
+                </div>
             `;
         }
 
@@ -5250,6 +5229,21 @@ function initWorkspace() {
             errorBox.textContent = text || '';
             errorBox.classList.toggle('hidden', !text);
         };
+        const usageInput = form.elements.total_usage;
+        const costInput = form.elements.cost;
+        const rateHint = document.getElementById('pomec-manual-rate-hint');
+        let costTouched = false;
+        const autoFillFuelCost = () => {
+            const option = typeSelect.selectedOptions[0];
+            const unitPrice = Number(option?.dataset.unitPrice || 0);
+            if (!unitPrice || costTouched) return;
+            const usage = Number(usageInput?.value);
+            if (usageInput?.value !== '' && !Number.isNaN(usage) && usage >= 0) {
+                costInput.value = Math.round(usage * unitPrice);
+            } else {
+                costInput.value = '';
+            }
+        };
         const syncFields = () => {
             const type = typeSelect.value;
             const option = typeSelect.selectedOptions[0];
@@ -5263,7 +5257,18 @@ function initWorkspace() {
                 input.required = on;
                 input.disabled = !on;
             });
+            const unitPrice = Number(option?.dataset.unitPrice || 0);
+            if (rateHint) {
+                rateHint.classList.toggle('hidden', !unitPrice);
+                if (unitPrice) {
+                    rateHint.textContent = `${IS_EN ? 'Default rate' : 'Tarif standar'}: ${pomecRupiah(unitPrice)}/${option.dataset.unit}`;
+                }
+            }
+            costTouched = false;
+            autoFillFuelCost();
         };
+        usageInput?.addEventListener('input', autoFillFuelCost);
+        costInput?.addEventListener('input', () => { costTouched = costInput.value !== ''; });
         typeSelect.addEventListener('change', syncFields);
         manualDialog.querySelectorAll('[data-pomec-manual-close]').forEach((b) => b.addEventListener('click', () => manualDialog.close()));
 
