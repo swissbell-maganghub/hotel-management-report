@@ -1028,17 +1028,17 @@ html.dark .main-nav-stat--alert .main-nav-stat__label {
 
 .main-nav-dial {
     position: relative;
-    width: min(100%, 21rem);
+    width: min(100%, 24rem);
     aspect-ratio: 1;
     /* Ukuran ikon & label di irisan memakai cqi (persen lebar dial), jadi ikut mengecil di layar sempit. */
     container-type: inline-size;
 }
 @media (min-width: 640px) {
-    .main-nav-dial { width: min(100%, 31rem); }
+    .main-nav-dial { width: min(100%, 33rem); }
 }
-/* Desktop: dial ikut tinggi layar (termasuk topbar + bilah tab 3D + header kartu ≈ 23.5rem) supaya muat 1 layar tanpa scroll. */
+/* Desktop: dial lebih lega agar irisan terbelah dua (departemen + sub-modul) tidak pernah tumpang tindih. */
 @media (min-width: 1024px) {
-    .main-nav-dial { width: min(100%, 29rem, max(19rem, 100dvh - 23.5rem)); }
+    .main-nav-dial { width: min(100%, 34rem, max(26rem, 100dvh - 18.5rem)); }
 }
 /* Alas cincin: celah antar-irisan terlihat sebagai garis tipis; bezel tipis di luar seperti remote. */
 .main-nav-dial__base {
@@ -1129,6 +1129,34 @@ html.dark .main-nav-dial__seg:focus-visible {
     line-height: 1.2;
     text-align: center;
 }
+/* Irisan terbelah dua (luar = departemen, dalam = sub-modul seperti POMEC/Wastage/Receiving). */
+.main-nav-dial__seg--sub {
+    background: #FFF6F3;
+}
+html.dark .main-nav-dial__seg--sub {
+    background: #1D2434;
+}
+.main-nav-dial__seg--sub:hover,
+.main-nav-dial__seg--sub:focus-visible {
+    background: #D63D20;
+}
+html.dark .main-nav-dial__seg--sub:hover,
+html.dark .main-nav-dial__seg--sub:focus-visible {
+    background: #D63D20;
+}
+.main-nav-dial__icon--half {
+    gap: 0.12rem;
+}
+.main-nav-dial__icon--half .main-nav-dial__chip {
+    width: clamp(1.35rem, 6.4cqi, 2.05rem);
+    height: clamp(1.35rem, 6.4cqi, 2.05rem);
+}
+.main-nav-dial__icon--half .main-nav-dial__caption {
+    max-width: 22cqi;
+    font-size: clamp(0.62rem, 2.25cqi, 0.75rem);
+    line-height: 1.15;
+    white-space: nowrap;
+}
 .main-nav-dial__badge {
     position: absolute;
     top: -0.2rem;
@@ -1175,13 +1203,13 @@ html.dark .main-nav-dial__badge {
     transform: translateX(-50%);
 }
 
-/* Tombol tengah: warna solid, satu bayangan tipis. */
+/* Tombol tengah: diperkecil sedikit (41%) agar cincin irisan lebih tebal dan lega. */
 .main-nav-dial__center {
     position: absolute;
-    left: 26.5%;
-    top: 26.5%;
-    width: 47%;
-    height: 47%;
+    left: 29.5%;
+    top: 29.5%;
+    width: 41%;
+    height: 41%;
     z-index: 2;
     display: flex;
     flex-direction: column;
@@ -1211,8 +1239,8 @@ html.dark .main-nav-dial__center:hover {
     background: #23808F;
 }
 .main-nav-dial__center-icon {
-    width: clamp(3rem, 17cqi, 4.75rem);
-    height: clamp(3rem, 17cqi, 4.75rem);
+    width: clamp(2.6rem, 14.5cqi, 4.1rem);
+    height: clamp(2.6rem, 14.5cqi, 4.1rem);
 }
 .main-nav-dial__center-label {
     font-size: clamp(12px, 3.2cqi, 15px);
