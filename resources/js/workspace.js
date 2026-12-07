@@ -11,6 +11,7 @@ import {
     LineController,
     LineElement,
     LinearScale,
+    PieController,
     PointElement,
     Title,
     Tooltip,
@@ -19,8 +20,8 @@ import chart3d, { depthSize } from './chart3d';
 import { initMainNav, playMainNavIntro } from './main-nav';
 import { playExecutiveIntro } from './exec-motion';
 
-// Hanya bagian Chart.js yang dipakai (batang, garis/area, donut) — bukan chart.js/auto yang membawa semuanya.
-Chart.register(BarController, LineController, DoughnutController, BarElement, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Tooltip, Title, Colors);
+// Hanya bagian Chart.js yang dipakai (batang, garis/area, pie/donut) — bukan chart.js/auto yang membawa semuanya.
+Chart.register(BarController, LineController, DoughnutController, PieController, BarElement, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Tooltip, Title, Colors);
 // Semua grafik di aplikasi tampil 3D (batang, pie/donut, garis/area).
 Chart.register(chart3d);
 
@@ -1365,12 +1366,13 @@ function initWorkspace() {
         };
     }
 
-    // Executive Dashboard: grafik besar 3D (plugin chart3d); datanya dari atribut data-exec-chart.
+    // Executive Dashboard: grafik 3D (pie 3D & bar 3D via plugin chart3d); datanya dari atribut data-exec-chart.
     function renderExecutiveCharts() {
         document.querySelectorAll('canvas[data-exec-chart]').forEach((canvas) => {
             const spec = JSON.parse(canvas.dataset.execChart);
+            const disc = spec.type === 'doughnut' || spec.type === 'pie';
             const donut = spec.type === 'doughnut';
-            const empty = donut && !spec.values.some((v) => v > 0);
+            const empty = disc && !spec.values.some((v) => v > 0);
             const track = isDarkTheme() ? '#334155' : '#CBD5E1';
             const colors = empty ? [track] : spec.colors.map((c) => c || track);
             const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
@@ -1379,14 +1381,24 @@ function initWorkspace() {
                 type: spec.type,
                 data: {
                     labels: spec.labels,
-                    datasets: [{ data: empty ? [1] : spec.values, backgroundColor: donut ? colors : colors[0], borderWidth: 0, maxBarThickness: 22 }],
+                    datasets: [{
+                        data: empty ? [1] : spec.values,
+                        backgroundColor: disc ? colors : colors[0],
+                        borderWidth: disc && !empty ? 1.5 : 0,
+                        borderColor: disc ? (isDarkTheme() ? 'rgba(17, 21, 30, 0.7)' : 'rgba(255, 255, 255, 0.75)') : undefined,
+                        hoverOffset: disc && !empty ? 8 : 0,
+                        maxBarThickness: 22,
+                    }],
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    // Tanpa animasi awal (10 grafik bergerak bersama kartu membuat patah-patah); hover tetap beranimasi.
-                    animation: { duration: 0 },
-                    ...(donut ? { cutout: '62%' } : {
+                    animation: REDUCED_CHART_MOTION
+                        ? { duration: 0 }
+                        : (disc
+                            ? { animateRotate: true, animateScale: true, duration: 680, easing: 'easeOutQuart' }
+                            : { duration: 540, easing: 'easeOutQuart' }),
+                    ...(disc ? (donut ? { cutout: '62%' } : { layout: { padding: { top: 4, bottom: 8, left: 8, right: 8 } } }) : {
                         layout: { padding: { top: 8, right: 14 } },
                         scales: {
                             x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 12 }, maxTicksLimit: 5, maxRotation: 0 } },

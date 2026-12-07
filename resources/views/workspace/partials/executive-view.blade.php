@@ -100,9 +100,9 @@
         'SLS' => [$isEn ? 'Sales pipeline' : 'Pipeline sales', $jt($sls['est_revenue'] ?? 0), $topParts($sources['SLS']['rows'], 'stage', 'est_revenue')],
     ];
 
-    // Data donat untuk workspace.js (grafik 3D); warna null = bagian kosong, ikut tema.
+    // Data pie 3D untuk workspace.js (grafik 3D); warna null = bagian kosong, ikut tema.
     $donutSpec = fn (array $parts, ?int $reportId) => json_encode([
-        'type' => 'doughnut',
+        'type' => 'pie',
         'labels' => array_column($parts, 0),
         'values' => array_column($parts, 1),
         'colors' => array_column($parts, 2),
@@ -263,10 +263,13 @@
                         </span>
                     </div>
 
-                    <!-- Donat + legenda -->
-                    <div class="relative h-40 mt-4">
+                    <!-- Angka utama KPI + Pie 3D (tanpa teks menumpuk di atas pie) -->
+                    <div class="mt-3 flex items-baseline justify-between gap-2">
+                        <span class="text-2xl font-heading font-extrabold font-mono-num text-navy leading-none">{{ $center }}</span>
+                        <span class="text-2xs font-medium text-slate-400 truncate">{{ $meaning }}</span>
+                    </div>
+                    <div class="relative h-44 mt-2">
                         <canvas id="exec-chart-{{ strtolower($code) }}" data-exec-chart="{{ $donutSpec($parts, $source['id']) }}" role="img" aria-label="{{ $dept->name_en }}: {{ $meaning }} {{ $center }}"></canvas>
-                        <span class="pointer-events-none absolute inset-0 flex items-center justify-center text-xl font-heading font-extrabold font-mono-num text-navy">{{ $center }}</span>
                     </div>
                     <ul class="mt-3 mb-4 flex flex-wrap justify-center content-start gap-x-3.5 gap-y-1 min-h-6">
                         @foreach ($parts as [$label, , $color, $tip])
