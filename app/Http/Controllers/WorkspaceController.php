@@ -84,7 +84,7 @@ class WorkspaceController extends Controller
         $pomecQuery = fn () => PomecRecord::query();
         $latestPomecDate = $canPomec ? $pomecQuery()->max('reading_date') : null;
         $pomecRecords = $latestPomecDate
-            ? $pomecQuery()->whereDate('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
+            ? $pomecQuery()->where('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
                 ->latest('reading_date')
                 // Hanya kolom yang dipakai grafik dan tabel; semuanya dikirim ke browser.
                 ->get(['id', 'pomec_import_id', 'utility_type', 'reading_date', 'meter_name', 'lwbp_value', 'wbp_value', 'water_m3', 'total_usage', 'cost', 'lwbp_cost', 'wbp_cost', 'notes', ...PomecRecord::GAS_STOCK])
@@ -403,7 +403,7 @@ class WorkspaceController extends Controller
         $receivingDocumentsPayload = $canReceiving
             ? ReceivingDocument::with(['items', 'allocations'])
                 ->whereIn('receiving_batch_id', $receivingBatches->pluck('id'))
-                ->when($receivingCutoff, fn ($q) => $q->whereDate('doc_date', '>=', $receivingCutoff))
+                ->when($receivingCutoff, fn ($q) => $q->where('doc_date', '>=', $receivingCutoff))
                 ->orderBy('doc_date')->orderBy('doc_serial')
                 ->get()
                 ->map(fn (ReceivingDocument $doc): array => [

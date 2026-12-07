@@ -179,7 +179,9 @@ class PomecYearSampleSeeder extends Seeder
             'wbp_value' => $wbp,
             'water_m3' => $record->utility_type === 'water' ? $usage : null,
             'total_usage' => $usage,
-            'cost' => $scale($record->cost),
+            'cost' => $record->cost !== null
+                ? $scale($record->cost)
+                : ($usage !== null ? PomecRecord::defaultCostFor($record->utility_type, (float) $usage) : null),
             'lwbp_cost' => $scale($record->lwbp_cost),
             'wbp_cost' => $scale($record->wbp_cost),
             // Sama dengan rumus impor, jadi tanggal yang sama tidak bisa terhitung dua kali.

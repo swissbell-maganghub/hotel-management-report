@@ -164,28 +164,26 @@
 </div>
 
 <!-- Modal 2: Report Detail, Workflow History & HOD Review -->
-<div id="modal-report-detail" data-backdrop-close="true" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-    <div class="modal-panel bg-white rounded-2xl border border-slate-200/90 shadow-[0_24px_60px_rgba(15,41,66,0.22)] w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-white shrink-0">
-            <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-xl bg-navy/10 text-navy flex items-center justify-center shrink-0">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
-                    </svg>
+{{-- Tanpa backdrop-blur: blur seluruh halaman di belakang modal berat untuk GPU. --}}
+<div id="modal-report-detail" data-backdrop-close="true" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-slate-900/70">
+    <div class="modal-panel bg-white rounded-2xl border border-slate-200/90 shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div class="px-6 pt-5 pb-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+            <div class="min-w-0 space-y-1">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h3 id="detail-title" class="text-base font-heading font-bold text-navy"></h3>
+                    <span id="detail-status-pill"></span>
                 </div>
-                <div class="min-w-0">
-                    <div id="detail-code-badge" class="text-2xs font-mono-num font-semibold text-teal truncate"></div>
-                    <h3 id="detail-title" class="text-base font-heading font-bold text-navy truncate"></h3>
-                </div>
+                <div id="detail-code-badge" class="text-2xs font-mono-num text-slate-400 truncate"></div>
+                <div id="detail-meta" class="text-xs text-slate-500"></div>
             </div>
-            <button type="button" onclick="closeModal('modal-report-detail')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer shrink-0" aria-label="Close">
+            <button type="button" onclick="closeModal('modal-report-detail')" class="w-8 h-8 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer shrink-0" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
         </div>
 
-        <div id="detail-body" class="flex-1 overflow-y-auto p-6 space-y-5 text-sm"></div>
+        <div id="detail-body" class="flex-1 overflow-y-auto px-6 py-5 space-y-6 text-sm"></div>
 
-        <div id="detail-footer" class="px-6 py-3.5 bg-slate-50/90 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 shrink-0"></div>
+        <div id="detail-footer" class="px-6 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 shrink-0"></div>
     </div>
 </div>
 
