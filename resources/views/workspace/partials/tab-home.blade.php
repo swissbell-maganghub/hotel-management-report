@@ -12,7 +12,7 @@
     // Fitur = menu di sidebar + modul departemen, urut tetap; tanpa Main Navigation sendiri.
     $navTabs = collect($navGroups ?? [])->pluck('tabs')->flatten()->all();
     $featureTabs = array_values(array_intersect(
-        ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'],
+        ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'lost_breakage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'],
         array_unique([...$navTabs, ...($moduleTabs ?? [])])
     ));
 
@@ -26,6 +26,7 @@
         'online' => $isEn ? 'OTA sync' : 'Sinkron OTA',
         'pomec' => $isEn ? 'Utilities' : 'Utilitas',
         'wastage' => 'Food waste',
+        'lost_breakage' => $isEn ? 'Lost & broken items' : 'Barang hilang & pecah',
         'receiving' => $isEn ? 'Goods received' : 'Penerimaan barang',
         'topology' => $isEn ? 'Infrastructure' : 'Infrastruktur',
         'admin' => $isEn ? 'Accounts & backup' : 'Akun & backup',
@@ -43,6 +44,7 @@
         'online' => $isEn ? 'Online' : 'Online',
         'pomec' => 'POMEC',
         'wastage' => 'Wastage',
+        'lost_breakage' => 'L&B',
         'receiving' => 'Receiving',
         'topology' => 'Topology',
         'admin' => 'Users',

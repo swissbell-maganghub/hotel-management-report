@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\DepartmentReportController;
+use App\Http\Controllers\LostBreakageReportController; // [LOST-BREAKAGE]
 use App\Http\Controllers\PomecController;
 use App\Http\Controllers\ReceivingController; // [RECEIVING-ANALYSIS]
 use App\Http\Controllers\TopologyController;
@@ -62,6 +63,17 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/receiving/{batch}/submit', [ReceivingController::class, 'submit'])->name('receiving.submit');
     Route::post('/receiving/{batch}/review', [ReceivingController::class, 'review'])->name('receiving.review');
     Route::post('/receiving/{batch}/approve', [ReceivingController::class, 'approve'])->name('receiving.approve');
+
+    // [LOST-BREAKAGE] START: Lost & Breakage Management (Excel Import + Manual Entry)
+    Route::post('/lost-breakage/preview', [LostBreakageReportController::class, 'preview'])->name('lost_breakage.preview');
+    Route::post('/lost-breakage/commit', [LostBreakageReportController::class, 'commit'])->name('lost_breakage.commit');
+    Route::post('/lost-breakage/daily', [LostBreakageReportController::class, 'storeDaily'])->name('lost_breakage.daily');
+    Route::get('/lost-breakage/template', [LostBreakageReportController::class, 'template'])->name('lost_breakage.template');
+    Route::get('/lost-breakage/export/excel', [LostBreakageReportController::class, 'exportExcel'])->name('lost_breakage.export.excel');
+    Route::get('/lost-breakage/export/pdf', [LostBreakageReportController::class, 'exportPdf'])->name('lost_breakage.export.pdf');
+    Route::get('/lost-breakage/records/{record}/pdf', [LostBreakageReportController::class, 'exportRecordPdf'])->name('lost_breakage.records.pdf');
+    Route::delete('/lost-breakage/{report}', [LostBreakageReportController::class, 'destroy'])->name('lost_breakage.destroy');
+    // [LOST-BREAKAGE] END
 
     // System Topology (GM Read-Only & IT Admin Edit/Healthcheck)
     Route::post('/topology/healthcheck', [TopologyController::class, 'runHealthCheck'])->name('topology.healthcheck');

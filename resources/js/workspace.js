@@ -312,6 +312,8 @@ function initWorkspace() {
     let POMEC_IMPORTS = boot.pomecImports || [];
     let WASTAGE_REPORTS = boot.wastageReports || [];
     let WASTAGE_RECORDS = []; // diisi modul Wastage (baris harian yang sudah dinormalisasi)
+    let LB_REPORTS = boot.lostBreakageReports || []; // [LOST-BREAKAGE]
+    let LB_RECORDS = boot.lostBreakageRecords || []; // [LOST-BREAKAGE]
     let MANAGED_USERS = boot.managedUsers || [];
     let AUDIT_LOGS = boot.auditLogs || [];
     let BACKUP_FILES = boot.backupFiles || [];
@@ -690,6 +692,7 @@ function initWorkspace() {
         }
         if (updated.wastage_report_id) syncWastageStatus(updated);
         if (updated.receiving_batch_id) syncReceivingStatus(updated);
+        if (updated.lost_breakage_report_id) syncLostBreakageStatus(updated);
     }
 
     // -------------------------------------------------------------------------
@@ -870,14 +873,14 @@ function initWorkspace() {
 
         // Staf/HOD: modul adalah menu utama sendiri. GM/IT: modul ada di bawah Laporan Departemen, jadi induknya yang menyala.
         const hasOwnNavBtn = !!document.querySelector(`.workspace-tab-btn[data-tab="${tabKey}"]`);
-        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'lost_breakage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
                 (active ? 'bg-navy text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-navy');
         });
 
-        const headerTabKey = ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        const headerTabKey = ['pomec', 'wastage', 'lost_breakage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-header-tab').forEach((btn) => {
             const active = btn.dataset.headerTab === headerTabKey;
             btn.classList.toggle('is-active', active);
@@ -898,8 +901,9 @@ function initWorkspace() {
         }
 
         const titleEl = document.getElementById('topbar-page-title');
-        if (titleEl && boot.tabLabels?.[tabKey]) {
-            titleEl.textContent = boot.tabLabels[tabKey];
+        if (boot.tabLabels?.[tabKey]) {
+            if (titleEl) titleEl.textContent = boot.tabLabels[tabKey];
+            document.title = `${boot.tabLabels[tabKey]} — Swiss-Belhotel Waterfront Makassar`;
         }
 
         if (!(alreadyOnTab && toggleSubmenu && tabKey === 'reports' && submenuEl)) {
@@ -925,12 +929,12 @@ function initWorkspace() {
         // Receiving digambar ulang saat dibuka supaya komposisi ikut Pengaturan grafik terbaru.
         if (tabKey === 'receiving' && typeof renderReceiving === 'function') renderReceiving();
 
-        if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage' || tabKey === 'receiving') {
+        if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage' || tabKey === 'lost_breakage' || tabKey === 'receiving') {
             // Executive tidak memutar ulang grafik: kartu masuknya sudah dianimasikan exec-motion.js.
             const shouldAnimateReveal = tabKey !== 'executive' && !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart', ...[...document.querySelectorAll('canvas[data-exec-chart]')].map((c) => c.id)].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'lb-chart-trend', 'lb-share-category-chart', 'lb-share-dept-chart', 'lb-cmp-chart', 'lb-cmp-monthly', 'lb-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart', ...[...document.querySelectorAll('canvas[data-exec-chart]')].map((c) => c.id)].forEach((id) => {
                     const c = document.getElementById(id);
                     // Grafik di tab tersembunyi dilewati: menggambar ulang semuanya membekukan perpindahan tab.
                     const chart = c?.offsetParent ? Chart.getChart(c) : null;
@@ -1251,7 +1255,7 @@ function initWorkspace() {
                             <button type="button" onclick="openReportDetail(${rpt.id}${reportFilterState.date ? `, '${reportFilterState.date}'` : ''})" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-navy hover:text-white text-navy transition cursor-pointer">
                                 ${canReviewReport(rpt) ? T.review : T.view}
                             </button>
-                            ${canEditReport(rpt) && !rpt.pomec_import_id ? `
+                            ${canEditReport(rpt) && !rpt.pomec_import_id && !rpt.wastage_report_id && !rpt.lost_breakage_report_id ? `
                                 <button type="button" onclick="openReportEditor(${rpt.id})" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-teal/10 text-teal hover:bg-teal hover:text-white transition cursor-pointer">
                                     ${T.edit}
                                 </button>` : ''}
@@ -1483,14 +1487,15 @@ function initWorkspace() {
             countsByDept[code] = (countsByDept[code] || 0) + 1;
         });
 
-        // Submenu modul (POMEC, Wastage, Receiving) menyala saat halamannya dibuka.
+        // Submenu modul (POMEC, Wastage, Lost & Breakage, Receiving) menyala saat halamannya dibuka.
         // Satu peta saja supaya menambah modul baru tidak perlu menulis ulang dua tempat.
         const moduleOpen = {
             pomec: !document.getElementById('tab-panel-pomec')?.classList.contains('hidden'),
             wastage: !document.getElementById('tab-panel-wastage')?.classList.contains('hidden'),
+            lost_breakage: !document.getElementById('tab-panel-lost_breakage')?.classList.contains('hidden'),
             receiving: !document.getElementById('tab-panel-receiving')?.classList.contains('hidden'),
         };
-        const moduleDept = { pomec: 'ENG', wastage: 'FNB', receiving: 'FIN' };
+        const moduleDept = { pomec: 'ENG', wastage: 'FNB', lost_breakage: 'FNB', receiving: 'FIN' };
         document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
             const on = moduleOpen[btn.dataset.sidebarModule] === true;
             [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]
@@ -2791,6 +2796,18 @@ function initWorkspace() {
                 ${canInputRpt && ['draft', 'returned'].includes(rpt.status) ? receivingBtn('submit', rpt.status === 'returned' ? (IS_EN ? 'Submit Again' : 'Kirim Ulang ke HOD') : (IS_EN ? 'Submit to HOD' : 'Kirim ke HOD'), 'bg-navy hover:bg-navy-light text-white') : ''}
             </div>` : '';
 
+        const lbBtn = (action, label, tone) => `<button type="button" onclick="lostBreakageReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
+        const lbManual = LB_REPORTS.find((l) => l.id === rpt.lost_breakage_report_id)?.source_type === 'manual';
+        const lbActions = rpt.lost_breakage_report_id ? `
+            <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <span class="text-xs text-slate-600 mr-auto">${IS_EN ? 'Data from the F&B Lost & Breakage Report.' : 'Data dari modul Lost & Breakage F&B.'}</span>
+                ${lbBtn('view', IS_EN ? 'View in Lost & Breakage' : 'Lihat di Lost & Breakage', 'border border-slate-200 bg-white text-navy hover:bg-slate-100')}
+                ${canInputRpt && rpt.status === 'draft' ? lbBtn('delete', IS_EN ? 'Delete Draft' : 'Hapus Draft', 'border border-rose-200 bg-white text-crimson-dark hover:bg-rose-50') : ''}
+                ${canInputRpt && rpt.status === 'draft' ? lbBtn('submit', IS_EN ? 'Submit to HOD' : 'Kirim ke HOD', 'bg-navy hover:bg-navy-light text-white') : ''}
+                ${canInputRpt && rpt.status === 'returned' && lbManual ? lbBtn('fix', IS_EN ? 'Fix Data' : 'Perbaiki Data', 'bg-teal hover:bg-teal-light text-white') : ''}
+                ${canInputRpt && rpt.status === 'returned' ? lbBtn('reupload', IS_EN ? 'Re-upload Correction' : 'Unggah Ulang Perbaikan', 'bg-navy hover:bg-navy-light text-white') : ''}
+            </div>` : '';
+
         // Siapa yang terakhir mengembalikan (HOD atau GM), dari riwayat.
         const lastReturn = rpt.status === 'returned'
             ? [...(rpt.histories || [])].filter((h) => ['returned', 'returned_by_gm'].includes(h.action)).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
@@ -2876,6 +2893,7 @@ function initWorkspace() {
             ${pomecActions}
             ${wastageActions}
             ${receivingActions}
+            ${lbActions}
             ${hodReviewBox}
             ${gmApproveBox}
 
@@ -4306,7 +4324,7 @@ function initWorkspace() {
     };
 
     // series = [{ label, rows, key, color }]
-    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6, simple = false, axis = '', free = true, highlight = null, onPick = null, large = false }) {
+    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6, simple = false, axis = '', free = true, highlight = null, onPick = null, onSeriesPick = null, large = false }) {
         const view = pomecView;
         const isPie = ['pie', 'doughnut'].includes(pomecChartType);
         // Pie butuh minimal dua bagian; grafik satu seri (mis. kartu kecil) tetap batang 3D.
@@ -4349,7 +4367,7 @@ function initWorkspace() {
             return pomecBar(item.label, data, item.color, view === 'day' ? 22 : 48);
         });
         if (type === 'pie' || type === 'doughnut') {
-            pomecDrawPie(canvas, series, bars, type, { name, format, view });
+            pomecDrawPie(canvas, series, bars, type, { name, format, view, onSeriesPick });
             return;
         }
         let datasets = bars;
@@ -4389,9 +4407,16 @@ function initWorkspace() {
         // Satuan di sumbu: jelas mana pemakaian (kWh, m³, …) dan mana biaya (Rp).
         if (axis) options.scales.y.title = { display: true, text: axis, font: { size: 11, weight: '600' } };
         options.onHover = (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; };
-        options.onClick = (e, els, chart) => (onPick
-            ? els[0] && onPick(buckets[els[0].index])
-            : pomecChartClick(chart, e, els, series, buckets, view));
+        options.onClick = (e, els, chart) => {
+            if (onPick) {
+                const hit = chart.getElementsAtEventForMode(e, 'nearest', { intersect: true }, false).find((el) => el.datasetIndex < series.length)
+                    || els.find((el) => el.datasetIndex < series.length && chart.data.datasets[el.datasetIndex].data[el.index] !== null)
+                    || els[0];
+                if (hit) onPick(buckets[hit.index], hit.datasetIndex < series.length ? series[hit.datasetIndex] : null);
+                return;
+            }
+            pomecChartClick(chart, e, els, series, buckets, view);
+        };
         // Ruang untuk angka di atas batang tertinggi.
         if (marks.some(Boolean)) options.scales.y.grace = '15%';
         // Ruang di kanan-atas untuk sisi 3D batang.
@@ -4427,7 +4452,7 @@ function initWorkspace() {
     }
 
     // Mode Pie/Donut dari menu Tampilan grafik: satu irisan per seri, nilainya total selama periode yang tampil.
-    function pomecDrawPie(canvas, series, bars, type, { name, format, view }) {
+    function pomecDrawPie(canvas, series, bars, type, { name, format, view, onSeriesPick = null }) {
         const totals = bars.map((dataset) => dataset.data.reduce((sum, v) => sum + (v || 0), 0));
         const total = totals.reduce((sum, v) => sum + v, 0) || 1;
         const share = (v) => pomecQty(Math.round((v / total) * 1000) / 10);
@@ -4447,6 +4472,10 @@ function initWorkspace() {
                 cutout: type === 'doughnut' ? '60%' : 0,
                 animation: doughnutAnimation(),
                 layout: { padding: 8 },
+                ...(onSeriesPick ? {
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (e, els) => { if (els[0]) onSeriesPick(series[els[0].index]); },
+                } : {}),
                 plugins: {
                     legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, padding: 14, font: { size: 11, weight: '600' } } },
                     tooltip: { callbacks: { label: (item) => `${series[item.dataIndex].label}: ${format(item.raw)} (${share(item.raw)}%)` } },
@@ -4457,13 +4486,17 @@ function initWorkspace() {
 
     // Donut komposisi: total di tengah, legenda HTML berisi persen dan nilai. Disembunyikan kalau bagiannya kurang dari dua.
     // items = [{ label, value, color }]; format(v, short) seperti grafik lain.
-    function pomecDonut(id, items, format, centerLabel = 'Total') {
+    function pomecDonut(id, items, format, centerLabel = 'Total', onPick = null) {
         const box = document.getElementById(id);
         const canvas = document.getElementById(`${id}-chart`);
         const parts = items.filter((item) => item.value > 0);
         box.classList.toggle('hidden', parts.length < 2);
         destroyChart(canvas);
-        if (parts.length < 2) return false;
+        const legendEl = document.getElementById(`${id}-legend`);
+        if (parts.length < 2) {
+            if (legendEl) legendEl.onclick = null;
+            return false;
+        }
         const total = parts.reduce((sum, item) => sum + item.value, 0);
         const share = (value) => pomecQty(Math.round((value / total) * 1000) / 10);
         // Ikut Pengaturan grafik: Pie/Donat apa adanya; Kolom, Garis, dan Area jadi kolom 3D per bagian
@@ -4475,11 +4508,20 @@ function initWorkspace() {
         // Total di tengah hanya untuk donat (ada lubangnya).
         document.getElementById(`${id}-center`).innerHTML = type !== 'doughnut' ? '' : `<span class="text-2xs text-slate-500">${escapeHtml(centerLabel)}</span>
             <span class="text-sm font-heading font-bold font-mono-num text-navy">${escapeHtml(format(total, true))}</span>`;
-        document.getElementById(`${id}-legend`).innerHTML = parts.map((item) => `<li class="flex items-baseline justify-between gap-3">
+        const rowCls = onPick ? 'cursor-pointer hover:text-navy rounded-md px-1.5 py-0.5 -mx-1.5 hover:bg-slate-50 dark:hover:bg-white/5 transition' : '';
+        legendEl.innerHTML = parts.map((item, idx) => `<li class="flex items-baseline justify-between gap-3 ${rowCls}"${onPick ? ` data-donut-idx="${idx}"` : ''}>
             <span class="inline-flex items-center gap-2 min-w-0 text-slate-600"><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color:${item.color}" aria-hidden="true"></span><span class="truncate">${escapeHtml(item.label)}</span></span>
             <span class="text-right font-mono-num whitespace-nowrap"><span class="font-semibold text-navy">${share(item.value)}%</span> <span class="text-slate-500">${escapeHtml(format(item.value, true))}</span></span>
         </li>`).join('');
+        legendEl.onclick = onPick ? (e) => {
+            const li = e.target.closest('[data-donut-idx]');
+            if (li) onPick(parts[Number(li.dataset.donutIdx)]);
+        } : null;
         const tooltip = { callbacks: { label: (item) => `${item.label}: ${format(item.raw)} (${share(item.raw)}%)` } };
+        const clickOpts = onPick ? {
+            onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+            onClick: (e, els) => { if (els[0]) onPick(parts[els[0].index]); },
+        } : {};
         makeChart(canvas, type === 'bar'
             ? {
                 type: 'bar',
@@ -4492,6 +4534,7 @@ function initWorkspace() {
                     maintainAspectRatio: false,
                     animation: chartStagger(40, 200),
                     layout: { padding: { top: 10, right: 14, bottom: 4 } },
+                    ...clickOpts,
                     // Nama dan nilai sudah ada di legenda samping: sumbu disembunyikan supaya ringkas.
                     scales: { x: { display: false }, y: { display: false, beginAtZero: true } },
                     plugins: { legend: { display: false }, tooltip },
@@ -4508,6 +4551,7 @@ function initWorkspace() {
                     maintainAspectRatio: false,
                     cutout: type === 'doughnut' ? '64%' : 0,
                     animation: doughnutAnimation(),
+                    ...clickOpts,
                     plugins: { legend: { display: false }, tooltip },
                 },
             });
@@ -4894,12 +4938,14 @@ function initWorkspace() {
         localStorage.setItem('pomec_chart_type', pomecChartType);
         renderPomec();
         renderWastage();
+        renderLostBreakage();
     }));
     document.querySelectorAll('[data-pomec-stack]').forEach((btn) => btn.addEventListener('click', () => {
         pomecStacked = btn.dataset.pomecStack === 'stack';
         localStorage.setItem('pomec_chart_stack', btn.dataset.pomecStack);
         renderPomec();
         renderWastage();
+        renderLostBreakage();
     }));
 
     // Menu Export (<details>) ditutup setelah formatnya dipilih.
@@ -7081,7 +7127,9 @@ function initWorkspace() {
         ? 'all'
         : document.querySelector('[data-wastage-open]').dataset.wastageOpen;
     let wstTab = wstDefaultTab; // 'all' | kelompok kategori | 'compare'
+    let wstYear = '';
     let wstMonth = '';
+    let wstMonthInitialized = false;
     let wstView = 'day';
     let wstMetric = 'kg'; // 'kg' | 'cover'
     let wstCmpA = '';
@@ -7103,15 +7151,36 @@ function initWorkspace() {
         return out;
     }
 
-    const wstMonths = () => [...new Set(WASTAGE_RECORDS.map(pomecMonthOf))].sort().reverse();
+    const wstMonthOnlyName = (month) => (month
+        ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'long' }).format(new Date(`${month}-15T12:00:00+08:00`))
+        : '-');
+    const wstYears = () => {
+        const nowY = new Date().getFullYear();
+        const dataYears = WASTAGE_RECORDS
+            .map((r) => Number(String(r.reading_date || '').slice(0, 4)))
+            .filter((y) => Number.isInteger(y) && y >= 1900 && y <= nowY + 1);
+        const maxY = Math.max(nowY, ...(dataYears.length ? dataYears : [nowY]));
+        const minY = Math.min(nowY - 10, ...(dataYears.length ? dataYears : [nowY]));
+        const years = [];
+        for (let y = maxY; y >= minY; y--) years.push(String(y));
+        return years;
+    };
+    const wstAllMonthsOfYear = (year) => Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+    const wstYearRecords = () => (wstYear ? WASTAGE_RECORDS.filter((r) => String(r.reading_date || '').slice(0, 4) === wstYear) : WASTAGE_RECORDS);
+    const wstMonths = (year = '') => {
+        const src = year ? WASTAGE_RECORDS.filter((r) => String(r.reading_date || '').slice(0, 4) === year) : wstYearRecords();
+        return [...new Set(src.map(pomecMonthOf).filter(Boolean))].sort().reverse();
+    };
     const wstOfMonth = (month) => WASTAGE_RECORDS.filter((r) => pomecMonthOf(r) === month);
+    const wstActiveRows = () => (wstMonth ? wstOfMonth(wstMonth) : wstYearRecords());
+    const wstPeriodLabel = () => (wstMonth ? pomecMonthName(wstMonth) : `${IS_EN ? 'Year' : 'Tahun'} ${wstYear}`);
     const wstSummaryOf = (id) => WASTAGE_REPORTS.find((w) => w.id === id);
     const wstReportOf = (summary) => REPORTS_DATA.find((r) => r.id === summary?.department_report_id || (summary && r.wastage_report_id === summary.id));
 
     // ponytail: fungsi grafik POMEC membaca bulan, tampilan, dan daftar bulan global; dipinjam sebentar (sinkron).
     function withPomecState(month, view, fn) {
         const saved = [pomecMonth, pomecView, pomecMonthsSource];
-        [pomecMonth, pomecView, pomecMonthsSource] = [month, view, WASTAGE_RECORDS.map(pomecMonthOf)];
+        [pomecMonth, pomecView, pomecMonthsSource] = [month || `${wstYear || new Date().getFullYear()}-01`, view, wstYearRecords().map(pomecMonthOf)];
         try {
             return fn();
         } finally {
@@ -7125,13 +7194,39 @@ function initWorkspace() {
         renderWastageReports();
         if (wastageRoot.dataset.inputOnly === '1') return;
 
-        const months = wstMonths();
-        if (!months.includes(wstMonth)) wstMonth = months[0] || '';
-        const monthSelect = document.getElementById('wastage-month-filter');
-        renderMonthPicker(monthSelect, months, wstMonth);
+        if (!wstYear) {
+            wstYear = WASTAGE_RECORDS.reduce((max, r) => {
+                const y = String(r.reading_date || '').slice(0, 4);
+                return /^\d{4}$/.test(y) && y > max ? y : max;
+            }, '') || String(new Date().getFullYear());
+        }
 
+        const months = wstMonths(wstYear);
+        const allMonths = wstAllMonthsOfYear(wstYear);
+        if (!wstMonthInitialized) {
+            wstMonth = months[0] || '';
+            wstMonthInitialized = true;
+        }
+        if (wstMonth && !allMonths.includes(wstMonth)) {
+            wstMonth = '';
+        }
+
+        const yearSelect = document.getElementById('wastage-year-filter');
+        if (yearSelect) {
+            yearSelect.innerHTML = wstYears().map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join('');
+            yearSelect.value = wstYear;
+        }
+
+        const monthSelect = document.getElementById('wastage-month-filter');
+        if (monthSelect) {
+            monthSelect.innerHTML = `<option value="">${IS_EN ? 'All months' : 'Semua bulan'}</option>`
+                + allMonths.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(wstMonthOnlyName(m))}</option>`).join('');
+            monthSelect.value = wstMonth;
+        }
+
+        const effectiveView = !wstMonth ? 'month' : wstView;
         document.querySelectorAll('.wastage-tab').forEach((tab) => tab.setAttribute('aria-pressed', tab.dataset.wastageOpen === wstTab ? 'true' : 'false'));
-        document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === wstView ? 'true' : 'false'));
+        document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === effectiveView ? 'true' : 'false'));
         document.querySelectorAll('[data-wastage-metric]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageMetric === wstMetric ? 'true' : 'false'));
         document.querySelectorAll('[data-wst-chart]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wstChart === pomecChartType ? 'true' : 'false'));
         document.querySelectorAll('[data-wst-stack]').forEach((btn) => {
@@ -7156,12 +7251,13 @@ function initWorkspace() {
         document.getElementById('wastage-main').classList.toggle('hidden', isCompare);
         document.getElementById('wastage-compare-view').classList.toggle('hidden', !isCompare);
         document.getElementById('wastage-kpis').classList.toggle('hidden', isCompare);
-        setWastageExport(isCompare ? (wstCmpA || wstMonth) : wstMonth);
 
         if (isCompare) {
             renderWastageCompare(months);
+            setWastageExport(wstCmpA || '');
             return;
         }
+        setWastageExport(wstMonth);
         renderWastageKpis();
         renderWastageTrend();
         renderWastageShares();
@@ -7170,26 +7266,36 @@ function initWorkspace() {
 
     function setWastageExport(month) {
         const base = wastageRoot.dataset;
-        const year = (month || String(new Date().getFullYear())).slice(0, 4);
+        const year = wstYear || (month || String(new Date().getFullYear())).slice(0, 4);
         const excel = document.getElementById('wastage-export-excel');
         const excelYear = document.getElementById('wastage-export-excel-year');
         const pdf = document.getElementById('wastage-export-pdf');
-        excel.href = month ? `${base.exportExcel}?period=${month}` : '#';
-        excel.textContent = `Excel · ${month ? pomecMonthName(month) : '-'}`;
-        excelYear.href = `${base.exportExcel}?period=${year}`;
-        excelYear.textContent = `Excel · ${IS_EN ? 'Year' : 'Tahun'} ${year}`;
-        pdf.textContent = `PDF · ${month ? pomecMonthName(month) : '-'}`;
-        pdf.onclick = () => {
-            pdf.closest('details').open = false;
-            if (month) window.openWastagePdfPreview?.(`${base.exportPdf}?period=${month}&mode=preview`, `${base.exportPdf}?period=${month}`, pomecMonthName(month));
-        };
+        if (excel) {
+            excel.classList.toggle('hidden', !month);
+            if (month) {
+                excel.href = `${base.exportExcel}?period=${month}`;
+                excel.textContent = `Excel · ${pomecMonthName(month)}`;
+            }
+        }
+        if (excelYear) {
+            excelYear.href = `${base.exportExcel}?period=${year}`;
+            excelYear.textContent = `Excel · ${IS_EN ? 'Year' : 'Tahun'} ${year}`;
+        }
+        if (pdf) {
+            pdf.classList.toggle('hidden', !month);
+            if (month) {
+                pdf.textContent = `PDF · ${pomecMonthName(month)}`;
+                pdf.onclick = () => {
+                    pdf.closest('details').open = false;
+                    window.openWastagePdfPreview?.(`${base.exportPdf}?period=${month}&mode=preview`, `${base.exportPdf}?period=${month}`, pomecMonthName(month));
+                };
+            }
+        }
     }
 
     // Kartu ringkas berwarna, sama dengan POMEC: total (putih), per cover (hijau), perlu tindakan (kuning), pembanding (biru muda).
     function renderWastageKpis() {
-        const rows = wstOfMonth(wstMonth);
-        const prevMonth = pomecPrevMonth(wstMonth || '2000-02');
-        const prevRows = wstOfMonth(prevMonth);
+        const rows = wstActiveRows();
         const isAll = wstTab === 'all';
         const key = isAll ? 'total_kg' : `g_${wstTab}`;
         const kg = pomecSum(rows, key);
@@ -7221,36 +7327,61 @@ function initWorkspace() {
                 `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
                 `role="button" tabindex="0" data-wastage-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`);
         // Per cover dibandingkan per hari supaya bulan yang belum lengkap tidak terlihat turun.
+        const periodName = wstPeriodLabel();
         const gramNow = covers ? (kg / covers) * 1000 : 0;
-        const prevCovers = pomecSum(prevRows, 'covers');
-        const gramPrev = prevCovers ? (pomecSum(prevRows, key) / prevCovers) * 1000 : 0;
-        const change = pomecChange(gramNow, gramPrev, prevMonth);
-        const month = pomecMonthName(wstMonth);
+        let prevRows = [];
+        let vsLabel = '';
+        let coverVsText = '-';
+        let perDayVsText = '-';
+
+        if (wstMonth) {
+            const prevMonth = pomecPrevMonth(wstMonth);
+            prevRows = wstOfMonth(prevMonth);
+            vsLabel = pomecMonthName(prevMonth);
+            const prevCovers = pomecSum(prevRows, 'covers');
+            const gramPrev = prevCovers ? (pomecSum(prevRows, key) / prevCovers) * 1000 : 0;
+            const change = days ? pomecChange(gramNow, gramPrev, prevMonth) : { text: '', tone: '' };
+            const perDay = days ? pomecChange(days ? kg / days : 0, prevRows.length ? pomecSum(prevRows, key) / prevRows.length : 0, prevMonth) : { text: '', tone: '' };
+            coverVsText = escapeHtml(change.text.replace(/ vs .*/, '') || '-');
+            perDayVsText = escapeHtml(perDay.text.replace(/ vs .*/, '') || '-');
+        } else {
+            const prevYear = String(Number(wstYear) - 1);
+            prevRows = WASTAGE_RECORDS.filter((r) => String(r.reading_date || '').slice(0, 4) === prevYear);
+            vsLabel = `${IS_EN ? 'Year' : 'Tahun'} ${prevYear}`;
+            const prevCovers = pomecSum(prevRows, 'covers');
+            const gramPrev = prevCovers ? (pomecSum(prevRows, key) / prevCovers) * 1000 : 0;
+            const pctCover = gramPrev > 0 && days ? Math.round(((gramNow - gramPrev) / gramPrev) * 1000) / 10 : null;
+            const perDayNow = days ? kg / days : 0;
+            const perDayPrev = prevRows.length ? pomecSum(prevRows, key) / prevRows.length : 0;
+            const pctDay = perDayPrev > 0 && days ? Math.round(((perDayNow - perDayPrev) / perDayPrev) * 1000) / 10 : null;
+            coverVsText = pctCover === null ? '-' : (pctCover === 0 ? `= ${prevYear}` : `${pctCover > 0 ? '▲' : '▼'} ${pomecQty(Math.abs(pctCover))}%`);
+            perDayVsText = pctDay === null ? '-' : (pctDay === 0 ? `= ${prevYear}` : `${pctDay > 0 ? '▲' : '▼'} ${pomecQty(Math.abs(pctDay))}%`);
+        }
 
         if (isAll) {
             document.getElementById('wastage-kpis').innerHTML = [
-                tile('white', `Total Wastage · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${days} ${IS_EN ? `${(days) === 1 ? 'day' : 'days'} recorded` : 'hari tercatat'} · ${pomecQty(covers)} cover`),
+                tile('white', `Total Wastage · ${escapeHtml(periodName)}`, rows.length ? wstKg(kg) : '-', `${days} ${IS_EN ? `${(days) === 1 ? 'day' : 'days'} recorded` : 'hari tercatat'} · ${pomecQty(covers)} cover`),
                 tile('emerald', IS_EN ? 'Waste per cover' : 'Sisa per cover', rows.length ? wstGram(kg, covers) : '-', `${IS_EN ? 'avg' : 'rata-rata'} ${wstKg(days ? kg / days : 0)}/${IS_EN ? 'day' : 'hari'}`),
                 action,
-                tile('cyan', IS_EN ? `Per cover vs ${pomecMonthName(prevMonth)}` : `Per cover vs ${pomecMonthName(prevMonth)}`, escapeHtml(change.text.replace(/ vs .*/, '') || '-'), IS_EN ? 'grams per guest cover' : 'gram per cover tamu'),
+                tile('cyan', `Per cover vs ${escapeHtml(vsLabel)}`, coverVsText, IS_EN ? 'grams per guest cover' : 'gram per cover tamu'),
             ].join('');
             return;
         }
         const peak = rows.reduce((best, r) => (r[key] > (best?.[key] ?? -1) ? r : best), null);
         const share = totalKg ? Math.round((kg / totalKg) * 1000) / 10 : 0;
-        const perDay = pomecChange(days ? kg / days : 0, prevRows.length ? pomecSum(prevRows, key) / prevRows.length : 0, prevMonth);
         document.getElementById('wastage-kpis').innerHTML = [
-            tile('white', `${escapeHtml(wstGroupLabel(wstTab))} · ${escapeHtml(month)}`, rows.length ? wstKg(kg) : '-', `${pomecQty(share)}% ${IS_EN ? 'of total waste' : 'dari total sisa'}`),
+            tile('white', `${escapeHtml(wstGroupLabel(wstTab))} · ${escapeHtml(periodName)}`, rows.length ? wstKg(kg) : '-', `${pomecQty(share)}% ${IS_EN ? 'of total waste' : 'dari total sisa'}`),
             tile('emerald', IS_EN ? 'Per cover' : 'Per cover', rows.length ? wstGram(kg, covers) : '-', `${IS_EN ? 'avg' : 'rata-rata'} ${wstKg(days ? kg / days : 0)}/${IS_EN ? 'day' : 'hari'}`),
             tile('white', IS_EN ? 'Highest day' : 'Hari tertinggi', peak ? wstKg(peak[key]) : '-', peak ? escapeHtml(formatWitaDateLabel(peak.reading_date, IS_EN)) : '-'),
-            tile('cyan', `${IS_EN ? 'Per day vs' : 'Per hari vs'} ${escapeHtml(pomecMonthName(prevMonth))}`, escapeHtml(perDay.text.replace(/ vs .*/, '') || '-'), IS_EN ? 'KG per recorded day' : 'KG per hari tercatat'),
+            tile('cyan', `${IS_EN ? 'Per day vs' : 'Per hari vs'} ${escapeHtml(vsLabel)}`, perDayVsText, IS_EN ? 'KG per recorded day' : 'KG per hari tercatat'),
         ].join('');
     }
 
     // Grafik utama: Ringkasan = 4 kategori; tab kategori = sumber di kategori itu; atau jumlah cover tamu.
     function renderWastageTrend() {
-        const rows = wstOfMonth(wstMonth);
-        const prevRows = wstOfMonth(pomecPrevMonth(wstMonth || '2000-02'));
+        const effectiveView = !wstMonth ? 'month' : wstView;
+        const rows = effectiveView === 'month' ? wstYearRecords() : wstOfMonth(wstMonth);
+        const prevRows = (effectiveView === 'day' && wstMonth) ? wstOfMonth(pomecPrevMonth(wstMonth)) : [];
         const isAll = wstTab === 'all';
         const isCover = wstMetric === 'cover';
         const series = isCover
@@ -7259,20 +7390,34 @@ function initWorkspace() {
                 ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows, key: `g_${g}`, color: WST_COLORS[g], prevRows }))
                 : wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, rows, key: k, color: wstColorOf(k), prevRows })));
         const scope = isAll ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstTab);
-        document.getElementById('wastage-chart-title').textContent = `${isCover ? (IS_EN ? 'Guest Covers' : 'Cover Tamu') : `Food Waste ${isAll ? '' : wstGroupLabel(wstTab)}`} · ${pomecPeriod(wstView)}`.replace('  ', ' ');
+        const periodUnit = effectiveView === 'month' ? (IS_EN ? 'month' : 'bulan') : (effectiveView === 'week' ? (IS_EN ? 'week' : 'minggu') : (IS_EN ? 'day' : 'hari'));
+        document.getElementById('wastage-chart-title').textContent = `${isCover ? (IS_EN ? 'Guest Covers' : 'Cover Tamu') : `Food Waste ${isAll ? '' : wstGroupLabel(wstTab)}`} · ${pomecPeriod(effectiveView)}`.replace('  ', ' ');
         document.getElementById('wastage-chart-note').textContent = isCover
-            ? (IS_EN ? 'Number of guests served per day; used to calculate waste per cover.' : 'Jumlah tamu yang dilayani per hari; dipakai untuk menghitung sisa per cover.')
-            : `${scope} · KG ${IS_EN ? 'per' : 'per'} ${wstView === 'week' ? (IS_EN ? 'week' : 'minggu') : (IS_EN ? 'day' : 'hari')}`;
+            ? (IS_EN ? `Number of guests served per ${periodUnit}; used to calculate waste per cover.` : `Jumlah tamu yang dilayani per ${periodUnit}; dipakai untuk menghitung sisa per cover.`)
+            : `${scope} · KG per ${periodUnit}`;
         document.getElementById('wastage-chart-hint').textContent = rows.length
-            ? (IS_EN ? 'Click a bar to open the report for that date. The faint line is the previous month.' : 'Klik batang untuk membuka laporan tanggal itu. Garis tipis adalah bulan sebelumnya.')
-            : (IS_EN ? 'No data for this month yet.' : 'Belum ada data untuk bulan ini.');
+            ? (effectiveView === 'day'
+                ? (IS_EN ? 'Click a bar to open the report for that date. The faint line is the previous month.' : 'Klik batang untuk membuka laporan tanggal itu. Garis tipis adalah bulan sebelumnya.')
+                : (effectiveView === 'month'
+                    ? (IS_EN ? 'Click a bar to view daily details for that month.' : 'Klik batang untuk melihat rincian harian bulan itu.')
+                    : (IS_EN ? 'Click a bar to open the report for that week.' : 'Klik batang untuk membuka laporan minggu itu.')))
+            : (IS_EN ? 'No data for this period yet.' : 'Belum ada data untuk periode ini.');
         const unit = isCover ? 'cover' : 'KG';
-        withPomecState(wstMonth, wstView, () => pomecDrawChart(document.getElementById('wastage-chart-trend'), series, {
+        withPomecState(wstMonth || `${wstYear}-01`, effectiveView, () => pomecDrawChart(document.getElementById('wastage-chart-trend'), series, {
             name: `${scope} (${unit})`,
             format: (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
             legend: series.length > 1,
             axis: unit,
-            onPick: (bucket) => wstOpenReportFor(bucket),
+            onPick: (bucket) => {
+                if (!bucket) return;
+                if (effectiveView === 'month') {
+                    wstMonth = bucket.key;
+                    wstView = 'day';
+                    renderWastage();
+                    return;
+                }
+                wstOpenReportFor(bucket);
+            },
         }));
     }
 
@@ -7281,29 +7426,29 @@ function initWorkspace() {
         if (!bucket) return;
         const rec = wstView === 'day'
             ? WASTAGE_RECORDS.find((r) => r.reading_date === bucket.key)
-            : wstOfMonth(wstMonth).find((r) => pomecBucketKey(r, 'week') === bucket.key);
+            : wstActiveRows().find((r) => pomecBucketKey(r, 'week') === bucket.key);
         const report = wstReportOf(wstSummaryOf(rec?.wastage_report_id));
         if (report) window.openReportDetail(report.id, wstView === 'day' ? bucket.key : null);
     }
 
     function renderWastageShares() {
-        const rows = wstOfMonth(wstMonth);
+        const rows = wstActiveRows();
         const kgFormat = (v) => wstKg(v);
         const set = (id, title, note) => {
             document.getElementById(`${id}-title`).textContent = title;
             document.getElementById(`${id}-note`).textContent = note;
         };
-        const month = pomecMonthName(wstMonth);
+        const periodText = wstMonth ? pomecMonthName(wstMonth) : (IS_EN ? `All months · ${wstYear}` : `Semua bulan · ${wstYear}`);
         if (wstTab === 'all') {
-            set('wastage-share-group', IS_EN ? 'Waste by category' : 'Komposisi per kategori', `${IS_EN ? 'Share of the month\'s food waste' : 'Porsi dari sisa makanan bulan ini'} · ${month}`);
+            set('wastage-share-group', IS_EN ? 'Waste by category' : 'Komposisi per kategori', `${IS_EN ? 'Share of food waste' : 'Porsi dari sisa makanan'} · ${periodText}`);
             set('wastage-share-item', IS_EN ? 'Waste by source' : 'Sisa per sumber', IS_EN ? 'Which kitchen or outlet wastes the most' : 'Dapur atau outlet mana yang paling banyak sisa');
             pomecDonut('wastage-share-group', WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), value: pomecSum(rows, `g_${g}`), color: WST_COLORS[g] })), kgFormat);
             pomecDonut('wastage-share-item', Object.keys(WST_FIELDS).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) }))
                 .sort((a, b) => b.value - a.value), kgFormat);
             return;
         }
-        set('wastage-share-group', `${IS_EN ? 'Within' : 'Di dalam'} ${wstGroupLabel(wstTab)}`, `${IS_EN ? 'Share per source' : 'Porsi per sumber'} · ${month}`);
-        set('wastage-share-item', IS_EN ? 'Category vs the rest' : 'Kategori ini vs lainnya', IS_EN ? 'Share of the month\'s total food waste' : 'Porsi dari total sisa makanan bulan ini');
+        set('wastage-share-group', `${IS_EN ? 'Within' : 'Di dalam'} ${wstGroupLabel(wstTab)}`, `${IS_EN ? 'Share per source' : 'Porsi per sumber'} · ${periodText}`);
+        set('wastage-share-item', IS_EN ? 'Category vs the rest' : 'Kategori ini vs lainnya', IS_EN ? 'Share of total food waste' : 'Porsi dari total sisa makanan');
         pomecDonut('wastage-share-group', wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) })), kgFormat);
         const own = pomecSum(rows, `g_${wstTab}`);
         pomecDonut('wastage-share-item', [
@@ -7355,9 +7500,9 @@ function initWorkspace() {
             ],
         });
         if (!wstRecordsTable) return;
-        document.getElementById('wastage-records-title').textContent = `${IS_EN ? 'Daily Details' : 'Rincian Harian'} · ${wstTab === 'all' ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstTab)} · ${pomecMonthName(wstMonth)}`;
-        const key = `${wstTab}|${wstMonth}`;
-        wstRecordsTable.setData(wstOfMonth(wstMonth), { resetPage: key !== wstRecordsKey });
+        document.getElementById('wastage-records-title').textContent = `${IS_EN ? 'Daily Details' : 'Rincian Harian'} · ${wstTab === 'all' ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstTab)} · ${wstPeriodLabel()}`;
+        const key = `${wstTab}|${wstYear}|${wstMonth}`;
+        wstRecordsTable.setData(wstActiveRows(), { resetPage: key !== wstRecordsKey });
         wstRecordsKey = key;
         document.querySelectorAll('[data-wastage-row-pdf]').forEach((btn) => {
             btn.onclick = () => window.openWastagePdfPreview?.(`${pdfBase}/${btn.dataset.wastageRowPdf}/pdf?mode=preview`, `${pdfBase}/${btn.dataset.wastageRowPdf}/pdf`, formatWitaDateLabel(btn.dataset.date, IS_EN));
@@ -7462,16 +7607,23 @@ function initWorkspace() {
 
     // Perbandingan dua bulan (seperti POMEC): per hari supaya bulan yang belum lengkap tetap adil.
     function renderWastageCompare(months) {
-        if (!months.includes(wstCmpA)) wstCmpA = wstMonth || months[0] || '';
-        if (!months.includes(wstCmpB) || wstCmpB === wstCmpA) {
-            const prev = pomecPrevMonth(wstCmpA || '2000-02');
-            wstCmpB = months.includes(prev) ? prev : (months.find((m) => m !== wstCmpA) || '');
+        const allMonths = wstAllMonthsOfYear(wstYear);
+        if (!allMonths.includes(wstCmpA)) {
+            wstCmpA = months.includes(wstMonth) ? wstMonth : (months[0] || allMonths[allMonths.length - 1]);
         }
-        const options = months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('');
+        if (!allMonths.includes(wstCmpB) || wstCmpB === wstCmpA) {
+            const prev = wstCmpA ? pomecPrevMonth(wstCmpA) : '';
+            wstCmpB = (prev && allMonths.includes(prev))
+                ? prev
+                : (months.find((m) => m !== wstCmpA) || allMonths.find((m) => m !== wstCmpA) || '');
+        }
+        const options = allMonths.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(wstMonthOnlyName(m))}</option>`).join('');
         [['a', wstCmpA], ['b', wstCmpB]].forEach(([side, value]) => {
             const select = document.getElementById(`wastage-cmp-${side}`);
-            select.innerHTML = options;
-            select.value = value;
+            if (select) {
+                select.innerHTML = options;
+                select.value = value;
+            }
         });
         const nameA = pomecMonthName(wstCmpA);
         const nameB = pomecMonthName(wstCmpB);
@@ -7491,7 +7643,7 @@ function initWorkspace() {
             <dd class="text-2xs text-slate-500">${hint}</dd>
         </div>`;
         const hint = (rows) => (rows.length ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${wstKg(perDay(rows, 'total_kg'))}/${dayText} · ${wstGram(pomecSum(rows, 'total_kg'), pomecSum(rows, 'covers'))}` : (IS_EN ? 'No data' : 'Belum ada data'));
-        const change = pomecChange(perDay(a, 'total_kg'), perDay(b, 'total_kg'), wstCmpB);
+        const change = (a.length && b.length) ? pomecChange(perDay(a, 'total_kg'), perDay(b, 'total_kg'), wstCmpB) : { text: '', tone: '' };
         document.getElementById('wastage-cmp-kpis').innerHTML = [
             kpi(`Food waste · ${escapeHtml(nameA)}`, a.length ? wstKg(pomecSum(a, 'total_kg')) : '-', hint(a)),
             kpi(`Food waste · ${escapeHtml(nameB)}`, b.length ? wstKg(pomecSum(b, 'total_kg')) : '-', hint(b)),
@@ -7503,8 +7655,8 @@ function initWorkspace() {
             ? `<div><span class="font-semibold text-navy">${pomecQty(pomecSum(rows, key))}</span> <span class="text-slate-400">KG</span></div><div class="text-2xs text-slate-500">${pomecQty(perDay(rows, key))} KG/${dayText} · ${pomecQty(Math.round(gram(rows, key) * 10) / 10)} g/cover</div>`
             : '<span class="text-slate-300">—</span>');
         const row = (label, color, key, bold = false) => {
-            const kg = pomecChange(perDay(a, key), perDay(b, key), wstCmpB);
-            const g = pomecChange(gram(a, key), gram(b, key), wstCmpB);
+            const kg = (a.length && b.length) ? pomecChange(perDay(a, key), perDay(b, key), wstCmpB) : { text: '', tone: '' };
+            const g = (a.length && b.length) ? pomecChange(gram(a, key), gram(b, key), wstCmpB) : { text: '', tone: '' };
             return `<tr class="${bold ? 'bg-slate-50/70 dark:bg-white/[0.02]' : ''}">
                 <td class="py-3 px-5 ${bold ? 'font-bold' : 'font-semibold'} text-navy whitespace-nowrap"><span class="inline-flex items-center gap-2">${color ? `<span class="w-2 h-2 rounded-full" style="background-color:${color}" aria-hidden="true"></span>` : ''}${escapeHtml(label)}</span></td>
                 <td class="py-3 px-5 text-right font-mono-num">${cell(a, key)}</td>
@@ -7549,6 +7701,10 @@ function initWorkspace() {
 
     function renderWastageCompareSummary(nameA, nameB, a, b) {
         const box = document.getElementById('wastage-cmp-summary');
+        if (!a.length) {
+            box.textContent = IS_EN ? `No data in ${nameA} to compare with yet.` : `Belum ada data di ${nameA} untuk dibandingkan.`;
+            return;
+        }
         if (!b.length) {
             box.textContent = IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`;
             return;
@@ -7590,9 +7746,10 @@ function initWorkspace() {
         const isAll = wstCmpGroup === 'all';
         const key = isAll ? 'total_kg' : `g_${wstCmpGroup}`;
         const label = isAll ? (IS_EN ? 'All categories' : 'Semua kategori') : wstGroupLabel(wstCmpGroup);
+        const yrRows = wstYearRecords();
         const series = isAll
-            ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows: WASTAGE_RECORDS, key: `g_${g}`, color: WST_COLORS[g] }))
-            : [{ label, rows: WASTAGE_RECORDS, key, color: WST_COLORS[wstCmpGroup] }];
+            ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows: yrRows, key: `g_${g}`, color: WST_COLORS[g] }))
+            : [{ label, rows: yrRows, key, color: WST_COLORS[wstCmpGroup] }];
         document.getElementById('wastage-cmp-monthly-note').textContent = `${label} · KG · A = ${nameA}, B = ${nameB} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
         withPomecState(wstCmpA, 'month', () => pomecDrawChart(document.getElementById('wastage-cmp-monthly'), series, {
             name: `${pomecPeriod('month')}: ${label}`,
@@ -7667,7 +7824,11 @@ function initWorkspace() {
                 ...WASTAGE_RECORDS.filter((r) => r.wastage_report_id !== data.wastage.id),
                 ...(data.records || []).map((r) => wstNormalize({ ...r, wastage_report_id: data.wastage.id })),
             ].sort((x, y) => x.reading_date.localeCompare(y.reading_date));
-            wstMonth = data.period_month || wstMonth;
+            if (typeof data.period_month === 'string' && /^\d{4}-\d{2}$/.test(data.period_month)) {
+                wstYear = data.period_month.slice(0, 4);
+                wstMonth = data.period_month;
+                wstMonthInitialized = true;
+            }
         }
         if (data.report) upsertReportInState(data.report);
         renderWastage();
@@ -7690,7 +7851,11 @@ function initWorkspace() {
             window.closeModal('modal-report-detail');
             window.switchWorkspaceTab('wastage');
             const rec = WASTAGE_RECORDS.find((r) => r.wastage_report_id === rpt.wastage_report_id);
-            if (rec) wstMonth = pomecMonthOf(rec);
+            if (rec?.reading_date) {
+                wstYear = rec.reading_date.slice(0, 4);
+                wstMonth = pomecMonthOf(rec);
+                wstMonthInitialized = true;
+            }
             if (wstTab === 'compare') wstTab = wstDefaultTab;
             renderWastage();
             window.scrollTo({ top: 0 });
@@ -7735,12 +7900,31 @@ function initWorkspace() {
             wstTab = btn.dataset.wastageOpen;
             renderWastage();
         }));
+        document.getElementById('wastage-year-filter')?.addEventListener('change', (e) => {
+            const nextYear = e.target.value;
+            if (!nextYear || nextYear === wstYear) return;
+            wstYear = nextYear;
+            if (wstMonth) {
+                wstMonth = `${wstYear}-${wstMonth.slice(5, 7)}`;
+            }
+            wstCmpA = '';
+            wstCmpB = '';
+            renderWastage();
+        });
         document.getElementById('wastage-month-filter')?.addEventListener('change', (e) => {
             wstMonth = e.target.value;
+            if (!wstMonth) {
+                wstView = 'month';
+            } else if (wstView === 'month') {
+                wstView = 'day';
+            }
             renderWastage();
         });
         document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.addEventListener('click', () => {
-            wstView = btn.dataset.wastageView;
+            wstView = btn.dataset.wastageView || 'day';
+            if (wstView !== 'month' && !wstMonth) {
+                wstMonth = wstMonths(wstYear)[0] || `${wstYear}-01`;
+            }
             renderWastage();
         }));
         document.querySelectorAll('[data-wastage-metric]').forEach((btn) => btn.addEventListener('click', () => {
@@ -7753,16 +7937,24 @@ function initWorkspace() {
             localStorage.setItem('pomec_chart_type', pomecChartType);
             renderPomec();
             renderWastage();
+            renderLostBreakage();
         }));
         document.querySelectorAll('[data-wst-stack]').forEach((btn) => btn.addEventListener('click', () => {
             pomecStacked = btn.dataset.wstStack === 'stack';
             localStorage.setItem('pomec_chart_stack', btn.dataset.wstStack);
             renderPomec();
             renderWastage();
+            renderLostBreakage();
         }));
         ['a', 'b'].forEach((side) => document.getElementById(`wastage-cmp-${side}`)?.addEventListener('change', (e) => {
-            if (side === 'a') wstCmpA = e.target.value;
-            else wstCmpB = e.target.value;
+            const val = e.target.value;
+            if (side === 'a') {
+                if (val === wstCmpB) wstCmpB = wstCmpA;
+                wstCmpA = val;
+            } else {
+                if (val === wstCmpA) wstCmpA = wstCmpB;
+                wstCmpB = val;
+            }
             renderWastage();
         }));
         document.querySelectorAll('[data-wst-cmp-group]').forEach((btn) => btn.addEventListener('click', () => {
@@ -9193,6 +9385,1863 @@ function initWorkspace() {
         }
     });
 
+
+    // -------------------------------------------------------------------------
+    // [LOST-BREAKAGE] Modul Lost & Breakage 16-kolom Swiss-Belhotel (selaras Wastage & POMEC)
+    // -------------------------------------------------------------------------
+    const lbRoot = document.getElementById('lost_breakage-root');
+    const LB_CATEGORIES = JSON.parse(lbRoot?.dataset.categories || '{}');
+    const LB_CAT_COLORS = {
+        glassware: '#0D9488',
+        chinaware: '#2563EB',
+        kitchen_equipment: '#D97706',
+        guest_room_equipment: '#7C3AED',
+        silverware: '#E11D48',
+        other: '#64748B',
+    };
+    const LB_PALETTE = ['#0D9488', '#2563EB', '#D97706', '#7C3AED', '#E11D48', '#059669', '#0891B2', '#4F46E5', '#CA8A04', '#64748B'];
+    const lbCompact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+    let lbCategory = 'all';
+    let lbYear = '';
+    let lbMonth = '';
+    let lbDept = '';
+    let lbChartStatus = 'all';
+    let lbIncidentType = 'all';
+    let lbItemFilter = null;
+    let lbStatus = 'all';
+    let lbView = 'day';
+    let lbMetric = 'value';
+    let lbCmpA = '';
+    let lbCmpB = '';
+    let lbCmpGroup = 'all';
+    let lbMonthInitialized = false;
+    let lbRecordsTable = null;
+    let lbReportsTable = null;
+    let lbRecordsKey = '';
+
+    const lbCatLabel = (key) => {
+        const meta = LB_CATEGORIES[key];
+        if (!meta) return key || '-';
+        return IS_EN ? (meta.label_en || meta.label) : (meta.label || key);
+    };
+    const lbFmtRp = (v) => `Rp ${Math.round(Number(v || 0)).toLocaleString('id-ID')}`;
+    const lbMonthOnlyName = (month) => (month
+        ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'long' }).format(new Date(`${month}-15T12:00:00+08:00`))
+        : '-');
+    const lbSummaryOf = (id) => LB_REPORTS.find((l) => l.id === id);
+    const lbReportOf = (summary) => (summary
+        ? REPORTS_DATA.find((r) => r.id === summary.department_report_id || r.lost_breakage_report_id === summary.id)
+        : null);
+
+    function lbOpenReportForDate(isoDate, preferredRows = null) {
+        if (!isoDate) return;
+        const pool = [...(preferredRows || []), ...LB_RECORDS]
+            .filter((r) => r.reading_date === isoDate)
+            .sort((a, b) => Number(b.lost_breakage_report_id || 0) - Number(a.lost_breakage_report_id || 0));
+        for (const rec of pool) {
+            const report = lbReportOf(lbSummaryOf(rec.lost_breakage_report_id));
+            if (report) {
+                window.openReportDetail(report.id);
+                return;
+            }
+        }
+        window.showToast(
+            IS_EN
+                ? `No report found for ${formatWitaDateLabel(isoDate, true)}.`
+                : `Laporan untuk ${formatWitaDateLabel(isoDate, false)} tidak ditemukan.`,
+            'error',
+        );
+    }
+
+
+    function lbNormalize(rec) {
+        const lostQty = Number(rec.lost_qty || 0);
+        const rawBreakage = rec.breakage_qty != null ? Number(rec.breakage_qty) : null;
+        const qty = Number(rec.qty ?? rec.total_qty ?? (lostQty + (rawBreakage ?? 0)));
+        const breakageQty = rawBreakage !== null ? rawBreakage : Math.max(0, qty - lostQty);
+        const incidentType = (rec.incident_type === 'lost' || (lostQty > 0 && breakageQty === 0)) ? 'lost' : 'breakage';
+        return {
+            ...rec,
+            reading_date: formatWitaIsoDate(rec.reading_date || rec.record_date),
+            department_name: rec.department_name || 'F&B',
+            location: rec.location || rec.outlet || '-',
+            item_code: rec.item_code || '',
+            lost_qty: lostQty,
+            breakage_qty: breakageQty,
+            incident_type: incidentType,
+            qty,
+            total_qty: qty,
+            unit_price: Number(rec.unit_price || 0),
+            total_value: Number(rec.total_value || 0),
+        };
+    }
+
+    function lbYears() {
+        const nowY = new Date().getFullYear();
+        const dataYears = LB_RECORDS
+            .map((r) => Number(String(r.reading_date || '').slice(0, 4)))
+            .filter((y) => Number.isInteger(y) && y >= 1900 && y <= nowY + 1);
+        const maxY = Math.max(nowY, ...(dataYears.length ? dataYears : [nowY]));
+        const minY = Math.min(nowY - 10, ...(dataYears.length ? dataYears : [nowY]));
+        const years = [];
+        for (let y = maxY; y >= minY; y--) {
+            years.push(String(y));
+        }
+        return years;
+    }
+
+    function lbAllMonthsOfYear(year) {
+        return Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+    }
+
+    function lbYearRecords() {
+        return lbYear ? LB_RECORDS.filter((r) => String(r.reading_date || '').slice(0, 4) === lbYear) : LB_RECORDS;
+    }
+
+    function lbMonths(year = '') {
+        const src = year ? LB_RECORDS.filter((r) => String(r.reading_date || '').slice(0, 4) === year) : lbYearRecords();
+        return [...new Set(src.map((r) => String(r.reading_date || '').slice(0, 7)).filter(Boolean))].sort().reverse();
+    }
+
+    function lbDepts() {
+        return [...new Set(lbYearRecords().map((r) => r.department_name).filter(Boolean))].sort();
+    }
+
+    const LB_HOD_APPROVED_STATUSES = ['reviewed', 'approved'];
+    const lbIsHodApproved = (r) => LB_HOD_APPROVED_STATUSES.includes(r?.status);
+
+    function withLbPomecState(month, view, fn) {
+        const saved = [pomecMonth, pomecView, pomecMonthsSource];
+        [pomecMonth, pomecView, pomecMonthsSource] = [month || `${lbYear || new Date().getFullYear()}-01`, view, lbYearRecords().filter(lbIsHodApproved).map(pomecMonthOf)];
+        try {
+            return fn();
+        } finally {
+            [pomecMonth, pomecView, pomecMonthsSource] = saved;
+        }
+    }
+
+    function lbMatchesGlobalFilters(r) {
+        if (lbIncidentType === 'lost' && r.incident_type !== 'lost') return false;
+        if (lbIncidentType === 'breakage' && r.incident_type === 'lost') return false;
+        if (lbChartStatus === 'active' && !['submitted', 'in_review', 'reviewed', 'approved'].includes(r.status)) return false;
+        if (lbChartStatus === 'hod_approved' && !['reviewed', 'approved'].includes(r.status)) return false;
+        if (lbChartStatus === 'approved' && r.status !== 'approved') return false;
+        return true;
+    }
+
+    function lbMatchRows(records) {
+        return records.filter((r) => {
+            if (lbCategory !== 'all' && r.category !== lbCategory) return false;
+            if (lbDept && r.department_name !== lbDept) return false;
+            return lbMatchesGlobalFilters(r);
+        });
+    }
+
+    function lbChartRowsBase() {
+        return lbMatchRows(lbYearRecords());
+    }
+
+    function lbFilteredRecords() {
+        return lbChartRowsBase().filter((r) => !lbMonth || String(r.reading_date || '').slice(0, 7) === lbMonth);
+    }
+
+    function lbTopParts(entries, palette) {
+        const sorted = entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value);
+        if (sorted.length <= 8) {
+            return sorted.map((e, i) => ({ ...e, color: palette[i % palette.length] }));
+        }
+        const head = sorted.slice(0, 7).map((e, i) => ({ ...e, color: palette[i % palette.length] }));
+        const restVal = sorted.slice(7).reduce((s, e) => s + e.value, 0);
+        if (restVal > 0) {
+            head.push({ label: IS_EN ? 'Other' : 'Lainnya', value: restVal, color: '#64748B' });
+        }
+        return head;
+    }
+
+    function renderLostBreakageTrend(filteredRows) {
+        const canvas = document.getElementById('lb-chart-trend');
+        if (!canvas) return;
+        const effectiveView = !lbMonth ? 'month' : lbView;
+        const allBaseRows = lbChartRowsBase();
+        const rawScopeRows = effectiveView === 'month' ? allBaseRows : filteredRows;
+        const baseRows = allBaseRows.filter(lbIsHodApproved);
+        const chartRows = effectiveView === 'month' ? baseRows : filteredRows.filter(lbIsHodApproved);
+        const prevMonth = lbMonth ? pomecPrevMonth(lbMonth) : '';
+        const prevRows = (effectiveView === 'day' && prevMonth)
+            ? lbMatchRows(LB_RECORDS).filter((r) => pomecMonthOf(r) === prevMonth && lbIsHodApproved(r))
+            : [];
+        const isQty = lbMetric === 'qty';
+        const metricKey = isQty ? 'qty' : 'total_value';
+
+        let series = [];
+        if (lbCategory === 'all') {
+            series = Object.keys(LB_CATEGORIES)
+                .map((cat) => {
+                    const rows = chartRows.filter((r) => r.category === cat);
+                    const prev = prevRows.filter((r) => r.category === cat);
+                    if (!rows.length && !prev.length) return null;
+                    return { catKey: cat, label: lbCatLabel(cat), rows, key: metricKey, color: LB_CAT_COLORS[cat] || '#64748B', prevRows: prev };
+                })
+                .filter(Boolean);
+            if (!series.length) {
+                series = [{ catKey: 'glassware', label: lbCatLabel('glassware'), rows: [], key: metricKey, color: LB_CAT_COLORS.glassware || '#0D9488', prevRows: [] }];
+            }
+        } else if (!lbDept) {
+            const depts = [...new Set([...chartRows, ...prevRows].map((r) => r.department_name).filter(Boolean))].sort();
+            series = depts.map((dept, idx) => ({
+                deptKey: dept,
+                label: dept,
+                rows: chartRows.filter((r) => r.department_name === dept),
+                key: metricKey,
+                color: LB_PALETTE[idx % LB_PALETTE.length],
+                prevRows: prevRows.filter((r) => r.department_name === dept),
+            }));
+            if (!series.length) {
+                series = [{ catKey: lbCategory, label: lbCatLabel(lbCategory), rows: [], key: metricKey, color: LB_CAT_COLORS[lbCategory] || '#0D9488', prevRows: [] }];
+            }
+        } else {
+            const locs = [...new Set([...chartRows, ...prevRows].map((r) => r.location).filter(Boolean))].sort();
+            series = locs.map((loc, idx) => ({
+                locKey: loc,
+                label: loc,
+                rows: chartRows.filter((r) => r.location === loc),
+                key: metricKey,
+                color: LB_PALETTE[idx % LB_PALETTE.length],
+                prevRows: prevRows.filter((r) => r.location === loc),
+            }));
+            if (!series.length) {
+                series = [{ catKey: lbCategory, label: lbCatLabel(lbCategory), rows: [], key: metricKey, color: LB_CAT_COLORS[lbCategory] || '#0D9488', prevRows: [] }];
+            }
+        }
+
+        const warnings = [];
+        if (['pie', 'doughnut'].includes(pomecChartType) && series.length < 2) {
+            warnings.push(IS_EN ? 'This chart has 1 series — shown as 3D Column.' : 'Grafik ini hanya 1 seri — ditampilkan sebagai Kolom 3D.');
+        }
+        if (['line', 'area'].includes(pomecChartType)) {
+            warnings.push(IS_EN ? 'Share charts (composition) are shown as 3D Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom 3D.');
+        }
+        const warningBox = document.getElementById('lb-chart-warning');
+        if (warningBox) {
+            warningBox.textContent = warnings.join(' ');
+            warningBox.classList.toggle('hidden', !warnings.length);
+        }
+
+        const scope = lbCategory === 'all' ? (IS_EN ? 'All categories' : 'Semua kategori') : lbCatLabel(lbCategory);
+        const scopeSuffix = lbDept ? ` · ${lbDept}` : '';
+        const unitLabel = isQty ? 'Pcs' : 'IDR';
+        const periodUnit = effectiveView === 'month' ? (IS_EN ? 'month' : 'bulan') : (effectiveView === 'week' ? (IS_EN ? 'week' : 'minggu') : (IS_EN ? 'day' : 'hari'));
+
+        const titleEl = document.getElementById('lb-chart-title');
+        const noteEl = document.getElementById('lb-chart-note');
+        const hintEl = document.getElementById('lb-chart-hint');
+        if (titleEl) titleEl.textContent = `${isQty ? 'Lost & Breakage Qty (Pcs)' : 'Lost & Breakage Value (IDR)'} · ${pomecPeriod(effectiveView)}`;
+        if (noteEl) noteEl.textContent = `${scope}${scopeSuffix} · ${unitLabel} ${IS_EN ? 'per' : 'per'} ${periodUnit} · ${IS_EN ? 'HOD-approved only' : 'Hanya data ACC HOD'}`;
+        if (hintEl) {
+            const isPie = ['pie', 'doughnut'].includes(pomecChartType) && series.length >= 2;
+            hintEl.textContent = chartRows.length
+                ? (isPie
+                    ? (IS_EN ? 'Click a slice to filter by category or department.' : 'Klik irisan untuk menyaring kategori atau departemen.')
+                    : (effectiveView === 'day'
+                        ? (IS_EN ? 'Click a bar to open the report for that date. The faint line is the previous month.' : 'Klik batang untuk membuka laporan tanggal itu. Garis tipis adalah bulan sebelumnya.')
+                        : (IS_EN ? 'Click a bar to view daily details for that period.' : 'Klik batang untuk melihat rincian harian periode itu.')))
+                : (rawScopeRows.length
+                    ? (IS_EN ? 'No HOD-approved data for this period yet (draft, awaiting HOD, and returned records are excluded from charts).' : 'Belum ada data yang di-ACC HOD untuk periode ini (draft, menunggu HOD, dan ditolak tidak ditampilkan di grafik).')
+                    : (IS_EN ? 'No HOD-approved data for this filter yet.' : 'Belum ada data yang di-ACC HOD untuk filter ini.'));
+        }
+
+        const format = isQty
+            ? (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} pcs`)
+            : (v, short) => (short ? `Rp ${lbCompact.format(v)}` : lbFmtRp(v));
+
+        withLbPomecState(lbMonth || `${lbYear}-01`, effectiveView, () => pomecDrawChart(canvas, series, {
+            name: `${scope} (${unitLabel})`,
+            format,
+            legend: series.length > 1,
+            axis: unitLabel,
+            onPick: (bucket, hitSeries) => {
+                if (!bucket) return;
+                if (effectiveView === 'month') {
+                    lbMonth = bucket.key;
+                    lbView = 'day';
+                    renderLostBreakage();
+                    return;
+                }
+                if (effectiveView === 'week') {
+                    lbView = 'day';
+                    renderLostBreakage();
+                    return;
+                }
+                lbOpenReportForDate(bucket.key, hitSeries ? hitSeries.rows : chartRows);
+            },
+            onSeriesPick: (item) => {
+                if (!item) return;
+                if (item.catKey && lbCategory === 'all') {
+                    lbCategory = item.catKey;
+                    renderLostBreakage();
+                } else if (item.deptKey) {
+                    lbDept = item.deptKey;
+                    renderLostBreakage();
+                }
+            },
+        }));
+    }
+
+    function renderLostBreakageShares(filteredRows) {
+        const activeRows = (lbMonth === '' ? lbChartRowsBase() : filteredRows).filter(lbIsHodApproved);
+        const isQty = lbMetric === 'qty';
+        const valOf = (r) => Number(isQty ? (r.qty || 0) : (r.total_value || 0));
+        const format = isQty
+            ? (v) => `${pomecQty(v)} pcs`
+            : (v, short) => (short ? `Rp ${lbCompact.format(v)}` : lbFmtRp(v));
+        const periodText = lbMonth ? pomecMonthName(lbMonth) : (IS_EN ? `All months · ${lbYear}` : `Semua bulan · ${lbYear}`);
+        const set = (id, title, note) => {
+            const t = document.getElementById(`${id}-title`);
+            const n = document.getElementById(`${id}-note`);
+            if (t) t.textContent = title;
+            if (n) n.textContent = note;
+        };
+
+        if (document.getElementById('lb-share-category-chart')) {
+            if (lbCategory === 'all') {
+                set(
+                    'lb-share-category',
+                    IS_EN ? 'Share by category' : 'Komposisi per kategori',
+                    `${IS_EN ? 'Category breakdown' : 'Porsi per kategori'} · ${periodText} · ${IS_EN ? 'click to open category' : 'klik untuk buka kategori'}`,
+                );
+                const catItems = Object.keys(LB_CATEGORIES)
+                    .map((k) => ({
+                        key: k,
+                        label: lbCatLabel(k),
+                        value: activeRows.filter((r) => r.category === k).reduce((s, r) => s + valOf(r), 0),
+                        color: LB_CAT_COLORS[k] || '#64748B',
+                    }))
+                    .sort((a, b) => b.value - a.value);
+                pomecDonut('lb-share-category', catItems, format, 'Total', (item) => {
+                    if (!item?.key) return;
+                    lbCategory = item.key;
+                    renderLostBreakage();
+                    document.getElementById('lost_breakage-root')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+            } else {
+                set(
+                    'lb-share-category',
+                    `${IS_EN ? 'Causes within' : 'Penyebab di'} ${lbCatLabel(lbCategory)}`,
+                    `${IS_EN ? 'Breakdown by cause' : 'Porsi berdasarkan penyebab'} · ${periodText}`,
+                );
+                const causeMap = new Map();
+                activeRows.forEach((r) => {
+                    const key = r.cause || (IS_EN ? 'Unspecified' : 'Tidak diketahui');
+                    causeMap.set(key, (causeMap.get(key) || 0) + valOf(r));
+                });
+                pomecDonut(
+                    'lb-share-category',
+                    lbTopParts([...causeMap].map(([label, value]) => ({ label, value })), LB_PALETTE),
+                    format,
+                    'Total',
+                );
+            }
+        }
+
+        if (document.getElementById('lb-share-dept-chart')) {
+            if (!lbDept) {
+                set(
+                    'lb-share-dept',
+                    IS_EN ? 'Share by department' : 'Komposisi per departemen',
+                    `${IS_EN ? 'Department breakdown' : 'Porsi per departemen'} · ${periodText} · ${IS_EN ? 'click to filter department' : 'klik untuk filter departemen'}`,
+                );
+                const deptMap = new Map();
+                activeRows.forEach((r) => {
+                    const key = r.department_name || 'F&B';
+                    deptMap.set(key, (deptMap.get(key) || 0) + valOf(r));
+                });
+                pomecDonut(
+                    'lb-share-dept',
+                    lbTopParts([...deptMap].map(([label, value]) => ({ label, value })), LB_PALETTE).map((it) => ({ ...it, key: it.label })),
+                    format,
+                    'Total',
+                    (item) => {
+                        if (!item?.key || item.key === 'Lainnya' || item.key === 'Other') return;
+                        lbDept = item.key;
+                        renderLostBreakage();
+                        document.getElementById('lost_breakage-root')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    },
+                );
+            } else {
+                set(
+                    'lb-share-dept',
+                    `${IS_EN ? 'Locations in' : 'Lokasi di'} ${lbDept}`,
+                    `${IS_EN ? 'Breakdown by outlet/location' : 'Porsi per outlet/lokasi'} · ${periodText}`,
+                );
+                const locMap = new Map();
+                activeRows.forEach((r) => {
+                    const key = r.location || '-';
+                    locMap.set(key, (locMap.get(key) || 0) + valOf(r));
+                });
+                pomecDonut(
+                    'lb-share-dept',
+                    lbTopParts([...locMap].map(([label, value]) => ({ label, value })), LB_PALETTE),
+                    format,
+                    'Total',
+                );
+            }
+        }
+    }
+
+    function renderLostBreakageFreshness() {
+        const box = document.getElementById('lb-freshness');
+        if (!box) return;
+        const last = LB_RECORDS.reduce((max, r) => (r.reading_date > max ? r.reading_date : max), '');
+        const queue = [
+            ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
+            ['reviewed', IS_EN ? 'awaiting GM' : 'menunggu GM', 'bg-cyan-50 text-teal border-cyan-200', ['reviewed']],
+            ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
+            ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
+        ].map(([filter, label, tone, statuses]) => {
+            const n = LB_REPORTS.filter((l) => statuses.includes(l.status)).length;
+            return n ? `<button type="button" data-lb-queue="${filter}" class="px-2.5 py-1 rounded-full border font-semibold transition hover:opacity-80 cursor-pointer ${tone}">${n} ${IS_EN ? 'reports' : 'laporan'} ${label}</button>` : '';
+        }).join('');
+        box.innerHTML = `<span>${IS_EN ? 'Latest record' : 'Catatan terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>`
+            + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
+    }
+
+    function renderLostBreakageKpis(rows) {
+        const kpisEl = document.getElementById('lb-kpis');
+        if (!kpisEl) return;
+        const hodRows = rows.filter(lbIsHodApproved);
+        const isAll = lbCategory === 'all';
+        const qty = hodRows.reduce((s, r) => s + Number(r.qty || 0), 0);
+        const lostQty = hodRows.reduce((s, r) => s + Number(r.lost_qty || 0), 0);
+        const breakageQty = hodRows.reduce((s, r) => s + Number(r.breakage_qty || 0), 0);
+        const val = hodRows.reduce((s, r) => s + Number(r.total_value || 0), 0);
+        const qtyBreakdown = lostQty > 0
+            ? ` (${pomecQty(lostQty)} ${IS_EN ? 'lost' : 'hilang'} · ${pomecQty(breakageQty)} ${IS_EN ? 'breakage' : 'pecah'})`
+            : '';
+        const days = lbDaysCount(hodRows);
+        const dayText = IS_EN ? 'day' : 'hari';
+        const perDayNow = days ? val / days : 0;
+        const avgQtyPerDay = days ? qty / days : 0;
+
+        const tile = (tone, label, value, sub, attrs = '') => {
+            const tones = {
+                white: ['border-slate-200/80 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04)]', 'text-slate-500', 'text-navy', 'text-slate-400'],
+                emerald: ['border-emerald-200/70 bg-emerald-50/50', 'text-emerald-800', 'text-emerald-700', 'text-emerald-700/80'],
+                amber: ['border-amber-200/70 bg-amber-50/50 hover:border-amber-300 cursor-pointer transition', 'text-amber-800', 'text-amber-700', 'text-amber-700/80'],
+                cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
+            }[tone];
+            return `<div class="rounded-xl border ${tones[0]} p-3.5 space-y-1" ${attrs}>
+                <dt class="text-[11px] font-medium ${tones[1]}">${label}</dt>
+                <dd class="text-xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
+                <dd class="text-[10px] font-mono-num ${tones[3]}">${sub}</dd>
+            </div>`;
+        };
+
+        let vsLabel = '';
+        let vsValue = '-';
+        if (lbMonth) {
+            const prevMonth = pomecPrevMonth(lbMonth);
+            const prevRows = lbMatchRows(LB_RECORDS).filter((r) => pomecMonthOf(r) === prevMonth && lbIsHodApproved(r));
+            const prevDays = lbDaysCount(prevRows);
+            const perDayPrev = prevDays ? prevRows.reduce((s, r) => s + Number(r.total_value || 0), 0) / prevDays : 0;
+            const chg = days ? pomecChange(perDayNow, perDayPrev, prevMonth) : { text: '', tone: '' };
+            vsLabel = pomecMonthName(prevMonth);
+            vsValue = escapeHtml(chg.text.replace(/ vs .*/, '') || '-');
+        } else {
+            const prevYear = String(Number(lbYear) - 1);
+            const prevRows = lbMatchRows(LB_RECORDS).filter((r) => String(r.reading_date || '').slice(0, 4) === prevYear && lbIsHodApproved(r));
+            const prevDays = lbDaysCount(prevRows);
+            const perDayPrev = prevDays ? prevRows.reduce((s, r) => s + Number(r.total_value || 0), 0) / prevDays : 0;
+            const pct = perDayPrev > 0 && days ? Math.round(((perDayNow - perDayPrev) / perDayPrev) * 1000) / 10 : null;
+            vsLabel = `${IS_EN ? 'Year' : 'Tahun'} ${prevYear}`;
+            vsValue = pct === null ? '-' : (pct === 0 ? `= ${prevYear}` : `${pct > 0 ? '▲' : '▼'} ${pomecQty(Math.abs(pct))}%`);
+        }
+
+        const periodName = lbMonth ? pomecMonthName(lbMonth) : `${IS_EN ? 'Year' : 'Tahun'} ${lbYear}`;
+
+        if (isAll) {
+            const awaiting = LB_REPORTS.filter((l) => ['submitted', 'in_review'].includes(l.status)).length;
+            const returned = LB_REPORTS.filter((l) => l.status === 'returned').length;
+            const actionTile = tile(
+                'amber',
+                `${IS_EN ? 'Needs Action' : 'Perlu Tindakan'} &rarr;`,
+                awaiting,
+                `${IS_EN ? 'awaiting HOD' : 'menunggu HOD'}${returned ? ` · ${returned} ${IS_EN ? 'returned' : 'dikembalikan'}` : ''}`,
+                `role="button" tabindex="0" data-lb-queue="submitted" title="${IS_EN ? 'Show reports awaiting HOD' : 'Tampilkan laporan yang menunggu HOD'}"`,
+            );
+            kpisEl.innerHTML = [
+                tile(
+                    'white',
+                    `Total Breakage · ${escapeHtml(periodName)}`,
+                    hodRows.length ? lbFmtRp(val) : '-',
+                    `${pomecQty(hodRows.length)} ${IS_EN ? 'incidents' : 'kejadian'} · ${pomecQty(qty)} pcs${qtyBreakdown}`,
+                ),
+                tile(
+                    'emerald',
+                    IS_EN ? 'Average per day' : 'Rata-rata per hari',
+                    hodRows.length ? `${lbFmtRp(perDayNow)}/${dayText}` : '-',
+                    `${days} ${IS_EN ? 'days recorded' : 'hari tercatat'} · ${pomecQty(avgQtyPerDay)} pcs/${dayText}`,
+                ),
+                actionTile,
+                tile(
+                    'cyan',
+                    `${IS_EN ? 'Per day vs' : 'Per hari vs'} ${escapeHtml(vsLabel)}`,
+                    vsValue,
+                    IS_EN ? 'IDR per recorded day' : 'IDR per hari tercatat',
+                ),
+            ].join('');
+            return;
+        }
+
+        const allCatRows = lbYearRecords().filter((r) => {
+            if (lbMonth && String(r.reading_date || '').slice(0, 7) !== lbMonth) return false;
+            if (lbDept && r.department_name !== lbDept) return false;
+            return lbMatchesGlobalFilters(r) && lbIsHodApproved(r);
+        });
+        const totalAllVal = allCatRows.reduce((s, r) => s + Number(r.total_value || 0), 0);
+        const share = totalAllVal ? Math.round((val / totalAllVal) * 1000) / 10 : 0;
+
+        const dayTotals = {};
+        hodRows.forEach((r) => {
+            if (!r.reading_date) return;
+            dayTotals[r.reading_date] = (dayTotals[r.reading_date] || 0) + Number(r.total_value || 0);
+        });
+        let peakDate = '';
+        let peakVal = -1;
+        Object.entries(dayTotals).forEach(([d, v]) => {
+            if (v > peakVal) {
+                peakVal = v;
+                peakDate = d;
+            }
+        });
+
+        kpisEl.innerHTML = [
+            tile(
+                'white',
+                `${escapeHtml(lbCatLabel(lbCategory))} · ${escapeHtml(periodName)}`,
+                hodRows.length ? lbFmtRp(val) : '-',
+                `${pomecQty(share)}% ${IS_EN ? 'of total value' : 'dari total nilai'}`,
+            ),
+            tile(
+                'emerald',
+                IS_EN ? 'Average per day' : 'Rata-rata per hari',
+                hodRows.length ? `${lbFmtRp(perDayNow)}/${dayText}` : '-',
+                `${pomecQty(qty)} pcs · ${days} ${IS_EN ? 'days' : 'hari'}`,
+            ),
+            tile(
+                'white',
+                IS_EN ? 'Highest day' : 'Hari tertinggi',
+                peakDate ? lbFmtRp(peakVal) : '-',
+                peakDate ? escapeHtml(formatWitaDateLabel(peakDate, IS_EN)) : '-',
+            ),
+            tile(
+                'cyan',
+                `${IS_EN ? 'Per day vs' : 'Per hari vs'} ${escapeHtml(vsLabel)}`,
+                vsValue,
+                IS_EN ? 'IDR per recorded day' : 'IDR per hari tercatat',
+            ),
+        ].join('');
+    }
+
+    const lbItemKeyOf = (r) => ((r.item_code || '').trim() || (r.item_name || '-').trim()).toLowerCase();
+
+    function renderLostBreakageTopItems(filteredRows) {
+        const box = document.getElementById('lb-top-items');
+        if (!box) return;
+        const activeRows = (lbMonth === '' ? lbChartRowsBase() : filteredRows).filter(lbIsHodApproved);
+        const isQty = lbMetric === 'qty';
+        const noteEl = document.getElementById('lb-top-items-note');
+        const periodText = lbMonth ? pomecMonthName(lbMonth) : (IS_EN ? `All months · ${lbYear}` : `Semua bulan · ${lbYear}`);
+        if (noteEl) {
+            noteEl.textContent = `${IS_EN ? 'Ranked by' : 'Diurutkan berdasarkan'} ${isQty ? 'Qty (Pcs)' : 'Breakage Value (IDR)'} · ${periodText} · ${IS_EN ? 'HOD-approved only' : 'Hanya data ACC HOD'} · ${IS_EN ? 'click an item to jump to its reports' : 'klik item untuk menuju laporannya'}`;
+        }
+        if (!activeRows.length) {
+            box.innerHTML = `<p class="text-xs text-slate-400 py-2">${IS_EN ? 'No HOD-approved items for this filter yet.' : 'Belum ada data item yang di-ACC HOD untuk filter ini.'}</p>`;
+            return;
+        }
+        const map = new Map();
+        activeRows.forEach((r) => {
+            const code = (r.item_code || '').trim();
+            const name = (r.item_name || '-').trim();
+            const key = lbItemKeyOf(r);
+            const cur = map.get(key) || {
+                key,
+                item_code: code,
+                item_name: name,
+                category: r.category || 'other',
+                qty: 0,
+                lost_qty: 0,
+                breakage_qty: 0,
+                total_value: 0,
+                incidents: 0,
+            };
+            cur.qty += Number(r.qty || 0);
+            cur.lost_qty += Number(r.lost_qty || 0);
+            cur.breakage_qty += Number(r.breakage_qty || 0);
+            cur.total_value += Number(r.total_value || 0);
+            cur.incidents += 1;
+            if (!cur.item_code && code) cur.item_code = code;
+            map.set(key, cur);
+        });
+        const sorted = [...map.values()].sort((a, b) => (isQty ? b.qty - a.qty : b.total_value - a.total_value) || b.qty - a.qty);
+        const grandTotal = sorted.reduce((s, it) => s + (isQty ? it.qty : it.total_value), 0) || 1;
+        const top = sorted.slice(0, 5);
+        const maxVal = Math.max(...top.map((it) => (isQty ? it.qty : it.total_value)), 1);
+
+        box.innerHTML = top.map((it, idx) => {
+            const metricVal = isQty ? it.qty : it.total_value;
+            const barPct = Math.max(4, Math.round((metricVal / maxVal) * 100));
+            const sharePct = Math.round((metricVal / grandTotal) * 1000) / 10;
+            const color = LB_CAT_COLORS[it.category] || '#64748B';
+            const active = lbItemFilter?.key === it.key;
+            const split = it.lost_qty > 0
+                ? ` (${pomecQty(it.lost_qty)} ${IS_EN ? 'lost' : 'hilang'} · ${pomecQty(it.breakage_qty)} ${IS_EN ? 'breakage' : 'pecah'})`
+                : '';
+            return `<button type="button" data-lb-top-item="${escapeHtml(it.key)}" data-lb-top-label="${escapeHtml(it.item_name)}" aria-pressed="${active ? 'true' : 'false'}"
+                title="${escapeHtml(IS_EN ? `Show reports for ${it.item_name}` : `Lihat laporan untuk ${it.item_name}`)}"
+                class="group w-full text-left rounded-xl px-2.5 py-2 -mx-2.5 space-y-1 transition cursor-pointer ${active ? 'bg-teal/10 ring-1 ring-teal/30' : 'hover:bg-slate-50 dark:hover:bg-white/5'}">
+                <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="inline-flex items-center justify-center w-5 h-5 rounded-md ${active ? 'bg-teal text-white' : 'bg-slate-100 text-navy'} text-[10px] font-bold font-mono-num shrink-0">#${idx + 1}</span>
+                        <span class="font-semibold text-navy group-hover:text-teal truncate transition">${escapeHtml(it.item_name)}</span>
+                        ${it.item_code ? `<span class="font-mono-num text-[10px] text-teal shrink-0">${escapeHtml(it.item_code)}</span>` : ''}
+                        <span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-[10px] font-semibold text-slate-500 shrink-0">${escapeHtml(lbCatLabel(it.category))}</span>
+                    </div>
+                    <div class="flex items-baseline gap-2.5 font-mono-num whitespace-nowrap ml-auto">
+                        <span class="font-bold text-navy">${isQty ? `${pomecQty(it.qty)} pcs` : lbFmtRp(it.total_value)}</span>
+                        <span class="text-[11px] text-slate-500">${isQty ? lbFmtRp(it.total_value) : `${pomecQty(it.qty)} pcs`}${split}</span>
+                        <span class="text-[11px] font-semibold text-teal">${pomecQty(sharePct)}%</span>
+                        <span class="text-slate-300 group-hover:text-teal transition" aria-hidden="true">&rarr;</span>
+                    </div>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div class="h-full rounded-full transition-all" style="width:${barPct}%;background-color:${color}"></div>
+                </div>
+            </button>`;
+        }).join('');
+    }
+
+    function lbBuildExportParams(periodValue) {
+        const params = new URLSearchParams();
+        if (periodValue) params.set('period', periodValue);
+        if (lbCategory && !['all', 'compare'].includes(lbCategory)) params.set('category', lbCategory);
+        if (lbDept) params.set('department', lbDept);
+        if (lbChartStatus !== 'all') params.set('status_scope', lbChartStatus);
+        if (lbIncidentType !== 'all') params.set('incident_type', lbIncidentType);
+        return params;
+    }
+
+    function setLostBreakageExport() {
+        const effectivePeriodMonth = lbCategory === 'compare' ? (lbCmpA || '') : lbMonth;
+        const { previewUrl, downloadUrl, label } = lbBuildPdfUrls(effectivePeriodMonth);
+        const excelBase = lbRoot?.dataset.exportExcel || '/lost-breakage/export/excel';
+        const excelPeriodLink = document.getElementById('lb-export-excel-period');
+        const excelYearLink = document.getElementById('lb-export-excel-year');
+        const periodBtn = document.getElementById('lb-export-pdf-period');
+        const yearBtn = document.getElementById('lb-export-pdf-year');
+
+        if (excelPeriodLink) {
+            excelPeriodLink.classList.toggle('hidden', !effectivePeriodMonth);
+            if (effectivePeriodMonth) {
+                const q = lbBuildExportParams(effectivePeriodMonth).toString();
+                excelPeriodLink.href = q ? `${excelBase}?${q}` : excelBase;
+                excelPeriodLink.textContent = `Excel · ${pomecMonthName(effectivePeriodMonth)}`;
+            }
+        }
+        if (excelYearLink) {
+            const q = lbBuildExportParams(lbYear).toString();
+            excelYearLink.href = q ? `${excelBase}?${q}` : excelBase;
+            excelYearLink.textContent = `Excel · ${IS_EN ? 'Year' : 'Tahun'} ${lbYear}`;
+        }
+        if (periodBtn) {
+            periodBtn.classList.toggle('hidden', !effectivePeriodMonth);
+            if (effectivePeriodMonth) {
+                periodBtn.textContent = `PDF · ${pomecMonthName(effectivePeriodMonth)}`;
+                periodBtn.onclick = () => {
+                    periodBtn.closest('details').open = false;
+                    window.openLostBreakagePdfPreview?.(previewUrl, downloadUrl, label);
+                };
+            }
+        }
+        if (yearBtn) {
+            const base = lbRoot?.dataset.exportPdf || '/lost-breakage/export/pdf';
+            const yrParams = lbBuildExportParams(lbYear);
+            const q = yrParams.toString();
+            const yrDl = q ? `${base}?${q}` : base;
+            yrParams.set('mode', 'preview');
+            const yrPrev = `${base}?${yrParams.toString()}`;
+            const yrLabel = [
+                `${IS_EN ? 'Year' : 'Tahun'} ${lbYear}`,
+                !['all', 'compare'].includes(lbCategory) ? lbCatLabel(lbCategory) : '',
+                lbDept || '',
+            ].filter(Boolean).join(' · ');
+            yearBtn.textContent = `PDF · ${IS_EN ? 'Year' : 'Tahun'} ${lbYear}`;
+            yearBtn.onclick = () => {
+                yearBtn.closest('details').open = false;
+                window.openLostBreakagePdfPreview?.(yrPrev, yrDl, yrLabel);
+            };
+        }
+    }
+
+    function lbBuildPdfUrls(periodOverride = null) {
+        const base = lbRoot?.dataset.exportPdf || '/lost-breakage/export/pdf';
+        const activeMonth = periodOverride !== null ? periodOverride : lbMonth;
+        const pdfPeriod = activeMonth || lbYear;
+        const params = lbBuildExportParams(pdfPeriod);
+        const q = params.toString();
+        const downloadUrl = q ? `${base}?${q}` : base;
+        const previewParams = new URLSearchParams(params);
+        previewParams.set('mode', 'preview');
+        const previewUrl = `${base}?${previewParams.toString()}`;
+        const labelParts = [
+            activeMonth ? pomecMonthName(activeMonth) : (IS_EN ? `Year ${lbYear}` : `Tahun ${lbYear}`),
+            !['all', 'compare'].includes(lbCategory) ? lbCatLabel(lbCategory) : '',
+            lbDept || '',
+        ].filter(Boolean);
+        return { previewUrl, downloadUrl, label: labelParts.join(' · ') };
+    }
+
+    function renderLostBreakageRecords(rows) {
+        lbRecordsTable ??= createDataTable({
+            tableId: 'lb-records-table',
+            pagerId: 'lb-records-pagination',
+            pageSize: 10,
+            pageSizeOptions: [10, 25, 50],
+            sorting: [{ id: 'reading_date', desc: true }],
+            empty: () => (IS_EN ? 'No HOD-approved Lost & Breakage records for this filter yet.' : 'Belum ada data Lost & Breakage yang di-ACC HOD untuk filter ini.'),
+            columns: [
+                { id: 'record_code', header: () => (IS_EN ? 'ID' : 'ID Laporan'), accessor: (r) => r.record_code || '', tdClass: 'font-mono-num text-[11px] text-teal whitespace-nowrap', cell: (r) => escapeHtml(r.record_code || '-') },
+                { id: 'reading_date', header: () => 'Date', accessor: (r) => r.reading_date, tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => escapeHtml(formatWitaDateLabel(r.reading_date, IS_EN)) },
+                { id: 'department_name', header: () => 'Department', accessor: (r) => r.department_name || '', tdClass: 'whitespace-nowrap font-semibold text-navy', cell: (r) => escapeHtml(r.department_name || '-') },
+                { id: 'location', header: () => 'Location', accessor: (r) => r.location || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.location || '-') },
+                { id: 'item_code', header: () => 'Item Code', accessor: (r) => r.item_code || '', tdClass: 'font-mono-num text-[11px] text-navy whitespace-nowrap', cell: (r) => escapeHtml(r.item_code || '-') },
+                { id: 'item_name', header: () => 'Item Description', accessor: (r) => r.item_name || '', tdClass: 'min-w-[160px]', cell: (r) => `<span class="font-semibold text-navy">${escapeHtml(r.item_name || '-')}</span>` },
+                { id: 'category', header: () => 'Category', accessor: (r) => r.category || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(lbCatLabel(r.category)) },
+                {
+                    id: 'incident_type',
+                    header: () => (IS_EN ? 'Type' : 'Jenis'),
+                    accessor: (r) => r.incident_type || 'breakage',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (r) => (r.incident_type === 'lost'
+                        ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 text-crimson-dark">${IS_EN ? 'Lost' : 'Hilang'}</span>`
+                        : `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">${IS_EN ? 'Breakage' : 'Pecah'}</span>`),
+                },
+                { id: 'qty', header: 'Qty', accessor: (r) => r.qty, align: 'right', tdClass: 'font-mono-num text-navy font-bold whitespace-nowrap', cell: (r) => pomecQty(r.qty) },
+                { id: 'unit_price', header: () => 'Unit Cost', accessor: (r) => r.unit_price, align: 'right', tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => lbFmtRp(r.unit_price) },
+                { id: 'total_value', header: () => 'Breakage Value', accessor: (r) => r.total_value, align: 'right', tdClass: 'font-mono-num text-navy font-semibold whitespace-nowrap', cell: (r) => lbFmtRp(r.total_value) },
+                { id: 'cause', header: 'Cause', accessor: (r) => r.cause || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.cause || '-') },
+                { id: 'lb_by', header: () => 'L & B By', accessor: (r) => r.lb_by || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.lb_by || '-') },
+                { id: 'reported_by', header: () => 'Reported By', accessor: (r) => r.reported_by || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.reported_by || '-') },
+                { id: 'verified_by', header: () => 'Verified By', accessor: (r) => r.verified_by || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.verified_by || '-') },
+                { id: 'action', header: 'Action', accessor: (r) => r.action || '', tdClass: 'whitespace-nowrap text-slate-600', cell: (r) => escapeHtml(r.action || '-') },
+                { id: 'remarks', header: 'Remarks', accessor: (r) => r.remarks || '', tdClass: 'min-w-[180px] max-w-[260px] text-slate-500', cell: (r) => `<div class="truncate" title="${escapeHtml(r.remarks || '')}">${escapeHtml(r.remarks || '-')}</div>` },
+                {
+                    id: 'status',
+                    header: 'Status',
+                    accessor: (r) => POMEC_STATUS_ORDER[r.status] ?? 9,
+                    tdClass: 'whitespace-nowrap',
+                    cell: (r) => {
+                        const report = lbReportOf(lbSummaryOf(r.lost_breakage_report_id));
+                        if (!report) return pomecStatusBadge(r.status);
+                        const hint = canReviewReport(report) || canApproveReport(report)
+                            ? (IS_EN ? 'Click to review report' : 'Klik untuk memeriksa laporan')
+                            : (IS_EN ? 'Click to view report' : 'Klik untuk melihat laporan');
+                        return `<button type="button" data-lb-open-report="${Number(report.id)}" title="${escapeHtml(hint)}" class="inline-flex cursor-pointer hover:opacity-80 transition">${pomecStatusBadge(r.status)}</button>`;
+                    },
+                },
+                {
+                    id: 'actions',
+                    header: '',
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (r) => `<button type="button" data-lb-row-pdf="${Number(r.id)}" data-label="${escapeHtml(r.record_code || formatWitaDateLabel(r.reading_date, IS_EN))}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy text-[11px] font-semibold transition cursor-pointer">PDF</button>`,
+                },
+            ],
+        });
+        if (!lbRecordsTable) return;
+        const hodRows = rows.filter(lbIsHodApproved);
+        let displayRows = hodRows;
+        if (lbItemFilter) {
+            const matched = hodRows.filter((r) => lbItemKeyOf(r) === lbItemFilter.key);
+            if (matched.length) {
+                displayRows = matched;
+            } else {
+                lbItemFilter = null;
+            }
+        }
+        const recTitle = document.getElementById('lb-records-title');
+        if (recTitle) {
+            const scope = lbItemFilter
+                ? lbItemFilter.label
+                : (lbCategory === 'all' ? (IS_EN ? 'All categories' : 'Semua kategori') : lbCatLabel(lbCategory));
+            const periodText = lbMonth ? pomecMonthName(lbMonth) : `${IS_EN ? 'Year' : 'Tahun'} ${lbYear}`;
+            recTitle.textContent = `${IS_EN ? 'Item Details' : 'Rincian Data'} · ${scope} · ${periodText}`;
+        }
+        const chipEl = document.getElementById('lb-records-item-chip');
+        if (chipEl) {
+            chipEl.classList.toggle('hidden', !lbItemFilter);
+            chipEl.innerHTML = lbItemFilter
+                ? `<button type="button" data-lb-clear-item class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal/10 border border-teal/25 text-teal hover:bg-teal hover:text-white text-xs font-semibold transition cursor-pointer">
+                    <span>${IS_EN ? 'Item' : 'Item'}: ${escapeHtml(lbItemFilter.label)}</span>
+                    <span aria-hidden="true">&times;</span>
+                </button>`
+                : '';
+        }
+        const key = `${lbCategory}|${lbYear}|${lbMonth}|${lbDept}|${lbChartStatus}|${lbIncidentType}|${lbItemFilter?.key || ''}`;
+        lbRecordsTable.setData(displayRows, { resetPage: key !== lbRecordsKey });
+        lbRecordsKey = key;
+    }
+
+    function renderLostBreakageReports() {
+        const canDelete = lbRoot?.dataset.canDelete === '1';
+        lbReportsTable ??= createDataTable({
+            tableId: 'lb-reports-table',
+            pagerId: 'lb-reports-pagination',
+            pageSize: 6,
+            pageSizeOptions: [6, 12, 24],
+            sorting: [{ id: 'uploaded', desc: true }],
+            empty: () => (IS_EN ? 'No reports with this status.' : 'Belum ada laporan dengan status ini.'),
+            columns: [
+                {
+                    id: 'report',
+                    header: () => (IS_EN ? 'Report' : 'Laporan'),
+                    accessor: (l) => l.report_code,
+                    cell: (l) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(lbReportOf(l)?.report_code || l.department_report_code || l.report_code)}</div>
+                        <div class="text-[11px] text-slate-500 truncate max-w-[260px]">${escapeHtml(l.report_code)} · ${escapeHtml(l.source_type === 'manual' ? (IS_EN ? 'Manual entry' : 'Input manual') : (l.original_filename || '-'))}</div>`,
+                },
+                {
+                    id: 'period',
+                    header: () => (IS_EN ? 'Period' : 'Periode'),
+                    accessor: (l) => l.first_date || l.period_month,
+                    tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
+                    cell: (l) => {
+                        if (!l.first_date) return escapeHtml(pomecMonthName(l.period_month));
+                        const range = l.first_date === l.last_date
+                            ? formatWitaDateLabel(l.last_date, IS_EN)
+                            : (l.first_date.slice(0, 7) === l.last_date.slice(0, 7)
+                                ? `${Number(l.first_date.slice(8))}–${formatWitaDateLabel(l.last_date, IS_EN)}`
+                                : `${formatWitaDateLabel(l.first_date, IS_EN)} – ${formatWitaDateLabel(l.last_date, IS_EN)}`);
+                        return `${escapeHtml(range)}<div class="text-[10px] text-slate-400">${l.items_count} ${IS_EN ? 'incidents' : 'kejadian'}</div>`;
+                    },
+                },
+                {
+                    id: 'total',
+                    header: () => 'Total',
+                    accessor: (l) => Number(l.total_value || 0),
+                    align: 'right',
+                    tdClass: 'font-mono-num whitespace-nowrap',
+                    cell: (l) => `<span class="font-semibold text-navy">${pomecQty(l.total_qty)} pcs</span><div class="text-[10px] text-slate-500">${lbFmtRp(l.total_value)}</div>`,
+                },
+                {
+                    id: 'uploaded',
+                    header: () => (IS_EN ? 'Submitted by (WITA)' : 'Dikirim oleh (WITA)'),
+                    accessor: (l) => l.imported_at || l.created_at || '',
+                    cell: (l) => `<div class="text-navy">${escapeHtml(l.importer_name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${escapeHtml(formatWita(l.imported_at || l.created_at, true))}</div>`,
+                },
+                {
+                    id: 'status',
+                    header: 'Status',
+                    accessor: (l) => POMEC_STATUS_ORDER[l.status] ?? 9,
+                    tdClass: 'whitespace-nowrap',
+                    cell: (l) => pomecStatusBadge(l.status) + (l.status === 'returned' && l.review_note ? `<div class="mt-1 text-[10px] text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(l.review_note)}">${escapeHtml(l.review_note)}</div>` : ''),
+                },
+                {
+                    id: 'actions',
+                    header: () => (IS_EN ? 'Action' : 'Aksi'),
+                    align: 'right',
+                    tdClass: 'whitespace-nowrap',
+                    cell: (l) => {
+                        const report = lbReportOf(l);
+                        const open = report ? `<button type="button" data-lb-open-report="${Number(report.id)}" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-navy hover:text-white text-navy text-xs font-semibold transition cursor-pointer">${canReviewReport(report) || canApproveReport(report) ? T.review : T.view}</button>` : '';
+                        const del = canDelete ? `<button type="button" data-lb-delete="${Number(l.id)}" class="ml-1 px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-crimson-dark hover:bg-rose-50 text-xs font-semibold transition cursor-pointer disabled:opacity-50">${IS_EN ? 'Delete' : 'Hapus'}</button>` : '';
+                        return open + del;
+                    },
+                },
+            ],
+        });
+        if (!lbReportsTable) return;
+        document.querySelectorAll('[data-lb-status]').forEach((btn) => {
+            const key = btn.dataset.lbStatus;
+            btn.setAttribute('aria-pressed', key === lbStatus ? 'true' : 'false');
+            const count = key === 'all' ? LB_REPORTS.length : LB_REPORTS.filter((l) => l.status === key).length;
+            const span = btn.querySelector('[data-count]');
+            if (span) span.textContent = count || '';
+        });
+        const countEl = document.getElementById('lb-batch-count');
+        if (countEl) countEl.textContent = LB_REPORTS.length ? `(${LB_REPORTS.length})` : '';
+        lbReportsTable.setData(LB_REPORTS.filter((l) => lbStatus === 'all' || l.status === lbStatus));
+    }
+
+    function lbCompareBase() {
+        const yr = lbYearRecords().filter((r) => lbMatchesGlobalFilters(r) && lbIsHodApproved(r));
+        return lbDept ? yr.filter((r) => r.department_name === lbDept) : yr;
+    }
+
+    function lbDaysCount(rows) {
+        return new Set(rows.map((r) => r.reading_date).filter(Boolean)).size;
+    }
+
+    function lbSumByDay(rows, key) {
+        const out = {};
+        rows.forEach((r) => {
+            const d = Number(String(r.reading_date || '').slice(8));
+            if (d > 0) out[d] = (out[d] || 0) + Number(r[key] || 0);
+        });
+        return out;
+    }
+
+    function renderLostBreakageCompare(months) {
+        const allMonths = lbAllMonthsOfYear(lbYear);
+        if (!allMonths.includes(lbCmpA)) {
+            lbCmpA = months.includes(lbMonth) ? lbMonth : (months[0] || allMonths[allMonths.length - 1]);
+        }
+        if (!allMonths.includes(lbCmpB) || lbCmpB === lbCmpA) {
+            const prev = lbCmpA ? pomecPrevMonth(lbCmpA) : '';
+            lbCmpB = (prev && allMonths.includes(prev))
+                ? prev
+                : (months.find((m) => m !== lbCmpA) || allMonths.find((m) => m !== lbCmpA) || '');
+        }
+        const optHtml = allMonths
+            .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(lbMonthOnlyName(m))}</option>`)
+            .join('');
+        const cmpASel = document.getElementById('lb-cmp-a');
+        const cmpBSel = document.getElementById('lb-cmp-b');
+        if (cmpASel) {
+            cmpASel.innerHTML = optHtml;
+            cmpASel.value = lbCmpA;
+        }
+        if (cmpBSel) {
+            cmpBSel.innerHTML = optHtml;
+            cmpBSel.value = lbCmpB;
+        }
+
+        const nameA = pomecMonthName(lbCmpA);
+        const nameB = pomecMonthName(lbCmpB);
+        const headA = document.getElementById('lb-cmp-head-a');
+        const headB = document.getElementById('lb-cmp-head-b');
+        if (headA) headA.textContent = nameA;
+        if (headB) headB.textContent = nameB;
+
+        const baseRows = lbCompareBase();
+        const a = lbCmpA ? baseRows.filter((r) => pomecMonthOf(r) === lbCmpA) : [];
+        const b = lbCmpB ? baseRows.filter((r) => pomecMonthOf(r) === lbCmpB) : [];
+        const daysA = lbDaysCount(a);
+        const daysB = lbDaysCount(b);
+        const isQty = lbMetric === 'qty';
+        const metricKey = isQty ? 'qty' : 'total_value';
+        const sumKey = (rows, k) => rows.reduce((s, r) => s + Number(r[k] || 0), 0);
+        const perDay = (rows, days, k) => (days ? sumKey(rows, k) / days : 0);
+        const fmtMetric = (v) => (isQty ? `${pomecQty(v)} pcs` : lbFmtRp(v));
+        const dayText = IS_EN ? 'day' : 'hari';
+
+        const kpi = (label, value, hint, tone = 'text-navy') => `<div>
+            <dt class="text-[11px] text-slate-500">${label}</dt>
+            <dd class="text-xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
+            <dd class="text-[11px] text-slate-500">${hint}</dd>
+        </div>`;
+        const hintOf = (rows, days) => (days
+            ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${fmtMetric(perDay(rows, days, metricKey))}/${dayText} · ${days} ${dayText}`
+            : (IS_EN ? 'No data' : 'Belum ada data'));
+        const change = (daysA && daysB)
+            ? pomecChange(perDay(a, daysA, metricKey), perDay(b, daysB, metricKey), lbCmpB || '2000-01')
+            : { text: '', tone: '' };
+        const kpisEl = document.getElementById('lb-cmp-kpis');
+        if (kpisEl) {
+            kpisEl.innerHTML = [
+                kpi(`Lost &amp; Breakage · ${escapeHtml(nameA)}`, daysA ? fmtMetric(sumKey(a, metricKey)) : '-', hintOf(a, daysA)),
+                kpi(`Lost &amp; Breakage · ${escapeHtml(nameB)}`, daysB ? fmtMetric(sumKey(b, metricKey)) : '-', hintOf(b, daysB)),
+                kpi(IS_EN ? 'Change per day' : 'Perubahan per hari', escapeHtml(change.text || '-'), isQty ? `Pcs ${IS_EN ? 'per recorded day' : 'per hari tercatat'}` : `IDR ${IS_EN ? 'per recorded day' : 'per hari tercatat'}`, change.tone || 'text-slate-400'),
+            ].join('');
+        }
+
+        const catKeys = Object.keys(LB_CATEGORIES);
+        const pctText = (c) => escapeHtml(c.text.replace(/ vs .*/, '') || '-');
+        const cmpCell = (rows, days) => (days
+            ? `<div><span class="font-semibold text-navy">${lbFmtRp(sumKey(rows, 'total_value'))}</span> <span class="text-slate-400">(${pomecQty(sumKey(rows, 'qty'))} pcs)</span></div><div class="text-[11px] text-slate-500">${lbFmtRp(perDay(rows, days, 'total_value'))}/${dayText} · ${pomecQty(perDay(rows, days, 'qty'))} pcs/${dayText}</div>`
+            : '<span class="text-slate-300">—</span>');
+        const cmpRow = (label, color, rowsA, rowsB, bold = false) => {
+            const valChg = (daysA && daysB)
+                ? pomecChange(perDay(rowsA, daysA, 'total_value'), perDay(rowsB, daysB, 'total_value'), lbCmpB || '2000-01')
+                : { text: '', tone: '' };
+            const qtyChg = (daysA && daysB)
+                ? pomecChange(perDay(rowsA, daysA, 'qty'), perDay(rowsB, daysB, 'qty'), lbCmpB || '2000-01')
+                : { text: '', tone: '' };
+            return `<tr class="${bold ? 'bg-slate-50/70 dark:bg-white/[0.02]' : ''}">
+                <td class="py-3 px-5 ${bold ? 'font-bold' : 'font-semibold'} text-navy whitespace-nowrap"><span class="inline-flex items-center gap-2">${color ? `<span class="w-2 h-2 rounded-full" style="background-color:${color}" aria-hidden="true"></span>` : ''}${escapeHtml(label)}</span></td>
+                <td class="py-3 px-5 text-right font-mono-num">${cmpCell(rowsA, daysA)}</td>
+                <td class="py-3 px-5 text-right font-mono-num">${cmpCell(rowsB, daysB)}</td>
+                <td class="py-3 px-5 text-right font-mono-num"><div class="font-semibold ${valChg.tone}">${pctText(valChg)} <span class="font-normal text-[11px] text-slate-500">IDR/${dayText}</span></div><div class="font-semibold ${qtyChg.tone}">${pctText(qtyChg)} <span class="font-normal text-[11px] text-slate-500">pcs/${dayText}</span></div></td>
+            </tr>`;
+        };
+        const rowsEl = document.getElementById('lb-cmp-rows');
+        if (rowsEl) {
+            rowsEl.innerHTML = catKeys.map((k) => cmpRow(lbCatLabel(k), LB_CAT_COLORS[k] || '#64748B', a.filter((r) => r.category === k), b.filter((r) => r.category === k))).join('')
+                + cmpRow('Total', null, a, b, true);
+        }
+
+        const cmpChartLabel = document.getElementById('lb-cmp-chart-label');
+        if (cmpChartLabel) {
+            cmpChartLabel.textContent = isQty
+                ? (IS_EN ? 'Average Qty (Pcs) per recorded day by category' : 'Rata-rata Qty (Pcs) per hari per kategori')
+                : (IS_EN ? 'Average Breakage Value (IDR) per recorded day by category' : 'Rata-rata Breakage Value (IDR) per hari per kategori');
+        }
+
+        const canvas = document.getElementById('lb-cmp-chart');
+        if (canvas) {
+            Chart.getChart(canvas)?.destroy();
+            new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: catKeys.map(lbCatLabel),
+                    datasets: [
+                        { label: nameA, data: catKeys.map((k) => (daysA ? Number(perDay(a.filter((r) => r.category === k), daysA, metricKey).toFixed(2)) : null)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
+                        { label: nameB, data: catKeys.map((k) => (daysB ? Number(perDay(b.filter((r) => r.category === k), daysB, metricKey).toFixed(2)) : null)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: chartStagger(10, 200),
+                    layout: { padding: { top: 6, right: 10 } },
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (e, els) => {
+                        const hit = els[0];
+                        if (!hit) return;
+                        const targetMonth = hit.datasetIndex === 0 ? lbCmpA : lbCmpB;
+                        if (!targetMonth) return;
+                        lbMonth = targetMonth;
+                        lbCategory = catKeys[hit.index] || 'all';
+                        lbView = 'day';
+                        renderLostBreakage();
+                    },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
+                        tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${fmtMetric(item.raw)}/${dayText}` } },
+                    },
+                    scales: {
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+                        y: {
+                            beginAtZero: true,
+                            grace: '10%',
+                            grid: { color: chartGridColor() },
+                            border: { display: false },
+                            title: { display: true, text: isQty ? 'Pcs' : 'IDR', font: { size: 10, weight: '600' } },
+                            ticks: { font: { size: 10 }, callback: (v) => (isQty ? pomecQty(v) : `Rp ${lbCompact.format(v)}`) },
+                        },
+                    },
+                },
+            });
+        }
+
+        renderLostBreakageCompareSummary(nameA, nameB, a, b, daysA, daysB);
+        renderLostBreakageCompareTrends(nameA, nameB);
+    }
+
+    function renderLostBreakageCompareSummary(nameA, nameB, a, b, daysA, daysB) {
+        const box = document.getElementById('lb-cmp-summary');
+        if (!box) return;
+        if (!daysA) {
+            box.textContent = IS_EN ? `No data in ${nameA} to compare with yet.` : `Belum ada data di ${nameA} untuk dibandingkan.`;
+            return;
+        }
+        if (!daysB) {
+            box.textContent = lbCmpB
+                ? (IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`)
+                : (IS_EN ? 'At least two months of data are needed for comparison. Showing available monthly trend below.' : 'Minimal dua bulan data diperlukan untuk perbandingan langsung. Tren bulanan yang tersedia tetap ditampilkan di bawah.');
+            return;
+        }
+        const isQty = lbMetric === 'qty';
+        const metricKey = isQty ? 'qty' : 'total_value';
+        const sumKey = (rows) => rows.reduce((s, r) => s + Number(r[metricKey] || 0), 0);
+        const perDay = (rows, days) => (days ? sumKey(rows) / days : 0);
+        const fmt = (v) => (isQty ? `${pomecQty(v)} pcs` : lbFmtRp(v));
+        const sentences = [];
+        const diff = perDay(a, daysA) - perDay(b, daysB);
+        const base = perDay(b, daysB);
+        if (daysA && base) {
+            if (diff === 0) {
+                sentences.push(IS_EN
+                    ? `Compared with ${nameB}, Lost & Breakage per day is unchanged (0%).`
+                    : `Dibanding ${nameB}, Lost & Breakage per hari sama (0%).`);
+            } else {
+                sentences.push(IS_EN
+                    ? `Compared with ${nameB}, Lost & Breakage per day is ${diff > 0 ? 'up' : 'down'} ${fmt(Math.abs(diff))} (${pomecQty(Math.round((Math.abs(diff) / base) * 1000) / 10)}%).`
+                    : `Dibanding ${nameB}, Lost & Breakage per hari ${diff > 0 ? 'naik' : 'turun'} ${fmt(Math.abs(diff))} (${pomecQty(Math.round((Math.abs(diff) / base) * 1000) / 10)}%).`);
+            }
+        }
+        const changes = Object.keys(LB_CATEGORIES).map((k) => {
+            const now = perDay(a.filter((r) => r.category === k), daysA);
+            const before = perDay(b.filter((r) => r.category === k), daysB);
+            return { k, pct: now && before ? Math.round(((now - before) / before) * 1000) / 10 : null };
+        }).filter((c) => c.pct !== null).sort((x, y) => y.pct - x.pct);
+        const up = changes.find((c) => c.pct > 0);
+        const down = [...changes].reverse().find((c) => c.pct < 0);
+        if (up) sentences.push(IS_EN ? `Largest increase: ${lbCatLabel(up.k)} +${pomecQty(up.pct)}% per day.` : `Kenaikan terbesar: ${lbCatLabel(up.k)} +${pomecQty(up.pct)}% per hari.`);
+        if (down) sentences.push(IS_EN ? `Largest decrease: ${lbCatLabel(down.k)} ${pomecQty(down.pct)}% per day.` : `Penurunan terbesar: ${lbCatLabel(down.k)} ${pomecQty(down.pct)}% per hari.`);
+        const dayA = lbSumByDay(a, metricKey);
+        const dayB = lbSumByDay(b, metricKey);
+        const widest = Object.keys(dayA).filter((d) => d in dayB)
+            .reduce((best, d) => (Math.abs(dayA[d] - dayB[d]) > Math.abs(best ? dayA[best] - dayB[best] : -1) ? d : best), null);
+        if (widest) {
+            sentences.push(IS_EN
+                ? `Widest daily gap: day ${widest} (${fmt(dayA[widest])} vs ${fmt(dayB[widest])}).`
+                : `Selisih harian terbesar: tanggal ${widest} (${fmt(dayA[widest])} vs ${fmt(dayB[widest])}).`);
+        }
+        box.textContent = sentences.join(' ') || (IS_EN ? 'Not enough data to compare.' : 'Data belum cukup untuk dibandingkan.');
+    }
+
+    function renderLostBreakageCompareTrends(nameA, nameB) {
+        document.querySelectorAll('[data-lb-cmp-group]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.lbCmpGroup === lbCmpGroup ? 'true' : 'false'));
+        const baseRows = lbCompareBase();
+        const isAll = lbCmpGroup === 'all';
+        const isQty = lbMetric === 'qty';
+        const metricKey = isQty ? 'qty' : 'total_value';
+        const unitLabel = isQty ? 'Pcs' : 'IDR';
+        const fmt = (v, short) => (isQty ? `${pomecQty(v)} pcs` : (short ? `Rp ${lbCompact.format(v)}` : lbFmtRp(v)));
+        const catKeys = Object.keys(LB_CATEGORIES);
+        const label = isAll ? (IS_EN ? 'All categories' : 'Semua kategori') : lbCatLabel(lbCmpGroup);
+        let series = isAll
+            ? catKeys.map((k) => {
+                const rows = baseRows.filter((r) => r.category === k);
+                return rows.length ? { label: lbCatLabel(k), rows, key: metricKey, color: LB_CAT_COLORS[k] || '#64748B' } : null;
+            }).filter(Boolean)
+            : [{ label, rows: baseRows.filter((r) => r.category === lbCmpGroup), key: metricKey, color: LB_CAT_COLORS[lbCmpGroup] || '#0D9488' }];
+        if (!series.length) {
+            series = [{ label: lbCatLabel('glassware'), rows: [], key: metricKey, color: LB_CAT_COLORS.glassware || '#0D9488' }];
+        }
+
+        const monthlyNote = document.getElementById('lb-cmp-monthly-note');
+        if (monthlyNote) {
+            monthlyNote.textContent = `${label} · ${unitLabel} · A = ${nameA}${lbCmpB ? `, B = ${nameB}` : ''} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
+        }
+        const monthlyCanvas = document.getElementById('lb-cmp-monthly');
+        if (monthlyCanvas) {
+            const hl = new Map();
+            if (lbCmpA) hl.set(lbCmpA, 'A');
+            if (lbCmpB) hl.set(lbCmpB, 'B');
+            withLbPomecState(lbCmpA || `${lbYear}-01`, 'month', () => pomecDrawChart(monthlyCanvas, series, {
+                name: `${pomecPeriod('month')}: ${label}`,
+                format: (v, short) => (short ? (isQty ? pomecQty(v) : `Rp ${lbCompact.format(v)}`) : fmt(v)),
+                axis: unitLabel,
+                legend: series.length > 1,
+                free: false,
+                highlight: hl,
+                onPick: (bucket) => {
+                    if (!bucket || bucket.key === lbCmpA) return;
+                    if (bucket.key === lbCmpB) lbCmpB = lbCmpA;
+                    lbCmpA = bucket.key;
+                    renderLostBreakage();
+                },
+            }));
+        }
+
+        const byMonth = (month) => (month
+            ? baseRows.filter((r) => pomecMonthOf(r) === month && (isAll || r.category === lbCmpGroup))
+            : []);
+        const daysIn = (month) => {
+            const [y, m] = (month || '2000-01').split('-').map(Number);
+            return new Date(y, m, 0).getDate();
+        };
+        const sumA = lbSumByDay(byMonth(lbCmpA), metricKey);
+        const sumB = lbSumByDay(byMonth(lbCmpB), metricKey);
+        const labels = Array.from({ length: Math.max(daysIn(lbCmpA), daysIn(lbCmpB)) }, (_, i) => i + 1);
+        const data = (s) => labels.map((d) => (d in s ? Number(Number(s[d]).toFixed(2)) : null));
+        const dailyNote = document.getElementById('lb-cmp-daily-note');
+        if (dailyNote) {
+            dailyNote.textContent = `${label} · ${unitLabel} · ${IS_EN ? 'bars' : 'batang'}: ${nameA}${lbCmpB ? `, ${IS_EN ? 'line' : 'garis'}: ${nameB}` : ''}`;
+        }
+        const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
+        const dailyCanvas = document.getElementById('lb-cmp-daily');
+        if (dailyCanvas) {
+            Chart.getChart(dailyCanvas)?.destroy();
+            const datasets = [
+                { label: nameA, data: data(sumA), backgroundColor: isAll ? '#1E6B7B' : (LB_CAT_COLORS[lbCmpGroup] || '#0D9488'), maxBarThickness: 22, borderWidth: 0 },
+            ];
+            if (lbCmpB) {
+                datasets.push({ type: 'line', label: nameB, data: data(sumB), borderColor: muted, backgroundColor: muted, borderWidth: 2, pointRadius: 2, pointHoverRadius: 4, tension: 0.3, spanGaps: true, order: -1 });
+            }
+            new Chart(dailyCanvas, {
+                type: 'bar',
+                data: { labels, datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: chartStagger(10, 200),
+                    interaction: { mode: 'index', intersect: false },
+                    layout: { padding: { top: 6, right: 10 } },
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (e, els, chart) => {
+                        const hit = chart.getElementsAtEventForMode(e, 'nearest', { intersect: true }, false)[0] || els[0];
+                        if (!hit) return;
+                        const dayNum = labels[hit.index];
+                        const targetMonth = hit.datasetIndex === 1 && lbCmpB ? lbCmpB : lbCmpA;
+                        if (!targetMonth || !dayNum) return;
+                        const isoDate = `${targetMonth}-${String(dayNum).padStart(2, '0')}`;
+                        lbOpenReportForDate(isoDate, byMonth(targetMonth));
+                    },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' }, sort: (x, y) => x.datasetIndex - y.datasetIndex } },
+                        tooltip: {
+                            footerColor: '#CBD5E1',
+                            callbacks: {
+                                title: (items) => (items.length ? `${IS_EN ? 'Day' : 'Tanggal'} ${items[0].label}` : ''),
+                                label: (item) => `${item.dataset.label}: ${item.raw === null ? '-' : fmt(item.raw)}`,
+                                footer: (items) => {
+                                    const [valA, valB] = [items.find((i) => i.datasetIndex === 0)?.raw, items.find((i) => i.datasetIndex === 1)?.raw];
+                                    if (valA == null || valB == null || !valB) return '';
+                                    const diff = valA - valB;
+                                    const rate = Math.round((diff / valB) * 1000) / 10;
+                                    return `${IS_EN ? 'Difference' : 'Selisih'}: ${diff > 0 ? '+' : diff < 0 ? '−' : ''}${fmt(Math.abs(diff))} (${rate > 0 ? '▲' : rate < 0 ? '▼' : '='} ${pomecQty(Math.abs(rate))}%)`;
+                                },
+                            },
+                        },
+                    },
+                    scales: {
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+                        y: {
+                            beginAtZero: true,
+                            grace: '10%',
+                            grid: { color: chartGridColor() },
+                            border: { display: false },
+                            title: { display: true, text: unitLabel, font: { size: 10, weight: '600' } },
+                            ticks: { font: { size: 10 }, callback: (v) => (isQty ? pomecQty(v) : `Rp ${lbCompact.format(v)}`) },
+                        },
+                    },
+                },
+            });
+        }
+    }
+
+    function renderLostBreakage() {
+        if (!lbRoot) return;
+        LB_RECORDS = LB_RECORDS.map(lbNormalize);
+
+        if (!lbYear) {
+            lbYear = LB_RECORDS.reduce((max, r) => {
+                const y = String(r.reading_date || '').slice(0, 4);
+                return /^\d{4}$/.test(y) && y > max ? y : max;
+            }, '') || String(new Date().getFullYear());
+        }
+
+        const months = lbMonths(lbYear);
+        const allMonths = lbAllMonthsOfYear(lbYear);
+        if (!lbMonthInitialized) {
+            lbMonth = months[0] || '';
+            lbMonthInitialized = true;
+        }
+        if (lbMonth && !allMonths.includes(lbMonth)) {
+            lbMonth = '';
+        }
+
+        const yearSel = document.getElementById('lb-year-filter');
+        if (yearSel) {
+            yearSel.innerHTML = lbYears().map((y) => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join('');
+            yearSel.value = lbYear;
+        }
+
+        const isCompare = lbCategory === 'compare';
+        document.querySelectorAll('[data-lb-category]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.lbCategory === lbCategory ? 'true' : 'false');
+        });
+
+        document.querySelectorAll('[data-lb-period]').forEach((el) => el.classList.toggle('hidden', isCompare));
+        document.querySelectorAll('[data-lb-compare]').forEach((el) => el.classList.toggle('hidden', !isCompare));
+        document.getElementById('lb-kpis')?.classList.toggle('hidden', isCompare);
+        document.getElementById('lb-main')?.classList.toggle('hidden', isCompare);
+        document.getElementById('lb-compare-view')?.classList.toggle('hidden', !isCompare);
+
+        const effectiveView = !lbMonth ? 'month' : lbView;
+        document.querySelectorAll('[data-lb-view]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.lbView === effectiveView ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-lb-metric]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.lbMetric === lbMetric ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-lb-chart]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', btn.dataset.lbChart === pomecChartType ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-lb-stack]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', (btn.dataset.lbStack === 'stack') === pomecStacked ? 'true' : 'false');
+            btn.disabled = ['line', 'pie', 'doughnut'].includes(pomecChartType);
+        });
+
+        const monthSel = document.getElementById('lb-month-filter');
+        if (monthSel) {
+            monthSel.innerHTML = `<option value="">${IS_EN ? 'All months' : 'Semua bulan'}</option>`
+                + allMonths.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(lbMonthOnlyName(m))}</option>`).join('');
+            monthSel.value = lbMonth;
+        }
+
+        const deptSel = document.getElementById('lb-dept-filter');
+        if (deptSel) {
+            const depts = lbDepts();
+            if (lbDept && !depts.includes(lbDept)) lbDept = '';
+            deptSel.innerHTML = `<option value="">${IS_EN ? 'All departments' : 'Semua departemen'}</option>`
+                + depts.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+            deptSel.value = lbDept;
+        }
+        const typeSel = document.getElementById('lb-type-filter');
+        if (typeSel) typeSel.value = lbIncidentType;
+        const chartStatusSel = document.getElementById('lb-chart-status-filter');
+        if (chartStatusSel) chartStatusSel.value = lbChartStatus;
+
+        renderLostBreakageFreshness();
+        renderLostBreakageReports();
+        setLostBreakageExport();
+        if (isCompare) {
+            renderLostBreakageCompare(months);
+            return;
+        }
+
+        const filtered = lbFilteredRecords();
+        renderLostBreakageKpis(filtered);
+        renderLostBreakageTrend(filtered);
+        renderLostBreakageShares(filtered);
+        renderLostBreakageTopItems(filtered);
+        renderLostBreakageRecords(filtered);
+    }
+
+    window.applyLostBreakageCommit = function (data) {
+        window.showToast(data.message, 'success');
+        if (data.replaced_lost_breakage_id) {
+            LB_RECORDS = LB_RECORDS.filter((r) => r.lost_breakage_report_id !== data.replaced_lost_breakage_id);
+            LB_REPORTS = LB_REPORTS.filter((l) => l.id !== data.replaced_lost_breakage_id);
+        }
+        if (data.lost_breakage) {
+            const status = data.lost_breakage.status || 'submitted';
+            LB_REPORTS = [{ ...data.lost_breakage, department_report_id: data.report?.id ?? data.lost_breakage.department_report_id }, ...LB_REPORTS.filter((l) => l.id !== data.lost_breakage.id)];
+            LB_RECORDS = [
+                ...LB_RECORDS.filter((r) => r.lost_breakage_report_id !== data.lost_breakage.id),
+                ...(data.records || []).map((r) => lbNormalize({ ...r, lost_breakage_report_id: data.lost_breakage.id, status, report_code: data.lost_breakage.report_code })),
+            ].sort((a, b) => b.reading_date.localeCompare(a.reading_date) || b.id - a.id);
+        }
+        if (typeof data.period_month === 'string' && /^\d{4}-\d{2}$/.test(data.period_month)) {
+            lbYear = data.period_month.slice(0, 4);
+            lbMonth = data.period_month;
+            lbMonthInitialized = true;
+            if (lbCategory === 'compare') lbCategory = 'all';
+        }
+        if (data.report) upsertReportInState(data.report);
+        renderLostBreakage();
+        renderDashCalendar?.();
+    };
+
+    function syncLostBreakageStatus(report) {
+        const summary = LB_REPORTS.find((l) => l.id === report.lost_breakage_report_id);
+        if (!summary) return;
+        Object.assign(summary, { status: report.status, review_note: report.review_note, department_report_id: report.id });
+        LB_RECORDS = LB_RECORDS.map((r) => (r.lost_breakage_report_id === summary.id ? { ...r, status: report.status } : r));
+        renderLostBreakage();
+    }
+
+    window.lostBreakageReportAction = async function (reportId, action) {
+        const rpt = REPORTS_DATA.find((r) => r.id === reportId);
+        if (!rpt) return;
+        if (['view', 'reupload', 'fix'].includes(action)) {
+            window.closeModal('modal-report-detail');
+            window.switchWorkspaceTab('lost_breakage');
+            const rec = LB_RECORDS.find((r) => r.lost_breakage_report_id === rpt.lost_breakage_report_id);
+            if (rec?.reading_date) {
+                lbYear = rec.reading_date.slice(0, 4);
+                lbMonth = rec.reading_date.slice(0, 7);
+                lbMonthInitialized = true;
+            }
+            if (lbCategory === 'compare') lbCategory = 'all';
+            renderLostBreakage();
+            window.scrollTo({ top: 0 });
+            if (action === 'reupload') window.openLostBreakageUpload?.(rpt);
+            if (action === 'fix') window.openLostBreakageManualFix?.(rpt);
+            return;
+        }
+        if (action === 'delete' && !window.confirm(IS_EN ? `Delete draft ${rpt.report_code}? Its data is removed.` : `Hapus draft ${rpt.report_code}? Datanya ikut terhapus.`)) return;
+        try {
+            const res = await fetch(`/reports/${reportId}${action === 'submit' ? '/submit' : ''}`, {
+                method: action === 'submit' ? 'POST' : 'DELETE',
+                headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+            });
+            const data = await res.json();
+            if (!res.ok) return window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+            window.showToast(data.message, 'success');
+            if (action === 'submit') {
+                upsertReportInState(data.report);
+                window.openReportDetail(reportId);
+            } else {
+                removeLostBreakageBatch(data.lost_breakage_report_id, reportId);
+                window.closeModal('modal-report-detail');
+            }
+        } catch {
+            window.showToast(T.networkError, 'error');
+        }
+    };
+
+    function removeLostBreakageBatch(lbId, reportId = null) {
+        LB_RECORDS = LB_RECORDS.filter((r) => r.lost_breakage_report_id !== lbId);
+        LB_REPORTS = LB_REPORTS.filter((l) => l.id !== lbId);
+        if (reportId) REPORTS_DATA = REPORTS_DATA.filter((r) => r.id !== reportId);
+        renderReportsTable();
+        refreshKpis();
+        renderLostBreakage();
+    }
+
+    async function deleteLostBreakageBatch(id, btn) {
+        const summary = lbSummaryOf(id);
+        if (!summary || !window.confirm(IS_EN ? `Delete ${summary.report_code} and its ${summary.items_count} item(s)?` : `Hapus ${summary.report_code} beserta ${summary.items_count} item catatannya?`)) return;
+        btn.disabled = true;
+        try {
+            const res = await fetch(`/lost-breakage/${id}`, { method: 'DELETE', headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' } });
+            const data = await res.json();
+            if (!res.ok) {
+                btn.disabled = false;
+                return window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+            }
+            window.showToast(data.message, 'success');
+            removeLostBreakageBatch(id, lbReportOf(summary)?.id ?? null);
+        } catch {
+            btn.disabled = false;
+            window.showToast(T.networkError, 'error');
+        }
+    }
+
+    function bindLostBreakageEvents() {
+        if (!lbRoot) return;
+        document.querySelectorAll('[data-lb-category]').forEach((btn) => btn.addEventListener('click', () => {
+            lbCategory = btn.dataset.lbCategory || 'all';
+            lbItemFilter = null;
+            renderLostBreakage();
+        }));
+        document.getElementById('lb-year-filter')?.addEventListener('change', (e) => {
+            const nextYear = e.target.value;
+            if (!nextYear || nextYear === lbYear) return;
+            lbYear = nextYear;
+            lbItemFilter = null;
+            if (lbMonth) {
+                lbMonth = `${lbYear}-${lbMonth.slice(5, 7)}`;
+            }
+            lbCmpA = '';
+            lbCmpB = '';
+            renderLostBreakage();
+        });
+        document.getElementById('lb-month-filter')?.addEventListener('change', (e) => {
+            lbMonth = e.target.value;
+            lbItemFilter = null;
+            if (!lbMonth) {
+                lbView = 'month';
+            } else if (lbView === 'month') {
+                lbView = 'day';
+            }
+            renderLostBreakage();
+        });
+        document.getElementById('lb-dept-filter')?.addEventListener('change', (e) => {
+            lbDept = e.target.value;
+            lbItemFilter = null;
+            renderLostBreakage();
+        });
+        document.getElementById('lb-type-filter')?.addEventListener('change', (e) => {
+            lbIncidentType = e.target.value || 'all';
+            lbItemFilter = null;
+            renderLostBreakage();
+        });
+        document.getElementById('lb-chart-status-filter')?.addEventListener('change', (e) => {
+            lbChartStatus = e.target.value || 'all';
+            lbItemFilter = null;
+            renderLostBreakage();
+        });
+        ['lb-export-excel-period', 'lb-export-excel-year'].forEach((id) => {
+            document.getElementById(id)?.addEventListener('click', (e) => {
+                const details = e.currentTarget.closest('details');
+                if (details) details.open = false;
+            });
+        });
+        document.querySelectorAll('[data-lb-view]').forEach((btn) => btn.addEventListener('click', () => {
+            lbView = btn.dataset.lbView || 'day';
+            if (lbView !== 'month' && !lbMonth) {
+                lbMonth = lbMonths(lbYear)[0] || `${lbYear}-01`;
+            }
+            renderLostBreakage();
+        }));
+        document.querySelectorAll('[data-lb-metric]').forEach((btn) => btn.addEventListener('click', () => {
+            lbMetric = btn.dataset.lbMetric || 'value';
+            renderLostBreakage();
+        }));
+        ['a', 'b'].forEach((side) => document.getElementById(`lb-cmp-${side}`)?.addEventListener('change', (e) => {
+            const val = e.target.value;
+            if (side === 'a') {
+                if (val === lbCmpB) lbCmpB = lbCmpA;
+                lbCmpA = val;
+            } else {
+                if (val === lbCmpA) lbCmpA = lbCmpB;
+                lbCmpB = val;
+            }
+            renderLostBreakage();
+        }));
+        document.querySelectorAll('[data-lb-cmp-group]').forEach((btn) => btn.addEventListener('click', () => {
+            lbCmpGroup = btn.dataset.lbCmpGroup || 'all';
+            renderLostBreakage();
+        }));
+        document.querySelectorAll('[data-lb-chart]').forEach((btn) => btn.addEventListener('click', () => {
+            pomecChartType = btn.dataset.lbChart;
+            localStorage.setItem('pomec_chart_type', pomecChartType);
+            renderPomec();
+            renderWastage();
+            renderLostBreakage();
+        }));
+        document.querySelectorAll('[data-lb-stack]').forEach((btn) => btn.addEventListener('click', () => {
+            pomecStacked = btn.dataset.lbStack === 'stack';
+            localStorage.setItem('pomec_chart_stack', btn.dataset.lbStack);
+            renderPomec();
+            renderWastage();
+            renderLostBreakage();
+        }));
+        document.querySelectorAll('[data-lb-status]').forEach((btn) => btn.addEventListener('click', () => {
+            lbStatus = btn.dataset.lbStatus || 'all';
+            renderLostBreakageReports();
+        }));
+        const activateLbQueue = (queue) => {
+            let nextStatus = queue.dataset.lbQueue || 'all';
+            if (
+                nextStatus === 'submitted'
+                && !LB_REPORTS.some((l) => l.status === 'submitted')
+                && LB_REPORTS.some((l) => l.status === 'in_review')
+            ) {
+                nextStatus = 'in_review';
+            }
+            lbStatus = nextStatus;
+            renderLostBreakageReports();
+            document.getElementById('lb-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        };
+        lbRoot.addEventListener('click', (e) => {
+            const topItem = e.target.closest('[data-lb-top-item]');
+            if (topItem) {
+                const key = topItem.dataset.lbTopItem || '';
+                const label = topItem.dataset.lbTopLabel || '';
+                if (key) {
+                    lbItemFilter = { key, label };
+                    const filtered = lbFilteredRecords();
+                    renderLostBreakageTopItems(filtered);
+                    renderLostBreakageRecords(filtered);
+                    document.getElementById('lb-records-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+                return;
+            }
+            const clearItem = e.target.closest('[data-lb-clear-item]');
+            if (clearItem) {
+                lbItemFilter = null;
+                const filtered = lbFilteredRecords();
+                renderLostBreakageTopItems(filtered);
+                renderLostBreakageRecords(filtered);
+                return;
+            }
+            const queue = e.target.closest('[data-lb-queue]');
+            if (queue) {
+                activateLbQueue(queue);
+                return;
+            }
+            const rowPdf = e.target.closest('[data-lb-row-pdf]');
+            if (rowPdf) {
+                const id = Number(rowPdf.dataset.lbRowPdf);
+                window.openLostBreakagePdfPreview?.(`/lost-breakage/records/${id}/pdf?mode=preview`, `/lost-breakage/records/${id}/pdf`, rowPdf.dataset.label || '');
+                return;
+            }
+            const open = e.target.closest('[data-lb-open-report]');
+            if (open) window.openReportDetail(Number(open.dataset.lbOpenReport));
+            const del = e.target.closest('[data-lb-delete]');
+            if (del) deleteLostBreakageBatch(Number(del.dataset.lbDelete), del);
+        });
+        lbRoot.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            const queue = e.target.closest('[data-lb-queue][role="button"]');
+            if (!queue) return;
+            e.preventDefault();
+            activateLbQueue(queue);
+        });
+
+        const dialog = document.getElementById('lb-manual-panel');
+        if (!dialog) return;
+        const form = document.getElementById('lb-manual-form');
+        const itemsContainer = document.getElementById('lb-manual-items');
+        const addRowBtn = document.getElementById('lb-manual-add-row');
+        const errorBox = document.getElementById('lb-manual-error');
+        const fixNote = document.getElementById('lb-manual-fix-note');
+        const fieldCls = 'w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal font-normal';
+
+        const showError = (text) => {
+            errorBox.textContent = text || '';
+            errorBox.classList.toggle('hidden', !text);
+        };
+
+        const buildItemCatalog = () => {
+            const byCode = new Map();
+            const byName = new Map();
+            // LB_RECORDS sudah urut terbaru -> entri pertama per kode/nama memakai harga terbaru.
+            LB_RECORDS.forEach((r) => {
+                const code = (r.item_code || '').trim();
+                const name = (r.item_name || '').trim();
+                const entry = {
+                    item_code: code,
+                    item_name: name,
+                    category: r.category || 'glassware',
+                    unit_price: Number(r.unit_price || 0),
+                };
+                if (code && !byCode.has(code.toLowerCase())) byCode.set(code.toLowerCase(), entry);
+                if (name && !byName.has(name.toLowerCase())) byName.set(name.toLowerCase(), entry);
+            });
+            return { byCode, byName };
+        };
+
+        const populateCatalogDatalists = () => {
+            const { byCode, byName } = buildItemCatalog();
+            const codeList = document.getElementById('lb-item-code-list');
+            const nameList = document.getElementById('lb-item-name-list');
+            if (codeList) {
+                codeList.innerHTML = [...byCode.values()]
+                    .map((it) => `<option value="${escapeHtml(it.item_code)}">${escapeHtml(it.item_name)} · ${escapeHtml(lbFmtRp(it.unit_price))}</option>`)
+                    .join('');
+            }
+            if (nameList) {
+                nameList.innerHTML = [...byName.values()]
+                    .map((it) => `<option value="${escapeHtml(it.item_name)}">${it.item_code ? `${escapeHtml(it.item_code)} · ` : ''}${escapeHtml(lbFmtRp(it.unit_price))}</option>`)
+                    .join('');
+            }
+        };
+
+        const syncRowRemoveButtons = () => {
+            const rows = itemsContainer ? [...itemsContainer.querySelectorAll('[data-lb-item-row]')] : [];
+            rows.forEach((row, idx) => {
+                const idxEl = row.querySelector('[data-lb-row-index]');
+                if (idxEl) idxEl.textContent = `#${idx + 1}`;
+                const rmBtn = row.querySelector('[data-lb-remove-row]');
+                if (rmBtn) rmBtn.classList.toggle('hidden', rows.length <= 1);
+            });
+        };
+
+        const syncTotal = () => {
+            const rows = itemsContainer ? [...itemsContainer.querySelectorAll('[data-lb-item-row]')] : [];
+            let totalQty = 0;
+            let lostQty = 0;
+            let breakageQty = 0;
+            let totalVal = 0;
+            rows.forEach((row) => {
+                const qty = Math.max(0, Number(row.querySelector('[data-field="qty"]')?.value || 0));
+                const price = Math.max(0, Number(row.querySelector('[data-field="unit_price"]')?.value || 0));
+                const type = row.querySelector('[data-field="incident_type"]')?.value || 'breakage';
+                totalQty += qty;
+                if (type === 'lost') lostQty += qty;
+                else breakageQty += qty;
+                totalVal += qty * price;
+            });
+            const rowsEl = document.getElementById('lb-manual-total-rows');
+            if (rowsEl) rowsEl.textContent = String(rows.length);
+            const split = lostQty > 0
+                ? ` (${pomecQty(lostQty)} ${IS_EN ? 'lost' : 'hilang'} · ${pomecQty(breakageQty)} ${IS_EN ? 'breakage' : 'pecah'})`
+                : '';
+            document.getElementById('lb-manual-total-qty').textContent = `${pomecQty(totalQty)} pcs${split}`;
+            document.getElementById('lb-manual-total-val').textContent = lbFmtRp(totalVal);
+        };
+
+        const categoryOptionsHtml = (selected = 'glassware') => Object.keys(LB_CATEGORIES)
+            .map((k) => `<option value="${escapeHtml(k)}" ${k === selected ? 'selected' : ''}>${escapeHtml(lbCatLabel(k))}</option>`)
+            .join('');
+
+        const addManualItemRow = (initial = {}) => {
+            if (!itemsContainer) return;
+            const row = document.createElement('div');
+            row.dataset.lbItemRow = '1';
+            row.className = 'rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-3';
+            const initType = initial.incident_type === 'lost' ? 'lost' : 'breakage';
+            row.innerHTML = `
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold text-navy">${IS_EN ? 'Item' : 'Item'} <span data-lb-row-index class="font-mono-num text-teal"></span></span>
+                    <button type="button" data-lb-remove-row class="text-[11px] font-semibold text-slate-400 hover:text-crimson-dark transition cursor-pointer">${IS_EN ? 'Remove' : 'Hapus baris'}</button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Item Code</span>
+                        <input type="text" data-field="item_code" list="lb-item-code-list" maxlength="40" value="${escapeHtml(initial.item_code || '')}" placeholder="WG-0001" class="${fieldCls} font-mono-num">
+                    </label>
+                    <label class="block sm:col-span-2 text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Item Description</span>
+                        <input type="text" data-field="item_name" list="lb-item-name-list" required maxlength="120" value="${escapeHtml(initial.item_name || '')}" placeholder="Water Goblet / Dinner Plate" class="${fieldCls}">
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Category</span>
+                        <select data-field="category" required class="${fieldCls}">${categoryOptionsHtml(initial.category || 'glassware')}</select>
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>${IS_EN ? 'Type' : 'Jenis'}</span>
+                        <select data-field="incident_type" class="${fieldCls}">
+                            <option value="breakage" ${initType === 'breakage' ? 'selected' : ''}>${IS_EN ? 'Breakage' : 'Pecah / Rusak'}</option>
+                            <option value="lost" ${initType === 'lost' ? 'selected' : ''}>${IS_EN ? 'Lost' : 'Hilang'}</option>
+                        </select>
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Qty (Pcs)</span>
+                        <input type="number" data-field="qty" required min="1" step="1" value="${Number(initial.qty || 1)}" inputmode="numeric" class="${fieldCls} font-mono-num">
+                    </label>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Unit Cost (IDR)</span>
+                        <input type="number" data-field="unit_price" min="0" step="any" value="${Number(initial.unit_price || 0)}" inputmode="decimal" class="${fieldCls} font-mono-num">
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Cause</span>
+                        <input type="text" data-field="cause" list="lb-cause-list" maxlength="255" value="${escapeHtml(initial.cause || '')}" placeholder="Staff Handling / Guest Damage" class="${fieldCls}">
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>L &amp; B By</span>
+                        <input type="text" data-field="lb_by" maxlength="100" value="${escapeHtml(initial.lb_by || '')}" placeholder="Nama / Trainee" class="${fieldCls}">
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>Remarks</span>
+                        <input type="text" data-field="remarks" maxlength="1000" value="${escapeHtml(initial.remarks || '')}" placeholder="Keterangan singkat" class="${fieldCls}">
+                    </label>
+                    <label class="block text-[11px] font-semibold text-slate-700 space-y-1">
+                        <span>${IS_EN ? 'Record ID (opt)' : 'ID (opsional)'}</span>
+                        <input type="text" data-field="record_code" maxlength="50" pattern="[A-Za-z0-9._-]+" value="${escapeHtml(initial.record_code || '')}" placeholder="LB-YYYYMMDD-001" class="${fieldCls} font-mono-num">
+                    </label>
+                </div>
+            `;
+            itemsContainer.appendChild(row);
+            syncRowRemoveButtons();
+            syncTotal();
+        };
+
+        const setFix = (rpt) => {
+            form.elements.replace_report_id.value = rpt ? rpt.id : '';
+            fixNote.classList.toggle('hidden', !rpt);
+            fixNote.innerHTML = rpt ? `<strong>${IS_EN ? 'Fixing' : 'Memperbaiki'} ${escapeHtml(rpt.report_code)}.</strong> ${rpt.review_note ? `${IS_EN ? 'Note' : 'Catatan'}: ${escapeHtml(rpt.review_note)}` : ''}` : '';
+            form.querySelector('button[value="draft"]').classList.toggle('hidden', !!rpt);
+        };
+
+        itemsContainer?.addEventListener('click', (e) => {
+            const rmBtn = e.target.closest('[data-lb-remove-row]');
+            if (!rmBtn) return;
+            rmBtn.closest('[data-lb-item-row]')?.remove();
+            syncRowRemoveButtons();
+            syncTotal();
+        });
+
+        // Auto-isi Item Description, Category, & Unit Cost saat pengguna memilih Item Code / Item Description yang dikenal.
+        itemsContainer?.addEventListener('change', (e) => {
+            const input = e.target;
+            const field = input?.dataset?.field;
+            if (field !== 'item_code' && field !== 'item_name') return;
+            const row = input.closest('[data-lb-item-row]');
+            if (!row) return;
+            const key = String(input.value || '').trim().toLowerCase();
+            if (!key) return;
+            const { byCode, byName } = buildItemCatalog();
+            const match = field === 'item_code' ? byCode.get(key) : byName.get(key);
+            if (!match) return;
+            const codeInput = row.querySelector('[data-field="item_code"]');
+            const nameInput = row.querySelector('[data-field="item_name"]');
+            const catInput = row.querySelector('[data-field="category"]');
+            const priceInput = row.querySelector('[data-field="unit_price"]');
+            if (field === 'item_code' && nameInput && match.item_name) nameInput.value = match.item_name;
+            if (field === 'item_name' && codeInput && match.item_code && !codeInput.value.trim()) codeInput.value = match.item_code;
+            if (catInput && match.category) catInput.value = match.category;
+            if (priceInput && match.unit_price >= 0) priceInput.value = String(match.unit_price);
+            syncTotal();
+        });
+
+        addRowBtn?.addEventListener('click', () => addManualItemRow());
+        form.addEventListener('input', syncTotal);
+        form.addEventListener('change', syncTotal);
+        dialog.querySelectorAll('[data-lb-manual-close]').forEach((b) => b.addEventListener('click', () => dialog.close()));
+        document.getElementById('lb-manual-toggle')?.addEventListener('click', () => {
+            form.reset();
+            populateCatalogDatalists();
+            if (itemsContainer) itemsContainer.innerHTML = '';
+            addManualItemRow();
+            setFix(null);
+            showError('');
+            syncTotal();
+            dialog.showModal();
+        });
+        window.openLostBreakageManualFix = function (rpt) {
+            const recs = LB_RECORDS.filter((r) => r.lost_breakage_report_id === rpt.lost_breakage_report_id);
+            if (!recs.length) return window.showToast(IS_EN ? 'Data for this report was not found.' : 'Data laporan ini tidak ditemukan.', 'error');
+            const first = recs[0];
+            form.reset();
+            populateCatalogDatalists();
+            form.elements.record_date.value = first.reading_date;
+            form.elements.department_name.value = first.department_name || 'F&B';
+            form.elements.location.value = first.location || '';
+            form.elements.reported_by.value = first.reported_by || '';
+            form.elements.verified_by.value = first.verified_by || '';
+            form.elements.action.value = first.action || '';
+            if (itemsContainer) itemsContainer.innerHTML = '';
+            recs.forEach((rec) => addManualItemRow({
+                item_code: rec.item_code || '',
+                item_name: rec.item_name || '',
+                category: rec.category || 'glassware',
+                incident_type: rec.incident_type || 'breakage',
+                qty: rec.qty || 1,
+                unit_price: rec.unit_price || 0,
+                cause: rec.cause || '',
+                lb_by: rec.lb_by || '',
+                remarks: rec.remarks || '',
+                record_code: rec.record_code || '',
+            }));
+            setFix(rpt);
+            showError('');
+            syncTotal();
+            dialog.showModal();
+        };
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const rowEls = itemsContainer ? [...itemsContainer.querySelectorAll('[data-lb-item-row]')] : [];
+            if (!rowEls.length) {
+                return showError(IS_EN ? 'Add at least one item row.' : 'Tambahkan minimal satu baris item.');
+            }
+            const items = rowEls.map((row) => ({
+                item_code: row.querySelector('[data-field="item_code"]')?.value.trim() || null,
+                item_name: row.querySelector('[data-field="item_name"]')?.value.trim() || '',
+                category: row.querySelector('[data-field="category"]')?.value || 'glassware',
+                incident_type: row.querySelector('[data-field="incident_type"]')?.value || 'breakage',
+                qty: Number(row.querySelector('[data-field="qty"]')?.value || 0),
+                unit_price: Number(row.querySelector('[data-field="unit_price"]')?.value || 0),
+                cause: row.querySelector('[data-field="cause"]')?.value.trim() || null,
+                lb_by: row.querySelector('[data-field="lb_by"]')?.value.trim() || null,
+                remarks: row.querySelector('[data-field="remarks"]')?.value.trim() || null,
+                record_code: row.querySelector('[data-field="record_code"]')?.value.trim() || null,
+            }));
+            const payload = {
+                record_date: form.elements.record_date.value,
+                department_name: form.elements.department_name.value.trim(),
+                location: form.elements.location.value.trim(),
+                reported_by: form.elements.reported_by.value.trim() || null,
+                verified_by: form.elements.verified_by.value.trim() || null,
+                action: form.elements.action.value.trim() || null,
+                replace_report_id: form.elements.replace_report_id.value ? Number(form.elements.replace_report_id.value) : null,
+                intent: e.submitter?.value || 'submit',
+                items,
+            };
+            const buttons = form.querySelectorAll('button[type="submit"]');
+            buttons.forEach((b) => { b.disabled = true; });
+            showError('');
+            try {
+                const res = await fetch('/lost-breakage/daily', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': CSRF_TOKEN,
+                        Accept: 'application/json',
+                    },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (!res.ok) return showError(extractErrorMessage(data, T.saveFailed));
+                dialog.close();
+                window.applyLostBreakageCommit(data);
+            } catch {
+                showError(T.networkError);
+            } finally {
+                buttons.forEach((b) => { b.disabled = false; });
+            }
+        });
+    }
+    // [LOST-BREAKAGE] END
+
     bindSortableHeaders('reports-table', tableStates.reports, renderReportsTable);
     bindSortableHeaders('reports-history-table', tableStates.histories, renderReportHistories);
     bindSortableHeaders('admin-users-table', tableStates.users, renderAdminUsers);
@@ -9200,6 +11249,7 @@ function initWorkspace() {
 
     bindWastageEvents(); // [WASTAGE-REPORT]
     bindReceivingEvents(); // [RECEIVING-ANALYSIS]
+    bindLostBreakageEvents(); // [LOST-BREAKAGE]
 
     // Render hanya tab yang sedang dibuka agar muat halaman awal (terutama Executive & Main Dashboard) ringan;
     // tab lain baru dirender saat pertama kali diklik.
@@ -9233,6 +11283,8 @@ function initWorkspace() {
                 renderPomecImports();
             } else if (tabKey === 'wastage') {
                 renderWastage();
+            } else if (tabKey === 'lost_breakage') {
+                renderLostBreakage();
             } else if (tabKey === 'receiving') {
                 renderReceiving();
             } else if (tabKey === 'admin') {
