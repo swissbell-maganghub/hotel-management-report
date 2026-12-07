@@ -91,10 +91,23 @@
         </div>
 
         @unless ($wastageInputOnly)
+            @php
+                $wastageTabIcons = [
+                    'all' => 'home',
+                    'Buffet' => 'FNB',
+                    'Preparation' => 'clipboard-text',
+                    'Plate' => 'wastage',
+                    'Breakfast' => 'FO',
+                    'compare' => 'executive',
+                ];
+            @endphp
             <nav aria-label="{{ $isEn ? 'Wastage sections' : 'Bagian Wastage' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
                 {{-- GM/IT Admin: ringkasan Wastage sudah ada di overview departemen F&B, jadi tab Ringkasan tidak diulang. --}}
                 @foreach (($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1 ? [] : ['all' => $isEn ? 'Overview' : 'Ringkasan']) + $wasteGroups + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
-                    <button type="button" data-wastage-open="{{ $key }}" aria-pressed="false" class="wastage-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
+                    <button type="button" data-wastage-open="{{ $key }}" aria-pressed="false" class="wastage-tab inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                        <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $wastageTabIcons[$key] ?? 'wastage', 'threeD' => true])</span>
+                        <span>{{ $label }}</span>
+                    </button>
                 @endforeach
             </nav>
         @endunless

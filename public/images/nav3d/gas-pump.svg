@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" fill="none">
+  <defs>
+    <linearGradient id="pump-side" x1="30" y1="24" x2="164" y2="174" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B92E14"/>
+      <stop offset="100%" stop-color="#7D1908"/>
+    </linearGradient>
+    <linearGradient id="pump-face" x1="34" y1="24" x2="146" y2="166" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6F4E"/>
+      <stop offset="55%" stop-color="#EF4E31"/>
+      <stop offset="100%" stop-color="#C93217"/>
+    </linearGradient>
+    <linearGradient id="pump-fill" x1="40" y1="36" x2="120" y2="156" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE3DB" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#F6B5A4" stop-opacity="0.72"/>
+    </linearGradient>
+    <filter id="pump-shadow" x="-15%" y="-10%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="7" stdDeviation="5" flood-color="#5B1406" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+  <g filter="url(#pump-shadow)">
+    <!-- 3D Extruded Body -->
+    <rect x="44" y="34" width="84" height="136" rx="16" fill="url(#pump-side)"/>
+    <path d="M128 74 H142 C150 74 156 80 156 88 V136 C156 144 162 150 170 150" stroke="url(#pump-side)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Front Glossy Dispenser Body -->
+    <rect x="36" y="26" width="84" height="136" rx="16" fill="url(#pump-fill)" stroke="url(#pump-face)" stroke-width="13" stroke-linejoin="round"/>
+    <!-- Display Window -->
+    <rect x="52" y="46" width="52" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.82" stroke="url(#pump-face)" stroke-width="7"/>
+    <!-- Base Bar -->
+    <path d="M26 164 H130" stroke="url(#pump-face)" stroke-width="13" stroke-linecap="round"/>
+    <!-- Nozzle & Hose -->
+    <path d="M120 68 H134 C142 68 148 74 148 82 V128 C148 136 154 142 162 142 C169 142 174 136 174 128 V76 L154 52" stroke="url(#pump-face)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Specular Top Highlight -->
+    <path d="M48 34 H104" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" opacity="0.6"/>
+  </g>
+</svg>

@@ -40,8 +40,8 @@ class PomecExcelService
     private const REPORT_COLUMNS = [
         'electricity' => ['date', 'meter', 'lwbp', 'wbp', 'usage', 'cost'],
         'water' => ['date', 'meter', 'usage', 'cost'],
-        'gas' => ['date', 'usage', 'received', 'full', 'empty', 'notes'],
-        'solar' => ['date', 'usage', 'notes'],
+        'gas' => ['date', 'usage', 'cost', 'received', 'full', 'empty', 'notes'],
+        'solar' => ['date', 'usage', 'cost', 'notes'],
     ];
 
     /** $replaceImportId: unggah ulang laporan yang dikembalikan; baris batch itu dianggap belum tersimpan. */
@@ -343,7 +343,11 @@ class PomecExcelService
             }
         }
 
-        return array_values($days);
+        return array_values(array_map(static function (array $day): array {
+            $day['cost'] = $day['usage'] !== null ? PomecRecord::defaultCostFor('gas', (float) $day['usage']) : null;
+
+            return $day;
+        }, $days));
     }
 
     private function readSolar(Spreadsheet $workbook, string $period): array
@@ -362,10 +366,12 @@ class PomecExcelService
             }
             $stock = (float) $this->number($sheet, "C{$r}") + (float) $this->number($sheet, "D{$r}");
             $remark = trim((string) $this->value($sheet, "H{$r}"));
+            $usage = $this->number($sheet, "F{$r}");
             $rows[] = [
                 'date' => $date,
                 'meter' => 'Solar Genset',
-                'usage' => $this->number($sheet, "F{$r}"),
+                'usage' => $usage,
+                'cost' => $usage !== null ? PomecRecord::defaultCostFor('solar', (float) $usage) : null,
                 'notes' => "Stok {$stock} L".($remark !== '' ? "; {$remark}" : ''),
             ];
         }
@@ -576,7 +582,9 @@ class PomecExcelService
 
         $isElec = $type === 'electricity';
         $usage = $isElec ? round((float) $data['lwbp_value'] + (float) $data['wbp_value'], 2) : (float) $data['total_usage'];
-        $cost = PomecRecord::TYPES[$type]['cost'] ? (float) $data['cost'] : null;
+        $cost = PomecRecord::TYPES[$type]['cost']
+            ? (isset($data['cost']) && $data['cost'] !== '' ? (float) $data['cost'] : PomecRecord::defaultCostFor($type, $usage))
+            : null;
 
         return $this->commitPreview([
             'is_duplicate_file' => false,

@@ -71,6 +71,15 @@
         </div>
 
         @unless ($receivingInputOnly)
+            @php
+                $receivingTabIcons = [
+                    'overview' => 'home',
+                    'documents' => 'reports',
+                    'items' => 'clipboard-text',
+                    'suppliers' => 'receiving',
+                    'allocations' => 'FIN',
+                ];
+            @endphp
             <nav aria-label="{{ $isEn ? 'Receiving sections' : 'Bagian Receiving' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
                 {{-- GM/IT Admin: ringkasan Receiving sudah ada di overview departemen Finance, jadi tab Ringkasan tidak diulang. --}}
                 @foreach ((($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1) ? [] : ['overview' => $isEn ? 'Overview' : 'Ringkasan']) + [
@@ -80,7 +89,10 @@
                     'allocations' => $isEn ? 'Allocation' : 'Alokasi',
                 ] as $key => $label)
                     <button type="button" data-receiving-tab="{{ $key }}" aria-pressed="false"
-                        class="receiving-tab px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">{{ $label }}</button>
+                        class="receiving-tab inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                        <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $receivingTabIcons[$key] ?? 'receiving', 'threeD' => true])</span>
+                        <span>{{ $label }}</span>
+                    </button>
                 @endforeach
             </nav>
         @endunless

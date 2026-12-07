@@ -1230,9 +1230,11 @@ html.dark .main-nav-dial__center:hover {
     flex-shrink: 0;
     --icon-accent: #F9B5A8;
 }
-.nav-ico svg {
+.nav-ico svg,
+.nav-ico img {
     width: 100%;
     height: 100%;
+    object-fit: contain;
 }
 .nav-ico svg [opacity] {
     fill: var(--icon-accent);
