@@ -9,12 +9,12 @@
 
     // Ikon Phosphor duotone (MIT) di public/images/nav, disisipkan inline supaya warna kedua lapisannya diatur CSS.
 
-    // Fitur = menu di sidebar + modul departemen, urut tetap; tanpa Main Navigation sendiri.
+    // Fitur = alat & modul sistem di luar laporan departemen (Reports/POMEC/Wastage/Receiving ada di area Departemen).
     $navTabs = collect($navGroups ?? [])->pluck('tabs')->flatten()->all();
-    $featureTabs = array_values(array_intersect(
-        ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'],
-        array_unique([...$navTabs, ...($moduleTabs ?? [])])
-    ));
+    $featureCandidates = $user->canViewExecutiveDashboard()
+        ? ['dashboard', 'executive', 'regional', 'whatsapp', 'online', 'topology', 'admin', 'audit', 'chatbot']
+        : ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'];
+    $featureTabs = array_values(array_intersect($featureCandidates, $navTabs));
 
     $homeDepts = $accessibleDepts ?? collect();
     $featureHints = [
@@ -58,20 +58,32 @@
         'onclick' => $tabKey === 'reports' ? "selectReportDepartment('')" : "openDeptModule('{$tabKey}')",
     ];
 
-    $deptItems = $homeDepts->map(function ($dept) use ($reports, $needsMyAction, $locale, $isEn) {
+    $deptModuleMap = [
+        'ENG' => 'pomec',
+        'FNB' => 'wastage',
+        'FIN' => 'receiving',
+    ];
+    $deptItems = $homeDepts->map(function ($dept) use ($reports, $needsMyAction, $locale, $isEn, $deptModuleMap, $allowedTabs, $featureItem, $user) {
         $deptReports = $reports->where('department_id', $dept->id);
         $reportCount = $deptReports->count().' '.($isEn ? \Illuminate\Support\Str::plural('report', $deptReports->count()) : 'laporan');
         $actionCount = $deptReports->filter($needsMyAction)->count();
         // Nama ID di data departemen berupa singkatan (FO, HK, F&B); dial selalu memakai nama lengkap.
         $fullName = $dept->name_en ?: $dept->localizedName($locale);
+        $modKey = $deptModuleMap[$dept->code] ?? null;
+        $sub = ($user->canViewExecutiveDashboard() && $modKey && in_array($modKey, $allowedTabs ?? [], true))
+            ? $featureItem($modKey)
+            : null;
+        // Saat irisan dibagi 2 (luar = departemen, dalam = sub-modul), caption departemen dibuat ringkas 1 baris agar tidak terpotong.
+        $caption = $sub && $dept->code === 'FNB' ? 'F&B' : $fullName;
 
         return [
             'key' => $dept->code,
-            'caption' => $fullName,
+            'caption' => $caption,
             'label' => $fullName,
             'hint' => $reportCount.($actionCount > 0 ? ' · '.$actionCount.' '.($isEn ? ($actionCount === 1 ? 'needs your action' : 'need your action') : 'perlu tindakan Anda') : ''),
             'badge' => $actionCount,
             'onclick' => "selectReportDepartment('".e($dept->code)."')",
+            'sub' => $sub,
         ];
     })->values()->all();
 
@@ -103,12 +115,14 @@
 
     $dials = array_values(array_filter([
         [
+            'id' => 'departments',
             'title' => $isEn ? 'Departments' : 'Departemen',
             'subtitle' => $isEn ? 'Choose a department, or open the dashboard in the center' : 'Pilih departemen, atau buka dashboard di tengah',
             'center' => $deptCenter ? $featureItem($deptCenter) : null,
             'items' => $deptItems,
         ],
         [
+            'id' => 'features',
             'title' => $isEn ? 'Features' : 'Fitur',
             'subtitle' => $isEn ? 'Tools and modules you can open' : 'Alat dan modul yang bisa Anda buka',
             'center' => $featureCenter ? $featureItem($featureCenter) : null,
@@ -118,13 +132,11 @@
 
     /**
      * Geometri irisan cincin dial (persen dari kotak dial): clip-path, posisi ikon, dan arah dorong saat hover.
+     * Mendukung radius khusus ($inner, $outer) untuk irisan terbelah dua (departemen + sub-modulnya).
      *
-     * @return array{clip: string, x: float, y: float, dx: float, dy: float}
+     * @return array{clip: string, x: float, y: float, dx: float, dy: float, angle: float}
      */
-    $dialSegment = function (int $index, int $count): array {
-        // Cincin tebal (26%–49.5%) supaya ikon besar + nama dua baris muat; tombol tengah = lingkaran 23.5%.
-        $inner = 26;
-        $outer = 49.5;
+    $dialSegment = function (int $index, int $count, float $inner = 23, float $outer = 49.5): array {
         $gap = $count > 1 ? 0.7 : 0.4;
         $span = 360 / $count;
         $start = -90 + $index * $span + $gap;
@@ -143,9 +155,9 @@
         return [
             'clip' => 'polygon('.implode(', ', $points).')',
             'x' => round(50 + ($inner + $outer) / 2 * cos($mid), 2),
-            'y' => round(49.4 + ($inner + $outer) / 2 * sin($mid), 2),
-            'dx' => round(5 * cos($mid), 2),
-            'dy' => round(5 * sin($mid), 2),
+            'y' => round(49.6 + ($inner + $outer) / 2 * sin($mid), 2),
+            'dx' => round(4 * cos($mid), 2),
+            'dy' => round(4 * sin($mid), 2),
             'angle' => round(($index + 0.5) * $span, 2),
         ];
     };
@@ -197,11 +209,18 @@
                         {{-- Subjudul = "layar" remote: berganti ke detail tombol yang disorot (main-nav.js). --}}
                         <p class="text-xs text-slate-500 truncate" data-dial-readout data-default="{{ $dial['subtitle'] }}">{{ $dial['subtitle'] }}</p>
                     </div>
-                    @if (collect($dial['items'])->sum('badge') > 0)
-                        <span class="inline-flex items-center gap-1.5 shrink-0 text-2xs font-medium text-slate-500">
-                            <span class="w-2 h-2 rounded-full bg-[#E0452A]"></span>{{ $isEn ? 'Needs your action' : 'Perlu tindakan Anda' }}
-                        </span>
-                    @endif
+                    <div class="flex items-center gap-3 shrink-0">
+                        @if (collect($dial['items'])->sum('badge') > 0)
+                            <span class="inline-flex items-center gap-1.5 text-2xs font-medium text-slate-500">
+                                <span class="w-2 h-2 rounded-full bg-[#E0452A]"></span>{{ $isEn ? 'Needs your action' : 'Perlu tindakan Anda' }}
+                            </span>
+                        @endif
+                        @if (($dial['id'] ?? '') === 'departments' && in_array('reports', $allowedTabs, true))
+                            <button type="button" onclick="openReportsMenu()" class="text-xs font-semibold text-teal hover:underline cursor-pointer">
+                                {{ $isEn ? 'All Reports' : 'Semua Laporan' }} &rarr;
+                            </button>
+                        @endif
+                    </div>
                 </div>
 
                 {{-- Dial seperti tombol arah remote: irisan cincin = shortcut, tombol tengah = dashboard. --}}
@@ -210,12 +229,17 @@
                     {{-- Penunjuk di tepi cincin: diputar GSAP ke irisan yang disorot. --}}
                     <span class="main-nav-dial__pointer" aria-hidden="true" data-dial-pointer></span>
                     @foreach ($dial['items'] as $item)
-                        @php $seg = $dialSegment($loop->index, count($dial['items'])); @endphp
+                        @php
+                            $sub = $item['sub'] ?? null;
+                            $seg = $sub
+                                ? $dialSegment($loop->index, count($dial['items']), 36.8, 49.5)
+                                : $dialSegment($loop->index, count($dial['items']));
+                        @endphp
                         <span class="main-nav-dial__wrap" style="--i: {{ $loop->index }};">
-                            <button type="button" class="main-nav-dial__seg"
+                            <button type="button" class="main-nav-dial__seg {{ $sub ? 'main-nav-dial__seg--half' : '' }}"
                                 style="clip-path: {{ $seg['clip'] }};" data-dx="{{ $seg['dx'] }}" data-dy="{{ $seg['dy'] }}" data-angle="{{ $seg['angle'] }}"
                                 onclick="{!! $item['onclick'] !!}" aria-label="{{ $fullLabel($item) }}" data-dial-label="{{ $fullLabel($item) }}">
-                                <span class="main-nav-dial__icon" style="left: {{ $seg['x'] }}%; top: {{ $seg['y'] }}%;">
+                                <span class="main-nav-dial__icon {{ $sub ? 'main-nav-dial__icon--half' : '' }}" style="left: {{ $seg['x'] }}%; top: {{ $seg['y'] }}%;">
                                     <span class="main-nav-dial__chip" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $item['key'], 'threeD' => true])</span>
                                     <span class="main-nav-dial__caption">{{ $item['caption'] }}</span>
                                     @if ($item['badge'] > 0)
@@ -224,6 +248,17 @@
                                     @endif
                                 </span>
                             </button>
+                            @if ($sub)
+                                @php $subSeg = $dialSegment($loop->index, count($dial['items']), 23, 35.7); @endphp
+                                <button type="button" class="main-nav-dial__seg main-nav-dial__seg--half main-nav-dial__seg--sub"
+                                    style="clip-path: {{ $subSeg['clip'] }};" data-dx="{{ round($subSeg['dx'] * 0.6, 2) }}" data-dy="{{ round($subSeg['dy'] * 0.6, 2) }}" data-angle="{{ $subSeg['angle'] }}"
+                                    onclick="{!! $sub['onclick'] !!}" aria-label="{{ $fullLabel($sub) }}" data-dial-label="{{ $fullLabel($sub) }}">
+                                    <span class="main-nav-dial__icon main-nav-dial__icon--half" style="left: {{ $subSeg['x'] }}%; top: {{ $subSeg['y'] }}%;">
+                                        <span class="main-nav-dial__chip" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $sub['key'], 'threeD' => true])</span>
+                                        <span class="main-nav-dial__caption">{{ $sub['caption'] }}</span>
+                                    </span>
+                                </button>
+                            @endif
                         </span>
                     @endforeach
 
