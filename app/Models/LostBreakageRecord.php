@@ -43,6 +43,11 @@ class LostBreakageRecord extends Model
         'Warning Letter',
     ];
 
+    public const INCIDENT_TYPES = [
+        'breakage' => ['label' => 'Pecah / Rusak', 'label_en' => 'Breakage'],
+        'lost' => ['label' => 'Hilang', 'label_en' => 'Lost'],
+    ];
+
     protected $fillable = [
         'lost_breakage_report_id',
         'record_code',
@@ -111,7 +116,7 @@ class LostBreakageRecord extends Model
     protected function casts(): array
     {
         return [
-            'record_date' => 'date',
+            'record_date' => 'date:Y-m-d',
             'lost_qty' => 'integer',
             'breakage_qty' => 'integer',
             'total_qty' => 'integer',

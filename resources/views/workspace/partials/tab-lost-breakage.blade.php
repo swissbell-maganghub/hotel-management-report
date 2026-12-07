@@ -18,10 +18,9 @@
 
 <div id="lost_breakage-root" class="space-y-5"
     data-categories='@json($lbCategories)'
-    data-can-modify="{{ $lbModify ? '1' : '0' }}"
-    data-input-only="{{ $lbInputOnly ? '1' : '0' }}"
-    data-read-only="{{ $lbReadOnly ? '1' : '0' }}"
-    data-can-delete="{{ $lbCanDelete ? '1' : '0' }}">
+    data-can-delete="{{ $lbCanDelete ? '1' : '0' }}"
+    data-export-excel="{{ route('lost_breakage.export.excel') }}"
+    data-export-pdf="{{ route('lost_breakage.export.pdf') }}">
 
     {{-- Lapis 1 & 2: Header, tombol Template / Import Excel / Tambah Data, status pembaruan & tab kategori --}}
     <div class="{{ $lbCard }}">
@@ -82,20 +81,20 @@
             <div id="lb-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
         </div>
 
-        {{-- Navigasi tab kategori --}}
+        {{-- Navigasi tab kategori (seragam dengan Wastage & POMEC) --}}
         <nav aria-label="{{ $isEn ? 'Lost & Breakage categories' : 'Kategori Lost & Breakage' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
             <button type="button" data-lb-category="all" aria-pressed="true"
-                class="relative px-3.5 py-3 text-xs whitespace-nowrap transition cursor-pointer font-semibold text-navy border-b-2 border-navy">
+                class="px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                 {{ $isEn ? 'Overview' : 'Ringkasan' }}
             </button>
             @foreach ($lbCategories as $catKey => $catMeta)
                 <button type="button" data-lb-category="{{ $catKey }}" aria-pressed="false"
-                    class="relative px-3.5 py-3 text-xs whitespace-nowrap transition cursor-pointer font-medium text-slate-500 hover:text-navy border-b-2 border-transparent">
+                    class="px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                     {{ $isEn ? $catMeta['label_en'] : $catMeta['label'] }}
                 </button>
             @endforeach
             <button type="button" data-lb-category="compare" aria-pressed="false"
-                class="relative px-3.5 py-3 text-xs whitespace-nowrap transition cursor-pointer font-medium text-slate-500 hover:text-navy border-b-2 border-transparent">
+                class="px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                 {{ $isEn ? 'Comparison' : 'Perbandingan' }}
             </button>
         </nav>
@@ -103,6 +102,11 @@
 
     {{-- Bar Filter & Pengaturan Grafik 3D (selaras dengan Wastage & POMEC) --}}
     <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <span>{{ $isEn ? 'Year' : 'Tahun' }}</span>
+            <select id="lb-year-filter" aria-label="{{ $isEn ? 'Filter year' : 'Filter tahun' }}"
+                class="{{ $field }} !w-auto font-semibold font-mono-num text-navy"></select>
+        </label>
         <label data-lb-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
             <select id="lb-month-filter" aria-label="{{ $isEn ? 'Filter month' : 'Filter bulan' }}"
@@ -119,6 +123,27 @@
             <select id="lb-dept-filter" aria-label="{{ $isEn ? 'Filter department' : 'Filter departemen' }}"
                 class="{{ $field }} !w-auto font-semibold text-navy"></select>
         </label>
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <span>{{ $isEn ? 'Type' : 'Jenis' }}</span>
+            <select id="lb-type-filter" aria-label="{{ $isEn ? 'Filter incident type' : 'Filter jenis kejadian' }}"
+                class="{{ $field }} !w-auto font-semibold text-navy">
+                <option value="all">{{ $isEn ? 'All types' : 'Semua jenis' }}</option>
+                <option value="breakage">{{ $isEn ? 'Breakage' : 'Pecah / Rusak' }}</option>
+                <option value="lost">{{ $isEn ? 'Lost' : 'Hilang' }}</option>
+            </select>
+        </label>
+        @if (! $lbReadOnly)
+            <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>Status</span>
+                <select id="lb-chart-status-filter" aria-label="{{ $isEn ? 'Filter chart status' : 'Filter status data grafik' }}"
+                    class="{{ $field }} !w-auto font-semibold text-navy">
+                    <option value="all">{{ $isEn ? 'All statuses' : 'Semua status' }}</option>
+                    <option value="active">{{ $isEn ? 'Active (excl. Draft/Returned)' : 'Aktif (non-Draft/Ditolak)' }}</option>
+                    <option value="hod_approved">{{ $isEn ? 'HOD Approved & Final' : 'ACC HOD & Final' }}</option>
+                    <option value="approved">{{ $isEn ? 'Final only (GM Approved)' : 'Final saja (ACC GM)' }}</option>
+                </select>
+            </label>
+        @endif
         <div data-lb-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span id="lb-view-label">{{ $isEn ? 'Chart by' : 'Grafik per' }}</span>
             <div role="group" aria-labelledby="lb-view-label" class="flex gap-1 p-1 rounded-xl bg-slate-100">
@@ -154,59 +179,34 @@
                 <p id="lb-chart-warning" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800"></p>
             </div>
         </details>
+        <details class="relative ml-auto group">
+            <summary class="list-none inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer [&::-webkit-details-marker]:hidden">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
+                Export
+                <svg class="w-3 h-3 transition group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
+            </summary>
+            <div class="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-slate-200 bg-white shadow-lg p-1 text-xs font-semibold">
+                <a id="lb-export-excel-period" href="#" class="block px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5"></a>
+                <a id="lb-export-excel-year" href="#" class="block px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5"></a>
+                <button type="button" id="lb-export-pdf-period" class="block w-full text-left px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer"></button>
+                <button type="button" id="lb-export-pdf-year" class="block w-full text-left px-3 py-2 rounded-lg text-navy hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer"></button>
+            </div>
+        </details>
     </div>
 
-    {{-- 4 Kartu Ringkasan KPI --}}
-    <div id="lb-kpis" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="{{ $lbCard }} p-5 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>{{ $isEn ? 'Total Reports' : 'Total Laporan' }}</span>
-                <span class="w-8 h-8 rounded-xl bg-navy/10 text-navy flex items-center justify-center shrink-0">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                </span>
-            </div>
-            <div id="lb-kpi-reports" class="text-2xl font-heading font-extrabold font-mono-num text-navy">0</div>
-            <div id="lb-kpi-reports-sub" class="text-[11px] text-slate-400 pt-2 border-t border-slate-100">{{ $isEn ? 'Lost & Breakage batches' : 'Batch laporan tersimpan' }}</div>
-        </div>
-
-        <div class="{{ $lbCard }} p-5 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>{{ $isEn ? 'Total Incidents' : 'Total Kejadian (Items)' }}</span>
-                <span class="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold text-xs shrink-0">INC</span>
-            </div>
-            <div id="lb-kpi-incidents" class="text-2xl font-heading font-extrabold font-mono-num text-navy">0</div>
-            <div class="text-[11px] text-slate-400 pt-2 border-t border-slate-100">{{ $isEn ? 'Recorded incident rows' : 'Jumlah baris kejadian' }}</div>
-        </div>
-
-        <div class="{{ $lbCard }} p-5 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>{{ $isEn ? 'Total Qty (Pcs)' : 'Total Qty (Pcs)' }}</span>
-                <span class="w-8 h-8 rounded-xl bg-rose-50 text-crimson-dark flex items-center justify-center font-bold text-xs shrink-0">QTY</span>
-            </div>
-            <div id="lb-kpi-qty" class="text-2xl font-heading font-extrabold font-mono-num text-navy">0</div>
-            <div class="text-[11px] text-slate-400 pt-2 border-t border-slate-100">{{ $isEn ? 'Total units damaged/lost' : 'Total unit pecah / hilang' }}</div>
-        </div>
-
-        <div class="{{ $lbCard }} p-5 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>{{ $isEn ? 'Breakage Value (IDR)' : 'Total Breakage Value (IDR)' }}</span>
-                <span class="w-8 h-8 rounded-xl bg-teal/10 text-teal flex items-center justify-center font-bold text-xs shrink-0">Rp</span>
-            </div>
-            <div id="lb-kpi-value" class="text-2xl font-heading font-extrabold font-mono-num text-teal">Rp 0</div>
-            <div class="text-[11px] text-slate-400 pt-2 border-t border-slate-100">{{ $isEn ? 'Cumulative Breakage Value' : 'Akumulasi Breakage Value' }}</div>
-        </div>
-    </div>
+    {{-- Kartu ringkasan berwarna seperti Wastage & POMEC (diisi workspace.js mengikuti tab dan periode) --}}
+    <dl id="lb-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></dl>
 
     <div id="lb-main" class="space-y-4">
         {{-- Bagian Grafik 3D (utama + 2 komposisi donat/kolom 3D tepat di atas Rincian Data) --}}
-        <div id="lb-charts-section" class="space-y-4">
+        <div class="space-y-4">
             <div class="{{ $lbCard }} p-5 space-y-4">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h3 id="lb-chart-title" class="text-sm font-heading font-bold text-navy"></h3>
                         <p id="lb-chart-note" class="text-xs text-slate-500"></p>
                     </div>
-                    <div id="lb-metric" role="group" aria-label="{{ $isEn ? 'Chart shows' : 'Grafik menampilkan' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
+                    <div role="group" aria-label="{{ $isEn ? 'Chart shows' : 'Grafik menampilkan' }}" class="flex gap-1 p-1 rounded-xl bg-slate-100">
                         @foreach (['value' => 'Breakage Value (IDR)', 'qty' => 'Qty (Pcs)'] as $key => $label)
                             <button type="button" data-lb-metric="{{ $key }}" aria-pressed="{{ $key === 'value' ? 'true' : 'false' }}" class="{{ $pill }} !py-1">{{ $label }}</button>
                         @endforeach
@@ -235,31 +235,36 @@
                     </div>
                 @endforeach
             </div>
+
+            {{-- Ringkasan Top 5 Item Lost & Breakage (diisi workspace.js mengikuti periode & metrik aktif) --}}
+            <div class="{{ $lbCard }} p-5 space-y-3">
+                <div>
+                    <h3 id="lb-top-items-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Top 5 Lost & Breakage Items' : 'Top 5 Item Lost & Breakage' }}</h3>
+                    <p id="lb-top-items-note" class="text-xs text-slate-500"></p>
+                </div>
+                <div id="lb-top-items" class="space-y-2.5"></div>
+            </div>
         </div>
 
-        {{-- Rincian Catatan Lost & Breakage (16 kolom sesuai Excel asli + Search) --}}
+        {{-- Rincian Catatan Lost & Breakage (16 kolom sesuai Excel asli) --}}
         <div class="{{ $lbCard }} overflow-hidden">
-            <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
+            <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h3 id="lb-records-title" class="text-sm font-heading font-bold text-navy">
                         {{ $isEn ? 'Lost & Breakage Item Details' : 'Rincian Data Lost & Breakage' }}
                     </h3>
                     <p class="text-xs text-slate-500">
                         {{ $isEn
-                            ? 'Detailed records aligned with Date, Department, Location, Item Code, Description, Category, Qty, Unit Cost, Breakage Value, Cause & Action.'
-                            : 'Rincian catatan sesuai kolom Excel (Date, Department, Location, Item Code, Description, Category, Qty, Unit Cost, Breakage Value, Cause & Action).' }}
+                            ? 'Same columns as the daily Lost & Breakage Excel template. Click a column header to sort.'
+                            : 'Kolom sama dengan template Excel Lost & Breakage. Klik judul kolom untuk mengurutkan.' }}
                     </p>
                 </div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <input type="search" id="lb-search-input"
-                        placeholder="{{ $isEn ? 'Search code / item / location / person…' : 'Cari kode / item / lokasi / nama…' }}"
-                        class="w-56 px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white text-navy focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal">
-                </div>
+                <div id="lb-records-item-chip" class="hidden"></div>
             </div>
             <div class="overflow-x-auto">
                 <table id="lb-records-table" class="w-full min-w-[1400px] text-left border-collapse text-xs">
                     <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
-                    <tbody id="lb-records-tbody" class="divide-y divide-slate-100"></tbody>
+                    <tbody class="divide-y divide-slate-100"></tbody>
                 </table>
             </div>
             <div id="lb-records-pagination"></div>
@@ -359,22 +364,22 @@
         <div class="overflow-x-auto">
             <table id="lb-reports-table" class="w-full min-w-[860px] text-left border-collapse text-xs">
                 <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500"></thead>
-                <tbody id="lb-reports-tbody" class="divide-y divide-slate-100"></tbody>
+                <tbody class="divide-y divide-slate-100"></tbody>
             </table>
         </div>
         <div id="lb-reports-pagination"></div>
     </section>
 </div>
 
-{{-- Dialog Tambah Data Manual sesuai 16 Kolom Excel Swiss-Belhotel --}}
+{{-- Dialog Tambah Data Manual Multi-Item sesuai 16 Kolom Excel Swiss-Belhotel --}}
 @if ($lbModify)
     <dialog id="lb-manual-panel" aria-labelledby="lb-manual-title"
-        class="m-auto w-[calc(100%-2rem)] max-w-3xl max-h-[90vh] p-0 rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl backdrop:bg-slate-900/50 open:flex flex-col overflow-hidden">
+        class="m-auto w-[calc(100%-2rem)] max-w-4xl max-h-[90vh] p-0 rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl backdrop:bg-slate-900/50 open:flex flex-col overflow-hidden">
         <form id="lb-manual-form" class="flex flex-col min-h-0">
             <div class="flex items-start justify-between gap-3 px-6 py-4 border-b border-slate-100">
                 <div>
                     <h3 id="lb-manual-title" class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Add Lost & Breakage Data' : 'Tambah Data Lost & Breakage' }}</h3>
-                    <p class="text-xs text-slate-500">{{ $isEn ? 'Aligned with the 16-column Excel sheet. Breakage Value is calculated automatically.' : 'Selaras dengan 16 kolom template Excel. Breakage Value (IDR) dihitung otomatis.' }}</p>
+                    <p class="text-xs text-slate-500">{{ $isEn ? 'Add one or multiple items in one report. Selecting a known Item Code auto-fills Category and Unit Cost.' : 'Tambah satu atau beberapa item dalam satu laporan. Memilih Item Code yang pernah tercatat otomatis mengisi Kategori dan Unit Cost.' }}</p>
                 </div>
                 <button type="button" data-lb-manual-close aria-label="{{ $isEn ? 'Close' : 'Tutup' }}" class="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition cursor-pointer">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -384,7 +389,7 @@
                 <p id="lb-manual-fix-note" class="hidden rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"></p>
                 <input type="hidden" name="replace_report_id" value="">
 
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                     <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
                         <span>Date</span>
                         <input type="date" name="record_date" required max="{{ now()->timezone('Asia/Makassar')->format('Y-m-d') }}" value="{{ now()->timezone('Asia/Makassar')->format('Y-m-d') }}" class="{{ $field }} font-normal font-mono-num">
@@ -397,56 +402,9 @@
                         <span>Location</span>
                         <input type="text" name="location" required maxlength="100" placeholder="Swiss Cafe / Banquet / Room" class="{{ $field }} font-normal">
                     </label>
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Category</span>
-                        <select name="category" required class="{{ $field }} font-normal">
-                            @foreach ($lbCategories as $catKey => $catMeta)
-                                <option value="{{ $catKey }}">{{ $isEn ? $catMeta['label_en'] : $catMeta['label'] }}</option>
-                            @endforeach
-                        </select>
-                    </label>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Item Code</span>
-                        <input type="text" name="item_code" maxlength="40" placeholder="WG-0001 / RG-0001" class="{{ $field }} font-normal font-mono-num">
-                    </label>
-                    <label class="block sm:col-span-2 text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Item Description</span>
-                        <input type="text" name="item_name" required maxlength="120" placeholder="Water Goblet / Dinner Plate" class="{{ $field }} font-normal">
-                    </label>
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>{{ $isEn ? 'Record ID (optional)' : 'ID Laporan (opsional)' }}</span>
-                        <input type="text" name="record_code" maxlength="50" pattern="[A-Za-z0-9._-]+" placeholder="LB-YYYYMMDD-001" class="{{ $field }} font-normal font-mono-num">
-                    </label>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Qty (Pcs)</span>
-                        <input type="number" name="qty" required min="1" step="1" value="1" inputmode="numeric" data-lb-calc class="{{ $field }} font-normal font-mono-num">
-                    </label>
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Unit Cost (IDR)</span>
-                        <input type="number" name="unit_price" min="0" step="1" value="0" inputmode="decimal" data-lb-calc class="{{ $field }} font-normal font-mono-num">
-                    </label>
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>Cause</span>
-                        <input type="text" name="cause" list="lb-cause-list" maxlength="255" placeholder="Staff Handling / Guest Damage" class="{{ $field }} font-normal">
-                    </label>
-                </div>
-
-                <div class="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5 text-xs">
-                    <span class="text-slate-500">Qty: <strong id="lb-manual-total-qty" class="font-mono-num text-navy">1 pcs</strong></span>
-                    <span class="text-slate-500">Breakage Value (IDR): <strong id="lb-manual-total-val" class="font-mono-num text-teal">Rp 0</strong></span>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
-                    <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                        <span>L &amp; B By</span>
-                        <input type="text" name="lb_by" maxlength="100" placeholder="Nama / Trainee" class="{{ $field }} font-normal">
-                    </label>
                     <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
                         <span>Reported By</span>
                         <input type="text" name="reported_by" maxlength="100" placeholder="Pelapor" class="{{ $field }} font-normal">
@@ -461,10 +419,23 @@
                     </label>
                 </div>
 
-                <label class="block text-xs font-semibold text-slate-700 space-y-1.5">
-                    <span>Remarks</span>
-                    <input type="text" name="remarks" maxlength="1000" placeholder="mis. Terjatuh pada saat clear up / Ditemukan chips saat monthly inventory" class="{{ $field }} font-normal">
-                </label>
+                <div class="space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-navy">{{ $isEn ? 'Lost & Breakage Items' : 'Daftar Item Kejadian' }}</span>
+                        <button type="button" id="lb-manual-add-row"
+                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-teal/30 bg-teal/5 hover:bg-teal/10 text-teal text-xs font-semibold transition cursor-pointer">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v14M5 12h14"/></svg>
+                            <span>{{ $isEn ? 'Add Item Row' : 'Tambah Baris Item' }}</span>
+                        </button>
+                    </div>
+                    <div id="lb-manual-items" class="space-y-3"></div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-2.5 text-xs">
+                    <span class="text-slate-500">{{ $isEn ? 'Items' : 'Baris' }}: <strong id="lb-manual-total-rows" class="font-mono-num text-navy">1</strong></span>
+                    <span class="text-slate-500">Qty: <strong id="lb-manual-total-qty" class="font-mono-num text-navy">1 pcs</strong></span>
+                    <span class="text-slate-500">Breakage Value (IDR): <strong id="lb-manual-total-val" class="font-mono-num text-teal">Rp 0</strong></span>
+                </div>
 
                 <datalist id="lb-dept-list">
                     @foreach ($lbDepartments as $d)
@@ -481,6 +452,8 @@
                         <option value="{{ $a }}">
                     @endforeach
                 </datalist>
+                <datalist id="lb-item-code-list"></datalist>
+                <datalist id="lb-item-name-list"></datalist>
 
                 <p id="lb-manual-error" role="alert" class="hidden rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"></p>
             </div>
@@ -536,7 +509,7 @@
             <div id="lb-hash-banner" role="status" class="hidden"></div>
 
             <div id="lb-preview-area" class="hidden max-h-64 overflow-auto border border-slate-200 rounded-xl">
-                <table class="w-full min-w-[740px] text-left border-collapse text-xs" id="lb-preview-table">
+                <table class="w-full min-w-[740px] text-left border-collapse text-xs">
                     <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
                         <tr>
                             <th class="py-2.5 px-3">Date</th>
@@ -792,9 +765,6 @@
                     const data = await res.json();
                     if (!res.ok) {
                         showBanner(data.message || (isEn ? 'Failed to save report.' : 'Gagal menyimpan laporan.'), 'error');
-                        if (draftBtn) draftBtn.disabled = false;
-                        if (commitBtn) commitBtn.disabled = false;
-                        activeBtn.textContent = originalLabel;
                         return;
                     }
 
@@ -802,6 +772,7 @@
                     window.applyLostBreakageCommit?.(data);
                 } catch {
                     showBanner(isEn ? 'Failed to reach server.' : 'Gagal menghubungi server.', 'error');
+                } finally {
                     if (draftBtn) draftBtn.disabled = false;
                     if (commitBtn) commitBtn.disabled = false;
                     activeBtn.textContent = originalLabel;
@@ -813,3 +784,108 @@
         })();
     </script>
 @endif
+
+{{-- [LOST-BREAKAGE] Modal Preview PDF Rincian & Baris Lost & Breakage sebelum Download --}}
+<div id="lb-pdf-preview-modal" data-preview-url="{{ route('lost_breakage.export.pdf', ['mode' => 'preview']) }}" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs hidden flex items-center justify-center p-4" onclick="if (event.target === this && window.closeLostBreakagePdfPreview) window.closeLostBreakagePdfPreview();">
+    <div class="bg-white rounded-2xl max-w-5xl w-full h-[88vh] border border-slate-200 shadow-xl overflow-hidden flex flex-col">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
+            <div class="min-w-0">
+                <h3 id="lb-pdf-preview-title"
+                    data-prefix="{{ $isEn ? 'Lost & Breakage PDF Preview — ' : 'Preview PDF Lost & Breakage — ' }}"
+                    class="font-heading font-extrabold text-navy text-sm truncate">
+                    {{ $isEn ? 'Lost & Breakage PDF Preview' : 'Preview PDF Lost & Breakage' }}
+                </h3>
+                <p class="text-xs text-slate-500">
+                    {{ $isEn ? 'Review the generated PDF layout before downloading.' : 'Periksa hasil tampilan PDF terlebih dahulu sebelum mengunduh.' }}
+                </p>
+            </div>
+            <button type="button" onclick="window.closeLostBreakagePdfPreview && window.closeLostBreakagePdfPreview()" class="text-slate-400 hover:text-navy text-xl leading-none px-1.5 py-0.5 rounded-lg hover:bg-slate-100 transition cursor-pointer" aria-label="{{ $isEn ? 'Close Preview' : 'Tutup Preview' }}">&times;</button>
+        </div>
+
+        <div class="relative flex-1 bg-slate-50 overflow-hidden">
+            <div id="lb-pdf-preview-loading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-500 bg-slate-50 z-10">
+                <span class="font-semibold text-navy">{{ $isEn ? 'Loading PDF preview...' : 'Memuat pratinjau PDF...' }}</span>
+            </div>
+            <iframe id="lb-pdf-preview-frame" title="Preview PDF Lost & Breakage" class="w-full h-full border-0"></iframe>
+        </div>
+
+        <div class="px-5 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <a href="{{ route('lost_breakage.export.pdf', ['mode' => 'preview']) }}"
+                id="lb-pdf-preview-newtab-btn"
+                target="_blank" rel="noopener"
+                class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition">
+                <span>{{ $isEn ? 'Open in New Tab' : 'Buka di Tab Baru' }}</span>
+            </a>
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="window.closeLostBreakagePdfPreview && window.closeLostBreakagePdfPreview()"
+                    class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 transition cursor-pointer">
+                    {{ $isEn ? 'Close' : 'Tutup' }}
+                </button>
+                <a href="{{ route('lost_breakage.export.pdf') }}"
+                    id="lb-confirm-download-pdf-btn"
+                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-crimson hover:bg-crimson-dark text-white text-xs font-semibold transition cursor-pointer">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                    <span id="lb-confirm-download-pdf-label">Download PDF</span>
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const modal = document.getElementById('lb-pdf-preview-modal');
+        const frame = document.getElementById('lb-pdf-preview-frame');
+        const loading = document.getElementById('lb-pdf-preview-loading');
+        const titleEl = document.getElementById('lb-pdf-preview-title');
+        const newTabBtn = document.getElementById('lb-pdf-preview-newtab-btn');
+        const downloadBtn = document.getElementById('lb-confirm-download-pdf-btn');
+        const downloadLabelEl = document.getElementById('lb-confirm-download-pdf-label');
+        const defaultTitle = titleEl?.textContent?.trim() || '';
+        const defaultDownloadUrl = downloadBtn?.getAttribute('href') || '';
+
+        frame?.addEventListener('load', function () {
+            const src = frame.getAttribute('src');
+            if (src && src !== 'about:blank') {
+                loading?.classList.add('hidden');
+            }
+        });
+
+        window.openLostBreakagePdfPreview = function (url, downloadUrl, label) {
+            if (!modal || !frame) return;
+            const previewUrl = url || modal.getAttribute('data-preview-url');
+            if (!previewUrl) return;
+            if (newTabBtn) {
+                newTabBtn.setAttribute('href', previewUrl);
+            }
+            if (downloadBtn) {
+                downloadBtn.setAttribute('href', downloadUrl || defaultDownloadUrl);
+            }
+            if (titleEl) {
+                titleEl.textContent = (label && titleEl.dataset.prefix)
+                    ? `${titleEl.dataset.prefix}${label}`
+                    : defaultTitle;
+            }
+            if (downloadLabelEl) {
+                downloadLabelEl.textContent = label ? `Download PDF (${label})` : 'Download PDF';
+            }
+            const sep = previewUrl.includes('?') ? '&' : '?';
+            loading?.classList.remove('hidden');
+            frame.setAttribute('src', `${previewUrl}${sep}_t=${Date.now()}`);
+            modal.classList.remove('hidden');
+        };
+
+        window.closeLostBreakagePdfPreview = function () {
+            if (!modal) return;
+            loading?.classList.add('hidden');
+            frame?.removeAttribute('src');
+            modal.classList.add('hidden');
+        };
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+                window.closeLostBreakagePdfPreview();
+            }
+        });
+    })();
+</script>

@@ -61,6 +61,9 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/lost-breakage/commit', [LostBreakageReportController::class, 'commit'])->name('lost_breakage.commit');
     Route::post('/lost-breakage/daily', [LostBreakageReportController::class, 'storeDaily'])->name('lost_breakage.daily');
     Route::get('/lost-breakage/template', [LostBreakageReportController::class, 'template'])->name('lost_breakage.template');
+    Route::get('/lost-breakage/export/excel', [LostBreakageReportController::class, 'exportExcel'])->name('lost_breakage.export.excel');
+    Route::get('/lost-breakage/export/pdf', [LostBreakageReportController::class, 'exportPdf'])->name('lost_breakage.export.pdf');
+    Route::get('/lost-breakage/records/{record}/pdf', [LostBreakageReportController::class, 'exportRecordPdf'])->name('lost_breakage.records.pdf');
     Route::delete('/lost-breakage/{report}', [LostBreakageReportController::class, 'destroy'])->name('lost_breakage.destroy');
     // [LOST-BREAKAGE] END
 

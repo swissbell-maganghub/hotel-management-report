@@ -273,7 +273,7 @@ class WorkspaceController extends Controller
         $canDeleteLostBreakage = $user->canDeleteLostBreakage();
 
         $lostBreakageReports = $canLostBreakage
-            ? LostBreakageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,report_code', 'records'])
+            ? LostBreakageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,lost_breakage_report_id,report_code', 'records'])
                 ->when($lostBreakageReadOnly, fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED))
                 ->latest('period_month')
                 ->latest('id')

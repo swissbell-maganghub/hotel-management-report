@@ -39,6 +39,7 @@ class LostBreakageReportTest extends TestCase
             $res->assertSee('Lost &amp; Breakage', false);
             $res->assertSee('id="tab-panel-lost_breakage" class="workspace-panel "', false);
             $res->assertSee('id="lost_breakage-root"', false);
+            $res->assertSee('id="lb-year-filter"', false);
             $res->assertSee('id="lb-chart-trend"', false);
             $res->assertSee('id="lb-share-category-chart"', false);
             $res->assertSee('id="lb-share-dept-chart"', false);
@@ -50,14 +51,26 @@ class LostBreakageReportTest extends TestCase
             $res->assertSee('id="lb-cmp-chart"', false);
             $res->assertSee('id="lb-cmp-monthly"', false);
             $res->assertSee('id="lb-cmp-daily"', false);
+            $res->assertSee('id="lb-export-excel-period"', false);
+            $res->assertSee('id="lb-export-excel-year"', false);
+            $res->assertSee('id="lb-export-pdf-period"', false);
+            $res->assertSee('id="lb-export-pdf-year"', false);
+            $res->assertSee('id="lb-top-items"', false);
+            $res->assertSee('id="lb-type-filter"', false);
+            $res->assertSee('id="lb-pdf-preview-modal"', false);
+            $res->assertDontSee('id="lb-search-input"', false);
+            $res->assertDontSee('id="lb-export-pdf-btn"', false);
             $res->assertSee('id="report-kpi-row" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 hidden"', false);
 
             if ($user->canModifyLostBreakage()) {
+                $res->assertSee('id="lb-chart-status-filter"', false);
                 $res->assertSee('id="lb-upload-toggle"', false);
                 $res->assertSee('id="lb-manual-toggle"', false);
                 $res->assertSee('id="lb-manual-panel"', false);
+                $res->assertSee('id="lb-manual-add-row"', false);
                 $res->assertSee('id="lb-import-modal"', false);
             } else {
+                $res->assertDontSee('id="lb-chart-status-filter"', false);
                 $res->assertDontSee('id="lb-upload-toggle"', false);
                 $res->assertDontSee('id="lb-manual-toggle"', false);
             }
@@ -352,6 +365,269 @@ class LostBreakageReportTest extends TestCase
             $this->actingAs($staffFnb)->deleteJson("/lost-breakage/{$newBatchId}")->assertForbidden();
             $this->actingAs($admin)->deleteJson("/lost-breakage/{$newBatchId}")->assertOk();
             $this->assertDatabaseMissing('lost_breakage_reports', ['id' => $newBatchId]);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_can_export_filtered_and_single_record_lost_and_breakage_pdf_with_rbac(): void
+    {
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+            $hodFnb = User::where('email', 'hod.fnb@swissbel.local')->firstOrFail();
+            $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+            $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+
+            $created = $this->actingAs($staffFnb)->postJson('/lost-breakage/daily', [
+                'record_date' => '2026-10-05',
+                'department_name' => 'Banquet',
+                'location' => 'Samalona Ballroom',
+                'item_code' => 'WG-0001',
+                'item_name' => 'Water Goblet',
+                'category' => 'glassware',
+                'qty' => 2,
+                'unit_price' => 7040,
+                'cause' => 'Guest Damage',
+                'lb_by' => 'Intan Casual',
+                'reported_by' => 'Enal',
+                'verified_by' => 'Supervisor',
+                'action' => 'Monitor',
+                'remarks' => 'Pecah saat banquet',
+                'intent' => 'submit',
+            ])->assertCreated();
+
+            $recordId = (int) $created->json('records.0.id');
+            $deptReportId = (int) $created->json('report.id');
+
+            // 1. Staff F&B dapat preview & unduh PDF terfilter maupun per baris
+            $previewRes = $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/pdf?period=2026-10&category=glassware&department=Banquet&mode=preview')
+                ->assertOk();
+            $this->assertStringContainsString('application/pdf', (string) $previewRes->headers->get('Content-Type'));
+            $this->assertStringStartsWith('%PDF-', $previewRes->getContent());
+
+            $downloadRes = $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/pdf?period=2026-10&category=glassware&department=Banquet')
+                ->assertOk();
+            $this->assertStringContainsString('lost_breakage_report_2026-10.pdf', (string) $downloadRes->headers->get('Content-Disposition'));
+            $this->assertStringStartsWith('%PDF-', $downloadRes->getContent());
+
+            $yearRes = $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/pdf?period=2026')
+                ->assertOk();
+            $this->assertStringContainsString('lost_breakage_report_2026.pdf', (string) $yearRes->headers->get('Content-Disposition'));
+            $this->assertStringStartsWith('%PDF-', $yearRes->getContent());
+
+            $this->actingAs($staffFnb)->get('/lost-breakage/export/pdf?period=invalid')->assertStatus(422);
+
+            $singleRes = $this->actingAs($staffFnb)->get("/lost-breakage/records/{$recordId}/pdf")->assertOk();
+            $this->assertStringContainsString('application/pdf', (string) $singleRes->headers->get('Content-Type'));
+            $this->assertStringStartsWith('%PDF-', $singleRes->getContent());
+
+            // 2. Staff FO (non-F&B) ditolak
+            $this->actingAs($staffFo)->get('/lost-breakage/export/pdf')->assertForbidden();
+            $this->actingAs($staffFo)->get("/lost-breakage/records/{$recordId}/pdf")->assertForbidden();
+
+            // 3. GM tidak dapat unduh baris yang belum Final
+            $this->actingAs($gm)->get("/lost-breakage/records/{$recordId}/pdf")->assertForbidden();
+
+            // 4. Setelah disetujui HOD & GM -> GM dapat mengekspor PDF
+            $this->actingAs($hodFnb)->postJson("/reports/{$deptReportId}/review", ['decision' => 'reviewed'])->assertOk();
+            $this->actingAs($gm)->postJson("/reports/{$deptReportId}/approve", ['decision' => 'approved'])->assertOk();
+
+            $this->actingAs($gm)->get('/lost-breakage/export/pdf?period=2026-10')->assertOk();
+            $this->actingAs($gm)->get("/lost-breakage/records/{$recordId}/pdf")->assertOk();
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_bugfixes_for_currency_parsing_date_serialization_manual_fingerprint_and_cross_month_title(): void
+    {
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+
+            // 1. Parsing format mata uang IDR/EN + rentang tanggal lintas bulan pada judul laporan
+            $csvLines = [
+                'Date,Department,Location,Item Code,Item Description,Category,Qty,Unit Cost (IDR),Breakage Value (IDR),Cause,L & B By,Reported By,Verified By,Action,Remarks,Month',
+                '2026-09-28,F&B,Swiss Cafe,WG-1001,Water Goblet,Glassware,2,"Rp 9.600","Rp 19.200",Guest Damage,Budi,Sari,Supervisor,Monitor,Terjatuh,Sep-2026',
+                '2026-10-02,Banquet,Ballroom,CH-1002,Chafing Dish,Kitchen Equipment,1,"Rp 1.500.000","Rp 1.500.000",Equipment Failure,Andi,Rina,Supervisor,Replace / Order,Penyok,Oct-2026',
+                '2026-10-03,Kitchen,Main Kitchen,PT-1003,Induction Pot,Kitchen Equipment,1,"1,250,000","1,250,000",Staff Handling,Dina,Eka,Supervisor,Staff Briefing,Retak,Oct-2026',
+                '2026-10-04,F&B,Lobby Lounge,CP-1004,Espresso Cup,Chinaware,2,"Rp 12.500,50","Rp 25.001,00",Cleaning/Washing Process,Lia,Rudi,Supervisor,Monitor,Sumbing,Oct-2026',
+            ];
+            $path = tempnam(sys_get_temp_dir(), 'lb_bugfix_') . '.csv';
+            file_put_contents($path, implode("\r\n", $csvLines));
+            $file = new UploadedFile($path, 'lb_currency_cross_month.csv', 'text/csv', null, true);
+
+            $prev = $this->actingAs($staffFnb)->postJson('/lost-breakage/preview', ['excel_file' => $file])->assertOk();
+            $this->assertSame(4, $prev->json('preview.valid_count'));
+            $this->assertEquals(9600.0, (float) $prev->json('preview.rows.0.unit_price'));
+            $this->assertEquals(1500000.0, (float) $prev->json('preview.rows.1.unit_price'));
+            $this->assertEquals(1250000.0, (float) $prev->json('preview.rows.2.unit_price'));
+            $this->assertEquals(12500.5, (float) $prev->json('preview.rows.3.unit_price'));
+            $this->assertEquals(2794201.0, (float) $prev->json('preview.total_value'));
+
+            $commit = $this->actingAs($staffFnb)->postJson('/lost-breakage/commit', [
+                'preview_token' => $prev->json('preview_token'),
+                'intent' => 'submit',
+            ])->assertCreated();
+            $this->assertStringContainsString('28 Sep 2026–4 Okt 2026', (string) $commit->json('report.title'));
+            $this->assertSame('2026-09-28', $commit->json('records.0.record_date'));
+
+            // 2. Input manual menyerialkan tanggal persis YYYY-MM-DD, eager-load department_report_id, & anti-duplikat fingerprint saat impor Excel
+            $manual = $this->actingAs($staffFnb)->postJson('/lost-breakage/daily', [
+                'record_date' => '2026-10-15',
+                'department_name' => 'Banquet',
+                'location' => 'Samalona Ballroom',
+                'item_code' => 'WN-0009',
+                'item_name' => 'Wine Glass',
+                'category' => 'glassware',
+                'qty' => 2,
+                'unit_price' => 15000,
+                'cause' => 'Guest Damage',
+                'lb_by' => 'Hasan',
+                'reported_by' => 'Tono',
+                'verified_by' => 'Supervisor',
+                'action' => 'Monitor',
+                'remarks' => 'Pecah saat gala dinner',
+                'intent' => 'submit',
+            ])->assertCreated();
+
+            $this->assertSame('2026-10-15', $manual->json('records.0.record_date'));
+            $this->assertNotEmpty($manual->json('records.0.row_fingerprint'));
+            $this->assertNotNull($manual->json('lost_breakage.department_report_id'));
+
+            $dupManualCsv = [
+                'Date,Department,Location,Item Code,Item Description,Category,Qty,Unit Cost (IDR),Breakage Value (IDR),Cause,L & B By,Reported By,Verified By,Action,Remarks,Month',
+                '2026-10-15,Banquet,Samalona Ballroom,WN-0009,Wine Glass,Glassware,2,15000,30000,Guest Damage,Hasan,Tono,Supervisor,Monitor,Pecah saat gala dinner,Oct-2026',
+                '2026-10-16,F&B,Swiss Cafe,RG-0009,Rock Glass,Glassware,1,12000,12000,Staff Handling,Dina,Rudi,Supervisor,Monitor,Pecah saat clear up,Oct-2026',
+            ];
+            $pathDup = tempnam(sys_get_temp_dir(), 'lb_dup_manual_') . '.csv';
+            file_put_contents($pathDup, implode("\r\n", $dupManualCsv));
+            $fileDup = new UploadedFile($pathDup, 'lb_dup_manual.csv', 'text/csv', null, true);
+
+            $dupPrev = $this->actingAs($staffFnb)->postJson('/lost-breakage/preview', ['excel_file' => $fileDup])->assertOk();
+            $this->assertSame(1, $dupPrev->json('preview.existing_count'));
+            $this->assertSame(1, $dupPrev->json('preview.valid_count'));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_excel_export_multi_item_manual_entry_lost_vs_breakage_status_filter_and_dynamic_pdf_signatures(): void
+    {
+        Carbon::setTestNow('2026-12-01 10:00:00');
+        try {
+            $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
+            $hodFnb = User::where('email', 'hod.fnb@swissbel.local')->firstOrFail();
+            $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+            $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+
+            // 1. Input manual multi-item (1 Pecah + 1 Hilang dalam satu batch/laporan)
+            $multi = $this->actingAs($staffFnb)->postJson('/lost-breakage/daily', [
+                'record_date' => '2026-10-20',
+                'department_name' => 'Banquet',
+                'location' => 'Samalona Ballroom',
+                'reported_by' => 'Enal',
+                'verified_by' => 'Supervisor',
+                'action' => 'Monitor',
+                'intent' => 'submit',
+                'items' => [
+                    [
+                        'item_code' => 'WG-0001',
+                        'item_name' => 'Water Goblet',
+                        'category' => 'glassware',
+                        'incident_type' => 'breakage',
+                        'qty' => 3,
+                        'unit_price' => 10000,
+                        'cause' => 'Guest Damage',
+                        'lb_by' => 'Tamu',
+                        'remarks' => 'Pecah di meja VIP',
+                    ],
+                    [
+                        'item_code' => 'SV-0010',
+                        'item_name' => 'Dinner Spoon',
+                        'category' => 'silverware',
+                        'incident_type' => 'lost',
+                        'qty' => 2,
+                        'unit_price' => 15000,
+                        'cause' => 'Unknown',
+                        'lb_by' => 'Tidak diketahui',
+                        'remarks' => 'Hilang saat clear up banquet',
+                    ],
+                ],
+            ])->assertCreated();
+
+            $this->assertCount(2, $multi->json('records'));
+            $this->assertSame(2, (int) $multi->json('lost_breakage.total_lost_qty'));
+            $this->assertSame(3, (int) $multi->json('lost_breakage.total_breakage_qty'));
+            $this->assertSame(5, (int) $multi->json('lost_breakage.total_qty'));
+            $this->assertEquals(60000.0, (float) $multi->json('lost_breakage.total_value'));
+
+            $deptReportId = (int) $multi->json('report.id');
+            $lostRecordId = (int) collect($multi->json('records'))->firstWhere('item_code', 'SV-0010')['id'];
+
+            // 2. Ekspor Excel (.xlsx) bulanan, tahunan, filter status & jenis, serta RBAC
+            $excelMonth = $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/excel?period=2026-10&incident_type=lost&status_scope=active')
+                ->assertOk();
+            $this->assertStringContainsString(
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                (string) $excelMonth->headers->get('Content-Type')
+            );
+            $this->assertStringContainsString('lost_breakage_report_2026-10.xlsx', (string) $excelMonth->headers->get('Content-Disposition'));
+            $this->assertStringStartsWith('PK', $excelMonth->streamedContent());
+
+            $excelYear = $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/excel?period=2026')
+                ->assertOk();
+            $this->assertStringContainsString('lost_breakage_report_2026.xlsx', (string) $excelYear->headers->get('Content-Disposition'));
+
+            $this->actingAs($staffFnb)->get('/lost-breakage/export/excel?period=invalid')->assertStatus(422);
+            $this->actingAs($staffFo)->get('/lost-breakage/export/excel?period=2026-10')->assertForbidden();
+
+            // 3. Filter status_scope & incident_type di PDF + tanda tangan dinamis setelah ACC HOD & GM
+            $this->actingAs($staffFnb)
+                ->get('/lost-breakage/export/pdf?period=2026-10&status_scope=approved&incident_type=lost&mode=preview')
+                ->assertOk();
+
+            $this->actingAs($hodFnb)->postJson("/reports/{$deptReportId}/review", ['decision' => 'reviewed'])->assertOk();
+            $this->actingAs($gm)->postJson("/reports/{$deptReportId}/approve", ['decision' => 'approved'])->assertOk();
+
+            $gmExcel = $this->actingAs($gm)->get('/lost-breakage/export/excel?period=2026-10')->assertOk();
+            $this->assertStringStartsWith('PK', $gmExcel->streamedContent());
+
+            $gmPdf = $this->actingAs($gm)->get("/lost-breakage/records/{$lostRecordId}/pdf?mode=preview")->assertOk();
+            $this->assertStringStartsWith('%PDF-', $gmPdf->getContent());
+
+            // Pastikan view Blade PDF memuat nama dinamis penyusun, HOD, dan GM setelah Final
+            $record = LostBreakageRecord::with(['report.importer', 'report.reviewer', 'report.approver'])->findOrFail($lostRecordId);
+            $renderedHtml = view('exports.lost-breakage-pdf', [
+                'isSingleRecord' => true,
+                'recordCode' => $record->record_code,
+                'dateLabel' => '20 Oktober 2026',
+                'period' => '2026-10',
+                'periodLabel' => '20 Oktober 2026',
+                'filterLabel' => '',
+                'records' => collect([$record]),
+                'totalLostQty' => (int) $record->lost_qty,
+                'totalBreakageQty' => (int) $record->breakage_qty,
+                'totalQty' => (int) $record->total_qty,
+                'totalValue' => (float) $record->total_value,
+                'signatures' => [
+                    'prepared' => ['name' => $record->report->importer->name, 'date' => '01 Dec 2026'],
+                    'verified' => ['name' => $record->report->reviewer->name, 'date' => '01 Dec 2026'],
+                    'approved' => ['name' => $record->report->approver->name, 'date' => '01 Dec 2026'],
+                ],
+                'generatedBy' => $gm,
+            ])->render();
+
+            $this->assertStringContainsString($staffFnb->name, $renderedHtml);
+            $this->assertStringContainsString($hodFnb->name, $renderedHtml);
+            $this->assertStringContainsString($gm->name, $renderedHtml);
+            $this->assertStringContainsString('Hilang', $renderedHtml);
         } finally {
             Carbon::setTestNow();
         }
