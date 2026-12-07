@@ -16,6 +16,7 @@
         'reports' => 'files',
         'pomec' => 'lightning',
         'wastage' => 'trash',
+        'lost_breakage' => 'warning-circle',
         'receiving' => 'truck',
         'regional' => 'buildings',
         'whatsapp' => 'chats-circle',

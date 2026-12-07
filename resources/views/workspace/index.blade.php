@@ -34,6 +34,7 @@
         'chatbot' => $isEn ? 'AI Chatbot' : 'Chatbot AI',
         'wastage' => 'Wastage Report', // [WASTAGE-REPORT] Menu Wastage Report (English)
         'receiving' => 'Receiving Analysis', // [RECEIVING-ANALYSIS] Modul Finance
+        'lost_breakage' => 'Lost & Breakage', // [LOST-BREAKAGE] Submenu F&B Lost & Breakage
     ];
     // Staf & HOD satu departemen: menu laporan memakai nama departemennya (sidebar dan judul topbar).
     if (($user->isStaff() || $user->isHod()) && ($accessibleDepts ?? collect())->count() === 1) {
@@ -75,6 +76,11 @@
         'canReviewReceiving' => $canReviewReceiving ?? false,
         'canApproveReceiving' => $canApproveReceiving ?? false,
         'receivingInputOnly' => $receivingInputOnly ?? false,
+        'lostBreakageReports' => $lostBreakageReports ?? [], // [LOST-BREAKAGE]
+        'lostBreakageRecords' => $lostBreakageRecords ?? [], // [LOST-BREAKAGE]
+        'canModifyLostBreakage' => $canModifyLostBreakage ?? false, // [LOST-BREAKAGE]
+        'canReviewLostBreakage' => $canReviewLostBreakage ?? false, // [LOST-BREAKAGE]
+        'canDeleteLostBreakage' => $canDeleteLostBreakage ?? false, // [LOST-BREAKAGE]
         'managedUsers' => $managedUsers,
         'auditLogs' => $auditLogs,
         'backupFiles' => $backupFiles ?? [],
@@ -118,7 +124,7 @@
                     // Staf/HOD satu departemen: menu datar; ENG/FNB melapor lewat modulnya, jadi tanpa menu Laporan.
                     $deptModules = collect([
                         'ENG' => [['tab' => 'pomec', 'label' => 'POMEC Control']],
-                        'FNB' => [['tab' => 'wastage', 'label' => 'Wastage Report']],
+                        'FNB' => [['tab' => 'wastage', 'label' => 'Wastage Report'], ['tab' => 'lost_breakage', 'label' => 'Lost & Breakage']],
                         'FIN' => [['tab' => 'receiving', 'label' => 'Receiving Analysis']],
                     ])->map(fn ($items) => array_values(array_filter(
                         $items,
@@ -626,6 +632,13 @@
             @if (in_array('online', $allowedTabs, true))
                 <section id="tab-panel-online" class="workspace-panel {{ $activeTab === 'online' ? '' : 'hidden' }}">
                     @include('workspace.partials.tab-online')
+                </section>
+            @endif
+
+            {{-- [LOST-BREAKAGE] Tab Panel Lost & Breakage --}}
+            @if ($canLostBreakage ?? false)
+                <section id="tab-panel-lost_breakage" class="workspace-panel {{ $activeTab === 'lost_breakage' ? '' : 'hidden' }}">
+                    @include('workspace.partials.tab-lost-breakage')
                 </section>
             @endif
         </main>

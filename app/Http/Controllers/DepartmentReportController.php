@@ -13,6 +13,7 @@ use App\Models\ReportTemplate;
 use App\Models\User;
 use App\Services\DepartmentReportExportService;
 use App\Services\DepartmentReportService;
+use App\Services\LostBreakageExcelService; // [LOST-BREAKAGE]
 use App\Services\PomecExcelService;
 use App\Services\WastageExcelService;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -116,6 +117,12 @@ class DepartmentReportController extends Controller
             return response()->json(['message' => session('locale', 'id') === 'en'
                 ? 'This report comes from the POMEC Excel file. Use Re-upload instead.'
                 : 'Isi laporan ini berasal dari file Excel POMEC. Gunakan Unggah Ulang.'], 422);
+        }
+
+        if ($report->lost_breakage_report_id) {
+            return response()->json(['message' => session('locale', 'id') === 'en'
+                ? 'This report comes from the Lost & Breakage module. Edit it from the Lost & Breakage page.'
+                : 'Isi laporan ini berasal dari modul Lost & Breakage. Gunakan Perbaiki Data atau Unggah Ulang di halaman Lost & Breakage.'], 422);
         }
 
         $report->loadMissing('template');
@@ -294,11 +301,26 @@ class DepartmentReportController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, DepartmentReport $report, PomecExcelService $pomec, WastageExcelService $wastage): JsonResponse
-    {
+    public function destroy(
+        Request $request,
+        DepartmentReport $report,
+        PomecExcelService $pomec,
+        WastageExcelService $wastage,
+        LostBreakageExcelService $lostBreakage
+    ): JsonResponse {
         $this->authorize('delete', $report);
 
         $code = $report->report_code;
+        // Draft Lost & Breakage: batch dan barisnya ikut dihapus bersama laporannya.
+        if ($report->lostBreakageReport) {
+            $lbId = $report->lost_breakage_report_id;
+            $lostBreakage->deleteReport($report->lostBreakageReport, $request->user());
+
+            return response()->json([
+                'message' => session('locale', 'id') === 'en' ? "Draft {$code} deleted." : "Draft {$code} berhasil dihapus.",
+                'lost_breakage_report_id' => $lbId,
+            ]);
+        }
         // Draft Wastage: batch dan barisnya ikut dihapus bersama laporannya.
         if ($report->wastageReport) {
             $wastageId = $report->wastage_report_id;
