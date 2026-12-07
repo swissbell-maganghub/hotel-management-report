@@ -1,8 +1,73 @@
-import Chart from 'chart.js/auto';
+import {
+    ArcElement,
+    BarController,
+    BarElement,
+    CategoryScale,
+    Chart,
+    Colors,
+    DoughnutController,
+    Filler,
+    Legend,
+    LineController,
+    LineElement,
+    LinearScale,
+    PointElement,
+    Title,
+    Tooltip,
+} from 'chart.js';
 import chart3d, { depthSize } from './chart3d';
+import { initMainNav, playMainNavIntro } from './main-nav';
+import { playExecutiveIntro } from './exec-motion';
 
+// Hanya bagian Chart.js yang dipakai (batang, garis/area, donut) — bukan chart.js/auto yang membawa semuanya.
+Chart.register(BarController, LineController, DoughnutController, BarElement, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Tooltip, Title, Colors);
 // Semua grafik di aplikasi tampil 3D (batang, pie/donut, garis/area).
 Chart.register(chart3d);
+
+/**
+ * Grafik di tab yang tersembunyi baru dibuat saat tab itu pertama dibuka (flushPendingCharts),
+ * jadi halaman awal tidak membangun puluhan grafik yang belum terlihat. Render ulang pada kanvas
+ * yang masih tertunda cukup mengganti konfigurasinya.
+ */
+const pendingCharts = new Map();
+
+function makeChart(canvas, config) {
+    if (canvas?.closest('.workspace-panel')?.classList.contains('hidden')) {
+        Chart.getChart(canvas)?.destroy();
+        pendingCharts.set(canvas, config);
+        return null;
+    }
+    pendingCharts.delete(canvas);
+    return new Chart(canvas, config);
+}
+
+function destroyChart(canvas) {
+    Chart.getChart(canvas)?.destroy();
+    pendingCharts.delete(canvas);
+}
+
+function flushPendingCharts() {
+    pendingCharts.forEach((config, canvas) => {
+        if (!canvas.isConnected) {
+            pendingCharts.delete(canvas);
+        } else if (!canvas.closest('.workspace-panel')?.classList.contains('hidden')) {
+            pendingCharts.delete(canvas);
+            new Chart(canvas, config);
+        }
+    });
+}
+
+/** Ubah opsi grafik yang sudah ada, atau yang masih tertunda supaya ikut saat dibuat. */
+function patchChartOptions(canvas, options) {
+    const chart = Chart.getChart(canvas);
+    if (chart) {
+        Object.assign(chart.options, options);
+        chart.update('none');
+    } else if (pendingCharts.has(canvas)) {
+        const config = pendingCharts.get(canvas);
+        config.options = Object.assign(config.options || {}, options);
+    }
+}
 import {
     constructTable,
     createPaginatedRowModel,
@@ -217,6 +282,32 @@ function initWorkspace() {
     let REPORTS_DATA = boot.reports || [];
     let REPORT_HISTORIES = boot.reportHistories || [];
     let POMEC_RECORDS = boot.pomecRecords || [];
+
+    // Input tanggal filter: format browser (mm/dd/yyyy) diganti label aplikasi ("03 Des 2026"); kalender bawaan tetap dipakai.
+    // ponytail: setter `value` per elemen ditimpa agar label ikut berubah saat kode lama mengisi/mereset nilainya.
+    document.querySelectorAll('input[type="date"][data-pretty-date]').forEach((input) => {
+        const wrap = document.createElement('span');
+        wrap.className = 'relative block w-full';
+        input.replaceWith(wrap);
+        wrap.append(input);
+        const label = document.createElement('span');
+        label.className = 'pointer-events-none absolute inset-y-0 left-0 right-9 flex items-center px-3 text-xs truncate';
+        label.setAttribute('aria-hidden', 'true');
+        wrap.append(label);
+        input.classList.add('text-transparent');
+        const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        const paint = () => {
+            const v = native.get.call(input);
+            label.textContent = v ? formatWitaDateLabel(v, IS_EN) : (IS_EN ? 'Any date' : 'Semua tanggal');
+            label.classList.toggle('text-slate-400', !v);
+            label.classList.toggle('text-navy', Boolean(v));
+        };
+        Object.defineProperty(input, 'value', { get: () => native.get.call(input), set: (v) => { native.set.call(input, v); paint(); } });
+        input.addEventListener('input', paint);
+        input.addEventListener('change', paint);
+        input.addEventListener('click', () => input.showPicker?.());
+        paint();
+    });
     let POMEC_IMPORTS = boot.pomecImports || [];
     let WASTAGE_REPORTS = boot.wastageReports || [];
     let WASTAGE_RECORDS = []; // diisi modul Wastage (baris harian yang sudah dinormalisasi)
@@ -234,7 +325,10 @@ function initWorkspace() {
     let auditDateFrom = '';
     let auditWorkflowSearch = '';
     let auditWorkflowActionFilter = '';
-    let pomecType = 'all';
+    // Tanpa tab Ringkasan (GM/IT Admin), POMEC dibuka di tab utilitas pertama.
+    let pomecType = (document.querySelector('[data-pomec-open="all"]') || !document.querySelector('[data-pomec-open]'))
+        ? 'all'
+        : document.querySelector('[data-pomec-open]').dataset.pomecOpen;
     let pomecReportStatus = 'all';
     let pomecReplace = null; // laporan POMEC yang dikembalikan HOD dan sedang diunggah ulang
     let pomecView = 'day'; // 'day' | 'week' ('month' hanya dipakai sementara oleh tren bulanan di tab Perbandingan)
@@ -393,19 +487,19 @@ function initWorkspace() {
             el.tHead.innerHTML = `<tr>${shown.map((c) => {
                 const col = table.getColumn(c.id);
                 const label = escapeHtml(text(c.header));
-                if (!col.getCanSort()) return `<th scope="col" class="py-3 px-5 ${alignCls(c)}">${label}</th>`;
+                if (!col.getCanSort()) return `<th scope="col" class="py-3 px-3.5 first:pl-5 last:pr-5 ${alignCls(c)}">${label}</th>`;
                 const sorted = col.getIsSorted();
                 const aria = sorted === 'asc' ? 'ascending' : (sorted === 'desc' ? 'descending' : 'none');
-                return `<th scope="col" class="py-3 px-5 ${alignCls(c)}" aria-sort="${aria}">
+                return `<th scope="col" class="py-3 px-3.5 first:pl-5 last:pr-5 ${alignCls(c)}" aria-sort="${aria}">
                     <button type="button" data-sort="${c.id}" class="inline-flex items-center gap-1 uppercase tracking-wider font-semibold whitespace-nowrap hover:text-navy transition cursor-pointer ${c.align === 'right' ? 'flex-row-reverse' : ''}">
-                        ${label}<span aria-hidden="true" class="text-[10px] ${sorted ? 'text-navy' : 'opacity-40'}">${sorted === 'asc' ? '↑' : (sorted === 'desc' ? '↓' : '↕')}</span>
+                        ${label}<span aria-hidden="true" class="text-2xs ${sorted ? 'text-navy' : 'opacity-40'}">${sorted === 'asc' ? '↑' : (sorted === 'desc' ? '↓' : '↕')}</span>
                     </button>
                 </th>`;
             }).join('')}</tr>`;
 
             const rows = table.getRowModel().rows;
             el.tBodies[0].innerHTML = rows.length
-                ? rows.map((row) => `<tr class="hover:bg-slate-50/70 transition ${rowClass ? rowClass(row.original) : ''}" ${rowAttrs ? rowAttrs(row.original) : ''}>${shown.map((c) => `<td class="py-3 px-5 ${alignCls(c)} ${c.tdClass || ''}">${c.cell(row.original)}</td>`).join('')}</tr>`).join('')
+                ? rows.map((row) => `<tr class="hover:bg-slate-50/70 transition ${rowClass ? rowClass(row.original) : ''}" ${rowAttrs ? rowAttrs(row.original) : ''}>${shown.map((c) => `<td class="py-3 px-3.5 first:pl-5 last:pr-5 ${alignCls(c)} ${c.tdClass || ''}">${c.cell(row.original)}</td>`).join('')}</tr>`).join('')
                 : `<tr><td colspan="${shown.length}" class="py-8 text-center text-slate-400">${escapeHtml(text(empty))}</td></tr>`;
 
             const pager = { page: pageIndex + 1, perPage: currentPageSize };
@@ -448,7 +542,7 @@ function initWorkspace() {
                     const txt = document.createElement('span');
                     txt.textContent = label;
                     ind = document.createElement('span');
-                    ind.className = 'sort-ind inline-block text-[10px] font-mono-num opacity-60 shrink-0';
+                    ind.className = 'sort-ind inline-block text-2xs font-mono-num opacity-60 shrink-0';
                     wrap.appendChild(txt);
                     wrap.appendChild(ind);
                     th.appendChild(wrap);
@@ -491,14 +585,14 @@ function initWorkspace() {
         const meta = {
             approved: ['bg-emerald-50 text-emerald-700 border-emerald-200', IS_EN ? 'FINAL · GM APPROVED' : 'FINAL · DISETUJUI GM'],
             reviewed: ['bg-cyan-50 text-teal border-cyan-200', IS_EN ? 'HOD APPROVED · AWAITING GM' : 'DISETUJUI HOD · MENUNGGU GM'],
-            in_review: ['bg-cyan-50 text-teal border-cyan-200', 'REVIEW'],
-            submitted: ['bg-amber-50 text-amber-700 border-amber-200', 'SUBMITTED'],
-            returned: ['bg-rose-50 text-crimson-dark border-rose-200', 'RETURNED / REVISION'],
+            in_review: ['bg-amber-50 text-amber-700 border-amber-200', IS_EN ? 'IN REVIEW' : 'DIPERIKSA HOD'],
+            submitted: ['bg-amber-50 text-amber-700 border-amber-200', IS_EN ? 'AWAITING HOD' : 'MENUNGGU HOD'],
+            returned: ['bg-rose-50 text-crimson-dark border-rose-200', IS_EN ? 'RETURNED' : 'DIKEMBALIKAN'],
             draft: ['bg-slate-100 text-slate-600 border-slate-200', 'DRAFT'],
         }[status] || ['bg-slate-100 text-slate-600 border-slate-200', String(status || '').toUpperCase()];
 
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta[0]}">${escapeHtml(meta[1])}</span>` +
-            (status === 'approved' ? `<div class="text-[10px] text-emerald-700 font-medium mt-0.5">${IS_EN ? 'Stored as final report' : 'Tersimpan sebagai laporan final'}</div>` : '');
+        // "FINAL" sudah berarti tersimpan sebagai laporan final; tidak perlu catatan tambahan.
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${meta[0]}">${escapeHtml(meta[1])}</span>`;
     }
 
     // Tahap 3: GM (atau IT Admin) menyetujui laporan yang sudah disetujui HOD.
@@ -515,14 +609,14 @@ function initWorkspace() {
         if (!['draft', 'returned'].includes(rpt.status)) return false;
         // Form manual dimatikan; hanya laporan POMEC yang masih bisa ditindaklanjuti.
         if (!rpt.pomec_import_id && !boot.manualReports) return false;
-        if (CURRENT_USER.role === 'it_admin') return true;
+        if (['gm', 'it_admin'].includes(CURRENT_USER.role)) return true;
         const allowed = CURRENT_USER.inputtableDepartmentIds || [];
         return allowed.includes(rpt.department_id);
     }
 
     function canReviewReport(rpt) {
         if (!['submitted', 'in_review'].includes(rpt.status)) return false;
-        if (CURRENT_USER.role === 'it_admin') return true;
+        if (['gm', 'it_admin'].includes(CURRENT_USER.role)) return true;
         const allowed = CURRENT_USER.reviewableDepartmentIds || [];
         return allowed.includes(rpt.department_id);
     }
@@ -530,25 +624,26 @@ function initWorkspace() {
     function refreshKpis() {
         const total = REPORTS_DATA.length;
         const pending = REPORTS_DATA.filter((r) => ['submitted', 'in_review'].includes(r.status)).length;
-        const awaitingGm = REPORTS_DATA.filter((r) => r.status === 'reviewed').length;
         const returned = REPORTS_DATA.filter((r) => r.status === 'returned').length;
-        const drafts = REPORTS_DATA.filter((r) => r.status === 'draft').length;
         const reviewed = REPORTS_DATA.filter((r) => r.status === 'approved').length;
 
         const elTotal = document.getElementById('kpi-total');
         const elPending = document.getElementById('kpi-pending');
         const elReturned = document.getElementById('kpi-returned');
-        const elDraft = document.getElementById('kpi-draft');
         const elBadge = document.getElementById('reports-tab-badge');
 
         if (elTotal) elTotal.textContent = total;
-        if (elPending) elPending.textContent = CURRENT_USER.role === 'staff' ? (pending + awaitingGm) : pending;
+        if (elPending) elPending.textContent = pending;
         if (elReturned) elReturned.textContent = returned;
-        if (elDraft) elDraft.textContent = drafts;
         if (elBadge) {
             const actionCount = REPORTS_DATA.filter(needsMyAction).length;
             elBadge.textContent = actionCount;
             elBadge.classList.toggle('hidden', actionCount === 0);
+            const elHeaderBadge = document.getElementById('header-reports-tab-badge');
+            if (elHeaderBadge) {
+                elHeaderBadge.textContent = actionCount;
+                elHeaderBadge.classList.toggle('hidden', actionCount === 0);
+            }
             document.getElementById('notif-dot')?.classList.toggle('hidden', actionCount === 0);
             const pill = document.getElementById('notif-count-pill');
             if (pill) pill.textContent = actionCount;
@@ -689,6 +784,7 @@ function initWorkspace() {
             return `${dayPart}, ${datePart} • ${timePart} WITA`;
         }
         function tick() {
+            if (document.hidden) return;
             const targets = document.querySelectorAll('[data-wita-clock]');
             if (targets.length === 0) return;
             try {
@@ -727,9 +823,9 @@ function initWorkspace() {
                 class="w-full text-left px-4 py-3 hover:bg-slate-50 transition flex items-start justify-between gap-2 cursor-pointer">
                 <div class="min-w-0">
                     <div class="font-semibold text-navy truncate">${escapeHtml(r.title)}</div>
-                    <div class="text-[11px] font-mono-num text-slate-500">${escapeHtml(r.report_code)} &bull; ${escapeHtml(r.department?.code || '')}</div>
+                    <div class="text-2xs font-mono-num text-slate-500">${escapeHtml(r.report_code)} &bull; ${escapeHtml(r.department?.code || '')}</div>
                 </div>
-                <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${r.status === 'returned' ? 'bg-rose-50 text-crimson-dark' : (r.status === 'reviewed' ? 'bg-cyan-50 text-teal' : 'bg-amber-50 text-amber-700')}">
+                <span class="shrink-0 px-2 py-0.5 rounded-full text-2xs font-semibold ${r.status === 'returned' ? 'bg-rose-50 text-crimson-dark' : (r.status === 'reviewed' ? 'bg-cyan-50 text-teal' : 'bg-amber-50 text-amber-700')}">
                     ${escapeHtml(r.status === 'returned' ? (IS_EN ? 'REVISE' : 'REVISI') : (r.status === 'reviewed' ? (IS_EN ? 'GM APPROVAL' : 'PERSETUJUAN GM') : (IS_EN ? 'HOD REVIEW' : 'REVIEW HOD')))}
                 </span>
             </button>
@@ -758,6 +854,8 @@ function initWorkspace() {
         return tab && hasModulePage(tab) ? tab : null;
     };
 
+    const renderedTabs = new Set();
+
     window.switchWorkspaceTab = function (tabKey, { toggleSubmenu = false } = {}) {
         if (tabKey === 'reports' && onlyModuleTab()) tabKey = onlyModuleTab();
         const currentVisiblePanel = document.querySelector('.workspace-panel:not(.hidden)');
@@ -765,25 +863,34 @@ function initWorkspace() {
 
         document.querySelectorAll('.workspace-panel').forEach((p) => p.classList.add('hidden'));
         document.getElementById(`tab-panel-${tabKey}`)?.classList.remove('hidden');
+        if (typeof ensureTabRendered === 'function') ensureTabRendered(tabKey);
+        flushPendingCharts();
         updateKpiRow();
 
-        // Modul departemen berada di bawah Laporan Departemen: POMEC → Engineering, Wastage → F&B, Receiving → Finance.
-        const navKey = ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        // Staf/HOD: modul adalah menu utama sendiri. GM/IT: modul ada di bawah Laporan Departemen, jadi induknya yang menyala.
+        const hasOwnNavBtn = !!document.querySelector(`.workspace-tab-btn[data-tab="${tabKey}"]`);
+        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
                 (active ? 'bg-navy text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-navy');
         });
 
+        const headerTabKey = ['pomec', 'wastage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        document.querySelectorAll('.workspace-header-tab').forEach((btn) => {
+            const active = btn.dataset.headerTab === headerTabKey;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-current', active ? 'page' : 'false');
+        });
+
         const submenuEl = document.getElementById('sidebar-reports-submenu');
         const chevronEl = document.getElementById('sidebar-reports-chevron');
         const reportsNavBtn = document.querySelector('.workspace-tab-btn[data-tab="reports"]');
         if (submenuEl) {
-            const keepOpen = submenuEl.dataset.keepOpen === '1';
             const isCurrentlyOpen = !submenuEl.classList.contains('hidden');
             const openSubmenu = navKey === 'reports'
                 ? ((toggleSubmenu && alreadyOnTab) ? !isCurrentlyOpen : true)
-                : keepOpen;
+                : false;
             submenuEl.classList.toggle('hidden', !openSubmenu);
             chevronEl?.classList.toggle('rotate-180', openSubmenu);
             reportsNavBtn?.setAttribute('aria-expanded', openSubmenu ? 'true' : 'false');
@@ -811,16 +918,21 @@ function initWorkspace() {
             syncReportDepartmentSubmenus();
         }
 
+        if (tabKey === 'home' && !alreadyOnTab) playMainNavIntro();
+        if (tabKey === 'executive' && !alreadyOnTab) playExecutiveIntro();
+
         // Receiving digambar ulang saat dibuka supaya komposisi ikut Pengaturan grafik terbaru.
         if (tabKey === 'receiving' && typeof renderReceiving === 'function') renderReceiving();
 
         if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage' || tabKey === 'receiving') {
-            const shouldAnimateReveal = !revealedChartTabs.has(tabKey);
+            // Executive tidak memutar ulang grafik: kartu masuknya sudah dianimasikan exec-motion.js.
+            const shouldAnimateReveal = tabKey !== 'executive' && !revealedChartTabs.has(tabKey);
             revealedChartTabs.add(tabKey);
             window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'gm-chart-report-status', 'gm-chart-hk-rooms', 'gm-chart-dept-status', 'gm-chart-occupancy', 'gm-chart-fnb-mix', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart'].forEach((id) => {
+                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart', ...[...document.querySelectorAll('canvas[data-exec-chart]')].map((c) => c.id)].forEach((id) => {
                     const c = document.getElementById(id);
-                    const chart = c ? Chart.getChart(c) : null;
+                    // Grafik di tab tersembunyi dilewati: menggambar ulang semuanya membekukan perpindahan tab.
+                    const chart = c?.offsetParent ? Chart.getChart(c) : null;
                     if (!chart) return;
                     if (shouldAnimateReveal) {
                         chart.reset();
@@ -828,7 +940,8 @@ function initWorkspace() {
                         chart.update();
                     } else {
                         chart.resize();
-                        chart.update('none');
+                        // Executive: resize sudah menggambar; update ulang 10 grafik hanya menahan animasi masuk.
+                        if (tabKey !== 'executive') chart.update('none');
                     }
                 });
             });
@@ -890,10 +1003,56 @@ function initWorkspace() {
         return (boot.accessibleDepts || []).length > 1 && !f.dept && !f.template && !f.list && !f.search.trim() && !f.period && !f.date && f.status === 'all';
     }
 
+    // Satu departemen dibuka GM/IT Admin tanpa filter apa pun: tampil sebagai overview, bukan daftar.
+    function isDeptOverview() {
+        const f = reportFilterState;
+        return (boot.accessibleDepts || []).length > 1 && !!f.dept && !f.template && !f.list && !f.search.trim() && !f.period && !f.date && f.status === 'all';
+    }
+
+    // Kartu Analitik yang bisa diklik: periode terakhir → daftar periode itu, persetujuan → laporan final, tindakan → antrean.
+    function handleInsightJump(tile) {
+        const jump = tile.dataset.riJump;
+        if (jump === 'latest') {
+            if (!tile.dataset.period) return;
+            reportFilterState.date = tile.dataset.period;
+            const dt = document.getElementById('report-date-filter');
+            if (dt) dt.value = reportFilterState.date;
+            renderReportsTable();
+            renderReportHistories();
+            document.getElementById('reports-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (jump === 'approved') {
+            if (reportFilterState.status !== 'approved') window.setReportStatusFilter('approved');
+            document.getElementById('reports-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (jump === 'action') {
+            document.getElementById('reports-action-list')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+    document.getElementById('reports-insights-body')?.addEventListener('click', (e) => {
+        const tile = e.target.closest('[data-ri-jump]');
+        if (tile) handleInsightJump(tile);
+    });
+    document.getElementById('reports-insights-body')?.addEventListener('keydown', (e) => {
+        const tile = e.target.closest('[data-ri-jump][role="button"]');
+        if (tile && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            handleInsightJump(tile);
+        }
+    });
+
+    // Breadcrumb departemen di daftar lengkap: kembali ke overview departemen itu.
+    window.openDeptOverview = function () {
+        const dept = reportFilterState.dept;
+        clearReportFilters();
+        reportFilterState.dept = dept;
+        renderReportsTable();
+        renderReportHistories();
+        window.scrollTo({ top: 0 });
+    };
+
     function updateKpiRow() {
         const shown = (id) => document.getElementById(id)?.classList.contains('hidden') === false;
-        // Hanya dashboard staf/HOD dan ringkasan semua departemen; halaman modul & IT punya ringkasan sendiri.
-        const show = (shown('tab-panel-dashboard') || (shown('tab-panel-reports') && isReportsOverview()))
+        // Hanya di ringkasan semua departemen; dashboard dan halaman lain punya ringkasan sendiri.
+        const show = (shown('tab-panel-reports') && isReportsOverview())
             && ![...document.querySelectorAll('[data-own-kpis]')].some((el) => !el.closest('.workspace-panel')?.classList.contains('hidden'));
         document.getElementById('report-kpi-row')?.classList.toggle('hidden', !show);
     }
@@ -904,33 +1063,62 @@ function initWorkspace() {
         const waitingList = document.getElementById('reports-overview-waiting');
         if (!grid || !waitingList) return;
         const deptName = (d) => (IS_EN ? (d.name_en || d.name) : d.name);
-        const card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+        const card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_6px_18px_-10px_rgba(15,41,66,0.28)]';
+        const deptIconMap = {
+            FO: 'call-bell',
+            FNB: 'fork-knife',
+            HK: 'bed',
+            ENG: 'wrench',
+            FIN: 'coins',
+            SLS: 'chart-line-up',
+            HR: 'users-three',
+        };
 
         grid.innerHTML = (boot.accessibleDepts || []).map((dept) => {
             const own = REPORTS_DATA.filter((r) => r.department?.code === dept.code);
             const parts = REPORT_STATUS_META.map((m) => ({ ...m, count: own.filter((r) => r.status === m.key).length })).filter((m) => m.count);
             const reviewed = own.filter((r) => r.status === 'approved').length;
+            const approvedPct = own.length ? Math.round((reviewed / own.length) * 100) : 0;
             const latest = own.reduce((max, r) => {
                 const d = formatWitaIsoDate(r.period_date);
                 return d > max ? d : max;
             }, '');
+            const iconFile = deptIconMap[dept.code] || 'buildings';
 
-            return `<div class="${card} flex flex-col hover:border-teal transition">
-                <button type="button" data-open-dept="${escapeHtml(dept.code)}" class="grow flex flex-col gap-3 p-4 text-left cursor-pointer">
-                    <span class="flex items-center gap-2 min-w-0">
-                        <span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-navy text-[10px] font-bold tracking-wider">${escapeHtml(dept.code)}</span>
-                        <span class="flex-1 truncate text-sm font-heading font-bold text-navy">${escapeHtml(deptName(dept))}</span>
-                        <span class="text-teal text-xs" aria-hidden="true">&rarr;</span>
+            return `<div class="${card} flex flex-col hover:border-teal/60 hover:-translate-y-0.5 hover:shadow-md transition-all">
+                <button type="button" data-open-dept="${escapeHtml(dept.code)}" class="grow flex flex-col p-5 text-left cursor-pointer group">
+                    <span class="flex items-start justify-between gap-3 w-full">
+                        <span class="flex items-center gap-3 min-w-0">
+                            <span class="exec-icon shrink-0" aria-hidden="true">
+                                <img src="/images/nav3d/${iconFile}.webp" alt="" width="192" height="192" decoding="async" draggable="false">
+                            </span>
+                            <span class="min-w-0">
+                                <span class="block truncate text-sm font-heading font-bold text-navy group-hover:text-teal transition">${escapeHtml(deptName(dept))}</span>
+                            </span>
+                        </span>
+                        <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-mono-num font-semibold border ${own.length ? (approvedPct >= 80 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-cyan-50 text-teal border-cyan-200') : 'bg-slate-50 text-slate-400 border-slate-200'}">
+                            ${own.length ? `${approvedPct}% ${IS_EN ? 'final' : 'final'}` : (IS_EN ? 'Empty' : 'Kosong')}
+                        </span>
                     </span>
-                    <span class="flex items-baseline justify-between gap-2">
-                        <span><span class="text-2xl font-heading font-extrabold text-navy">${own.length}</span> <span class="text-xs text-slate-500">${IS_EN ? (own.length === 1 ? 'report' : 'reports') : 'laporan'}</span></span>
-                        <span class="text-[11px] text-slate-500">${own.length ? `${Math.round((reviewed / own.length) * 100)}% ${IS_EN ? 'approved' : 'disetujui'}` : ''}</span>
+
+                    <span class="mt-4 flex items-baseline justify-between gap-2 w-full">
+                        <span>
+                            <span class="text-2xl font-heading font-extrabold font-mono-num text-navy">${own.length}</span>
+                            <span class="ml-1 text-xs text-slate-500">${IS_EN ? (own.length === 1 ? 'report' : 'reports') : 'laporan'}</span>
+                        </span>
+                        <span class="text-2xs font-mono-num text-slate-500">${reviewed}/${own.length} ${IS_EN ? 'approved' : 'disetujui'}</span>
                     </span>
-                    <span class="flex gap-0.5 h-2 rounded-full overflow-hidden bg-slate-100" aria-hidden="true">${parts.map((m) => `<span style="flex:${m.count} 1 0%;background-color:${m.color}"></span>`).join('')}</span>
-                    <span class="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600 min-h-4">${parts.length
-                        ? parts.map((m) => `<span class="inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background-color:${m.color}"></span>${m.count} ${escapeHtml(m.label)}</span>`).join('')
-                        : (IS_EN ? 'No reports yet' : 'Belum ada laporan')}</span>
-                    <span class="mt-auto text-[11px] text-slate-400">${latest ? `${IS_EN ? 'Latest period' : 'Periode terakhir'}: ${escapeHtml(formatWitaDateLabel(latest, IS_EN))}` : '&nbsp;'}</span>
+
+                    <span class="mt-2.5 flex gap-0.5 h-2.5 w-full rounded-full overflow-hidden bg-slate-100" aria-hidden="true">${parts.map((m) => `<span style="flex:${m.count} 1 0%;background-color:${m.color}"></span>`).join('')}</span>
+
+                    <span class="mt-3 mb-4 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 min-h-5">${parts.length
+                        ? parts.map((m) => `<span class="inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${m.color}"></span>${m.count} ${escapeHtml(m.label)}</span>`).join('')
+                        : `<span class="text-slate-400">${IS_EN ? 'No reports yet' : 'Belum ada laporan'}</span>`}</span>
+
+                    <span class="mt-auto pt-3 w-full border-t border-slate-100 flex items-center justify-between gap-2 text-2xs">
+                        <span class="font-mono-num text-slate-400">${latest ? `${IS_EN ? 'Latest' : 'Terbaru'}: ${escapeHtml(formatWitaDateLabel(latest, IS_EN))}` : (IS_EN ? 'No period yet' : 'Belum ada periode')}</span>
+                        <span class="font-semibold text-teal group-hover:translate-x-0.5 transition-transform">${IS_EN ? 'Open' : 'Buka'} &rarr;</span>
+                    </span>
                 </button>
             </div>`;
         }).join('');
@@ -938,16 +1126,20 @@ function initWorkspace() {
         const since = (r) => r.submitted_at || r.updated_at;
         const waiting = REPORTS_DATA.filter((r) => ['submitted', 'in_review', 'returned'].includes(r.status))
             .sort((a, b) => new Date(since(a)) - new Date(since(b)));
+        const waitingCountEl = document.getElementById('reports-overview-waiting-count');
+        if (waitingCountEl) {
+            waitingCountEl.textContent = waiting.length;
+        }
         const rows = waiting.slice(0, 6).map((r) => `<li>
-            <button type="button" data-open-report="${Number(r.id)}" class="w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-left hover:bg-slate-50/70 transition cursor-pointer">
-                <span class="w-10 text-[10px] font-bold text-slate-500">${escapeHtml(r.department?.code || '-')}</span>
-                <span class="flex-1 min-w-[180px] truncate font-semibold text-navy">${escapeHtml(r.title)}</span>
-                <span class="text-slate-500 whitespace-nowrap">${IS_EN ? 'since' : 'sejak'} ${escapeHtml(formatWitaDateLabel(since(r), IS_EN))}</span>
+            <button type="button" data-open-report="${Number(r.id)}" class="w-full flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3.5 text-left hover:bg-slate-50/80 transition cursor-pointer group">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-slate-100 text-navy text-2xs font-semibold shrink-0">${escapeHtml(r.department ? deptName(r.department) : '-')}</span>
+                <span class="flex-1 min-w-[180px] truncate text-sm font-semibold text-navy group-hover:text-teal transition">${escapeHtml(r.title)}</span>
+                <span class="text-xs font-mono-num text-slate-500 whitespace-nowrap">${IS_EN ? 'since' : 'sejak'} ${escapeHtml(formatWitaDateLabel(since(r), IS_EN))}</span>
                 ${statusBadgeHtml(r.status)}
             </button>
         </li>`);
-        if (waiting.length > 6) rows.push(`<li class="px-5 py-2.5 text-slate-500">${IS_EN ? `${waiting.length - 6} more in all reports.` : `${waiting.length - 6} lainnya ada di semua laporan.`}</li>`);
-        waitingList.innerHTML = rows.join('') || `<li class="px-5 py-6 text-center text-slate-400">${IS_EN ? 'Nothing is waiting.' : 'Tidak ada laporan yang menunggu.'}</li>`;
+        if (waiting.length > 6) rows.push(`<li class="px-5 py-3 text-xs text-slate-500 bg-slate-50/50">${IS_EN ? `${waiting.length - 6} more in all reports.` : `${waiting.length - 6} lainnya ada di semua laporan.`}</li>`);
+        waitingList.innerHTML = rows.join('') || `<li class="px-5 py-8 text-center text-xs text-slate-400">${IS_EN ? 'Nothing is waiting.' : 'Tidak ada laporan yang menunggu.'}</li>`;
     }
 
     document.getElementById('reports-overview')?.addEventListener('click', (e) => {
@@ -986,6 +1178,20 @@ function initWorkspace() {
         if (overview) {
             renderReportsOverview();
             return;
+        }
+        // GM/IT Admin di satu departemen: overview ringkas; filter, tabel, dan histori hanya di daftar lengkap.
+        const deptOverview = isDeptOverview();
+        document.querySelectorAll('[data-dept-list-only]').forEach((el) => el.classList.toggle('hidden', deptOverview));
+        document.querySelectorAll('[data-dept-overview-only]').forEach((el) => el.classList.toggle('hidden', !deptOverview));
+        // Antrean satu departemen pendek: tanpa scroll di dalam kartu.
+        document.getElementById('reports-action-list')?.classList.toggle('max-h-64', !deptOverview);
+        if (deptOverview) {
+            document.getElementById('reports-insights-body')?.classList.remove('hidden');
+            try {
+                renderDeptOverview(reportFilterState.dept);
+            } catch (err) {
+                console.error('Failed to render department overview:', err);
+            }
         }
         try {
             renderReportsInsights(filtered);
@@ -1031,11 +1237,11 @@ function initWorkspace() {
                     </td>
                     <td class="py-4 px-5 align-middle min-w-[200px]">
                         <div class="text-xs font-semibold text-slate-700">${escapeHtml(deptName)}</div>
-                        <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(tplName)}</div>
+                        <div class="text-2xs text-slate-500 mt-0.5">${escapeHtml(tplName)}</div>
                     </td>
                     <td class="py-4 px-5 align-middle whitespace-nowrap text-xs font-mono-num text-slate-600">
-                        <div>${escapeHtml(periodStr)} <span class="text-[10px] uppercase text-slate-400">(${escapeHtml(rpt.period_type)})</span></div>
-                        <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(formatWita(rpt.reviewed_at || rpt.submitted_at || rpt.updated_at, false))}</div>
+                        <div>${escapeHtml(periodStr)} <span class="text-2xs uppercase text-slate-400">(${escapeHtml(rpt.period_type)})</span></div>
+                        <div class="text-2xs text-slate-400 mt-0.5">${escapeHtml(formatWita(rpt.reviewed_at || rpt.submitted_at || rpt.updated_at, false))}</div>
                     </td>
                     <td class="py-4 px-5 align-middle whitespace-nowrap text-xs text-slate-600">${escapeHtml(rpt.creator?.name || '-')}</td>
                     <td class="py-4 px-5 align-middle whitespace-nowrap">${statusBadgeHtml(rpt.status)}</td>
@@ -1099,11 +1305,15 @@ function initWorkspace() {
 
     function configureExecutiveCharts() {
         Chart.defaults.font.family = "'Inter', ui-sans-serif, system-ui, sans-serif";
+        // Batasi DPR kanvas ke 1.5 agar grafik 3D tetap tajam namun hemat beban GPU/CPU di layar HiDPI.
+        Chart.defaults.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
         // Preserve existing keys on Chart.defaults.animation (type/fn/from/to/delay/loop) so Chart.js keeps color/number interpolators.
-        Chart.defaults.animation.duration = REDUCED_CHART_MOTION ? 0 : 540;
+        Chart.defaults.animation.duration = REDUCED_CHART_MOTION ? 0 : 320;
         Chart.defaults.animation.easing = 'easeOutQuart';
-        Chart.defaults.transitions.active.animation.duration = REDUCED_CHART_MOTION ? 0 : 150;
+        // Hover & tooltip tanpa animasi berulang agar tidak memicu gambar ulang 3D beruntun saat kursor bergerak.
+        Chart.defaults.transitions.active.animation.duration = 0;
         Chart.defaults.transitions.resize.animation.duration = 0;
+        Chart.defaults.plugins.tooltip.animation.duration = 0;
 
         Object.assign(Chart.defaults.plugins.tooltip, {
             backgroundColor: 'rgba(15, 41, 66, 0.95)',
@@ -1120,7 +1330,7 @@ function initWorkspace() {
             titleFont: { family: "'Plus Jakarta Sans', 'Inter', sans-serif", size: 12, weight: '700' },
             // Inter selalu sudah termuat; font mono yang belum termuat membuat lebar tooltip salah hitung (teks terpotong).
             bodyFont: { family: "'Inter', ui-sans-serif, system-ui, sans-serif", size: 11, weight: '500' },
-            footerFont: { family: "'Inter', sans-serif", size: 10, weight: '500' },
+            footerFont: { family: "'Inter', sans-serif", size: 11, weight: '500' },
         });
         applyChartThemeDefaults();
     }
@@ -1155,6 +1365,49 @@ function initWorkspace() {
         };
     }
 
+    // Executive Dashboard: grafik besar 3D (plugin chart3d); datanya dari atribut data-exec-chart.
+    function renderExecutiveCharts() {
+        document.querySelectorAll('canvas[data-exec-chart]').forEach((canvas) => {
+            const spec = JSON.parse(canvas.dataset.execChart);
+            const donut = spec.type === 'doughnut';
+            const empty = donut && !spec.values.some((v) => v > 0);
+            const track = isDarkTheme() ? '#334155' : '#CBD5E1';
+            const colors = empty ? [track] : spec.colors.map((c) => c || track);
+            const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+            Chart.getChart(canvas)?.destroy();
+            makeChart(canvas, {
+                type: spec.type,
+                data: {
+                    labels: spec.labels,
+                    datasets: [{ data: empty ? [1] : spec.values, backgroundColor: donut ? colors : colors[0], borderWidth: 0, maxBarThickness: 22 }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    // Tanpa animasi awal (10 grafik bergerak bersama kartu membuat patah-patah); hover tetap beranimasi.
+                    animation: { duration: 0 },
+                    ...(donut ? { cutout: '62%' } : {
+                        layout: { padding: { top: 8, right: 14 } },
+                        scales: {
+                            x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 12 }, maxTicksLimit: 5, maxRotation: 0 } },
+                            y: { beginAtZero: true, border: { display: false }, grid: { color: chartGridColor() }, ticks: { font: { size: 12 }, maxTicksLimit: 5, callback: (v) => compact.format(v) } },
+                        },
+                    }),
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { enabled: !empty, callbacks: { label: (item) => ` ${spec.tips[item.dataIndex]}` } },
+                    },
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (e, els) => {
+                        if (!els.length) return;
+                        if (spec.report) window.openReportDetail(spec.report);
+                        else window.switchWorkspaceTab(spec.tab);
+                    },
+                },
+            });
+        });
+    }
+
     function upsertChart(canvas, config) {
         const existing = Chart.getChart(canvas);
         if (existing && existing.config.type === config.type && existing.data.datasets.length === config.data.datasets.length) {
@@ -1167,7 +1420,7 @@ function initWorkspace() {
             return existing;
         }
         existing?.destroy();
-        return new Chart(canvas, config);
+        return makeChart(canvas, config);
     }
 
     function applyReportStatusPills() {
@@ -1248,14 +1501,6 @@ function initWorkspace() {
                 ['hover:text-navy', !active],
             ].forEach(([cls, on]) => btn.classList.toggle(cls, on));
 
-            const chipEl = btn.querySelector('.sidebar-dept-chip');
-            if (chipEl) {
-                chipEl.classList.toggle('bg-navy', active);
-                chipEl.classList.toggle('text-white', active);
-                chipEl.classList.toggle('bg-slate-100', !active);
-                chipEl.classList.toggle('text-slate-500', !active);
-            }
-
             const cEl = btn.querySelector('[data-sidebar-dept-count]');
             if (cEl) {
                 cEl.textContent = code === '' ? String(REPORTS_DATA.length) : String(countsByDept[code] || 0);
@@ -1273,6 +1518,20 @@ function initWorkspace() {
 
         const titleEl = document.getElementById('reports-active-dept-title');
         const subtitleEl = document.getElementById('reports-active-dept-subtitle');
+        const deptIconImg = document.querySelector('#reports-active-dept-icon img');
+        if (deptIconImg) {
+            const deptIconMap = {
+                FO: 'call-bell',
+                FNB: 'fork-knife',
+                HK: 'bed',
+                ENG: 'wrench',
+                FIN: 'coins',
+                SLS: 'chart-line-up',
+                HR: 'users-three',
+            };
+            const iconName = deptObj ? (deptIconMap[deptObj.code] || 'buildings') : 'files';
+            deptIconImg.src = `/images/nav3d/${iconName}.webp`;
+        }
 
         // Breadcrumb "Laporan Departemen › <departemen>" mengikuti departemen yang sedang dibuka.
         const crumbEl = document.getElementById('reports-crumb-dept');
@@ -1288,7 +1547,7 @@ function initWorkspace() {
         }
         if (subtitleEl) {
             subtitleEl.textContent = activeDept && deptObj
-                ? (deptObj.description || (IS_EN ? 'Focused report workspace & approval queue for this department.' : 'Ruang laporan, analitik, dan histori khusus departemen ini.'))
+                ? ((IS_EN ? deptObj.description_en || deptObj.description : deptObj.description) || (IS_EN ? 'Focused report workspace & approval queue for this department.' : 'Ruang laporan, analitik, dan histori khusus departemen ini.'))
                 : (multiDept
                     ? (isReportsOverview()
                         ? (IS_EN ? 'Pick a department to see its reports, charts, and history.' : 'Pilih departemen untuk melihat laporan, grafik, dan historinya.')
@@ -1335,6 +1594,9 @@ function initWorkspace() {
         window.scrollTo({ top: 0 });
     };
 
+    // Main Navigation: dial remote (hover, penunjuk, layar) dan animasi masuk, lewat GSAP.
+    initMainNav();
+
     // Submenu modul departemen (POMEC Control, Wastage Report).
     window.openDeptModule = function (tabKey) {
         closeMobileSidebar();
@@ -1343,13 +1605,6 @@ function initWorkspace() {
     };
 
     window.selectReportDepartment = function (deptCode = '') {
-        const moduleTab = moduleTabOf(deptCode);
-        if (moduleTab && hasModulePage(moduleTab)) {
-            closeMobileSidebar();
-            window.switchWorkspaceTab(moduleTab);
-            window.scrollTo({ top: 0 });
-            return;
-        }
         // "Semua Departemen" selalu kembali ke ringkasan yang bersih.
         if (!deptCode) clearReportFilters();
         reportFilterState.dept = deptCode || '';
@@ -1410,8 +1665,36 @@ function initWorkspace() {
         const avgHours = reviewDurations.length ? reviewDurations.reduce((a, b) => a + b, 0) / reviewDurations.length : NaN;
 
         const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-        setText('ri-total', filtered.length);
-        setText('ri-total-sub', `${IS_EN ? 'of' : 'dari'} ${REPORTS_DATA.length} ${IS_EN ? 'accessible reports' : 'laporan yang dapat diakses'}`);
+        // Overview departemen: total sudah ada di tengah donut, jadi kartu pertama menunjukkan periode terakhir.
+        const deptOverview = isDeptOverview();
+        const latestPeriod = base.reduce((max, r) => {
+            const d = formatWitaIsoDate(r.period_date);
+            return d > max ? d : max;
+        }, '');
+        if (deptOverview) {
+            const inLatest = base.filter((r) => formatWitaIsoDate(r.period_date) === latestPeriod).length;
+            setText('ri-total-label', IS_EN ? 'Latest Period' : 'Periode Terakhir');
+            setText('ri-total', latestPeriod ? formatWitaDateLabel(latestPeriod, IS_EN) : '-');
+            setText('ri-total-sub', latestPeriod ? `${inLatest} ${IS_EN ? (inLatest === 1 ? 'report' : 'reports') : 'laporan'}` : '-');
+        } else {
+            setText('ri-total-label', IS_EN ? 'Reports in View' : 'Laporan Terfilter');
+            setText('ri-total', filtered.length);
+            setText('ri-total-sub', `${IS_EN ? 'of' : 'dari'} ${REPORTS_DATA.length} ${IS_EN ? 'accessible reports' : 'laporan yang dapat diakses'}`);
+        }
+        // "Periode Terakhir" bisa diklik (buka laporan periode itu) hanya di overview departemen.
+        const latestTile = document.querySelector('[data-ri-jump="latest"]');
+        if (latestTile) {
+            const clickable = deptOverview && !!latestPeriod;
+            latestTile.dataset.period = clickable ? latestPeriod : '';
+            ['cursor-pointer', 'hover:border-teal', 'hover:shadow-sm', 'transition'].forEach((cls) => latestTile.classList.toggle(cls, clickable));
+            if (clickable) {
+                latestTile.setAttribute('role', 'button');
+                latestTile.setAttribute('tabindex', '0');
+                latestTile.title = IS_EN ? 'Show reports of this period' : 'Tampilkan laporan periode ini';
+            } else {
+                ['role', 'tabindex', 'title'].forEach((attr) => latestTile.removeAttribute(attr));
+            }
+        }
         setText('ri-approval', `${approvalPct}%`);
         const bar = document.getElementById('ri-approval-bar');
         if (bar) bar.style.width = `${approvalPct}%`;
@@ -1471,6 +1754,8 @@ function initWorkspace() {
                 legendEl.innerHTML = REPORT_STATUS_META.map((m, i) => {
                     const pct = base.length ? Math.round((counts[i] / base.length) * 100) : 0;
                     const active = activeStatus === m.key;
+                    // Status kosong tidak perlu baris; tetap tampil kalau sedang jadi filter aktif.
+                    if (!counts[i] && !active) return '';
                     return `<button type="button" onclick="setReportStatusFilter('${m.key}')"
                         class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg transition cursor-pointer ${active ? 'bg-slate-100 ring-1 ring-slate-300' : 'hover:bg-slate-50'}">
                         <span class="flex items-center gap-2 text-slate-600"><span class="w-2.5 h-2.5 rounded-full" style="background:${m.color}"></span>${escapeHtml(m.label)}</span>
@@ -1492,24 +1777,39 @@ function initWorkspace() {
             let endIso = todayIso;
             if (latest > todayIso) endIso = latest;
             else if (dates.length && latest < windowStart) endIso = latest;
-            const days = Array.from({ length: 14 }, (_, i) => shiftIsoDate(endIso, i - 13));
+            let days = Array.from({ length: 14 }, (_, i) => shiftIsoDate(endIso, i - 13));
+            // Overview departemen: laporan umumnya bulanan, jadi tren per bulan (6 bulan sampai periode terakhir).
+            let keyOf = (r) => formatWitaIsoDate(r.period_date);
+            let labelOf = (d) => new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', day: '2-digit', month: 'short' }).format(new Date(`${d}T12:00:00+08:00`));
+            let fullLabelOf = (d) => formatWitaDateLabel(d, IS_EN);
+            if (deptOverview) {
+                const months = [(latestPeriod || todayIso).slice(0, 7)];
+                while (months.length < 6) months.unshift(pomecPrevMonth(months[0]));
+                days = months;
+                keyOf = (r) => formatWitaIsoDate(r.period_date).slice(0, 7);
+                labelOf = (m) => new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'short', year: '2-digit' }).format(new Date(`${m}-15T12:00:00+08:00`));
+                fullLabelOf = (m) => new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'long', year: 'numeric' }).format(new Date(`${m}-15T12:00:00+08:00`));
+            }
+            setText('reports-chart-trend-title', deptOverview
+                ? (IS_EN ? 'Reports per Period Month (6 months)' : 'Laporan per Bulan Periode (6 bulan)')
+                : (IS_EN ? 'Report Trend by Period Date (14 days)' : 'Tren Laporan per Tanggal Periode (14 hari)'));
             const groups = [
                 { label: IS_EN ? 'Final (GM)' : 'Final (GM)', color: '#059669', match: (s) => s === 'approved' },
                 { label: IS_EN ? 'Awaiting GM' : 'Menunggu GM', color: '#0891B2', match: (s) => s === 'reviewed' },
-                { label: IS_EN ? 'Pending Review' : 'Menunggu Review', color: '#D97706', match: (s) => ['submitted', 'in_review'].includes(s) },
+                { label: IS_EN ? 'Awaiting HOD' : 'Menunggu HOD', color: '#D97706', match: (s) => ['submitted', 'in_review'].includes(s) },
                 { label: IS_EN ? 'Returned' : 'Perlu Revisi', color: '#F04E30', match: (s) => s === 'returned' },
                 { label: 'Draft', color: '#CBD5E1', match: (s) => s === 'draft' },
             ];
             const activeDate = reportFilterState.date;
-            setText('reports-chart-trend-range', `${formatWitaDateLabel(days[0], IS_EN)} – ${formatWitaDateLabel(days[13], IS_EN)}`);
+            setText('reports-chart-trend-range', `${fullLabelOf(days[0])} – ${fullLabelOf(days[days.length - 1])}`);
 
             upsertChart(trendCanvas, {
                 type: 'bar',
                 data: {
-                    labels: days.map((d) => new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', day: '2-digit', month: 'short' }).format(new Date(`${d}T12:00:00+08:00`))),
+                    labels: days.map(labelOf),
                     datasets: groups.map((g) => ({
                         label: g.label,
-                        data: days.map((d) => base.filter((r) => formatWitaIsoDate(r.period_date) === d && g.match(r.status)).length),
+                        data: days.map((d) => base.filter((r) => keyOf(r) === d && g.match(r.status)).length),
                         backgroundColor: days.map((d) => (!activeDate || activeDate === d) ? g.color : `${g.color}40`),
                         borderRadius: { topLeft: 4, topRight: 4 },
                         stack: 'status',
@@ -1521,25 +1821,32 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(16, 200),
+                    animation: chartStagger(days.length + 2, 200),
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
                         legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } } },
                         tooltip: {
                             callbacks: {
-                                title: (items) => formatWitaDateLabel(days[items[0].dataIndex], IS_EN),
+                                title: (items) => fullLabelOf(days[items[0].dataIndex]),
                                 footer: (items) => `${IS_EN ? 'Total' : 'Total'}: ${items.reduce((a, it) => a + it.parsed.y, 0)} • ${IS_EN ? 'click to filter' : 'klik untuk filter'}`,
                             },
                         },
                     },
                     scales: {
-                        x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 } } },
+                        x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 } } },
                         y: { stacked: true, beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { precision: 0, font: { size: 11 } } },
                     },
                     onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
                     onClick: (evt, els) => {
                         if (!els.length) return;
                         const iso = days[els[0].index];
+                        // Batang bulanan (overview departemen) membuka daftar lengkap departemen ini.
+                        if (deptOverview) {
+                            reportFilterState.list = true;
+                            renderReportsTable();
+                            renderReportHistories();
+                            return;
+                        }
                         reportFilterState.date = reportFilterState.date === iso ? '' : iso;
                         const dt = document.getElementById('report-date-filter');
                         if (dt) dt.value = reportFilterState.date;
@@ -1632,9 +1939,8 @@ function initWorkspace() {
     }
 
     function renderReportsActionQueue(actionable) {
+        // Jumlahnya sudah ada di kartu "Perlu Tindakan Saya"; di sini cukup daftarnya.
         const list = document.getElementById('reports-action-list');
-        const countEl = document.getElementById('reports-action-count');
-        if (countEl) countEl.textContent = actionable.length;
         if (!list) return;
 
         if (actionable.length === 0) {
@@ -1652,16 +1958,16 @@ function initWorkspace() {
             const waitingFrom = r.submitted_at || r.updated_at;
             const waitHours = waitingFrom ? (Date.now() - new Date(waitingFrom)) / 3600000 : NaN;
             const btn = isFix
-                ? `<button type="button" onclick="openReportEditor(${r.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-crimson text-white hover:bg-crimson-dark transition cursor-pointer">${IS_EN ? 'Revise' : 'Perbaiki'}</button>`
-                : `<button type="button" onclick="openReportDetail(${r.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-navy text-white hover:bg-navy-light transition cursor-pointer">${T.review}</button>`;
+                ? `<button type="button" onclick="openReportEditor(${r.id})" class="px-2.5 py-1 rounded-lg text-2xs font-semibold bg-crimson text-white hover:bg-crimson-dark transition cursor-pointer">${IS_EN ? 'Revise' : 'Perbaiki'}</button>`
+                : `<button type="button" onclick="openReportDetail(${r.id})" class="px-2.5 py-1 rounded-lg text-2xs font-semibold bg-navy text-white hover:bg-navy-light transition cursor-pointer">${T.review}</button>`;
             return `<li class="py-2.5 flex items-center justify-between gap-2">
                 <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                         <span class="font-mono-num font-bold text-navy">${escapeHtml(r.report_code)}</span>
-                        <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num text-[10px] font-semibold">${escapeHtml(r.department?.code || '')}</span>
+                        ${reportFilterState.dept ? '' : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num text-2xs font-semibold">${escapeHtml(r.department?.code || '')}</span>`}
                     </div>
-                    <div class="text-slate-600 truncate max-w-[200px]">${escapeHtml(r.title)}</div>
-                    <div class="text-[10px] font-mono-num ${isFix ? 'text-crimson-dark' : (waitHours > 24 ? 'text-amber-700 font-semibold' : 'text-slate-400')}">
+                    <div class="text-slate-600 truncate">${escapeHtml(r.title)}</div>
+                    <div class="text-2xs font-mono-num ${isFix ? 'text-crimson-dark' : (waitHours > 24 ? 'text-amber-700 font-semibold' : 'text-slate-400')}">
                         ${isFix ? (IS_EN ? 'Returned for revision' : 'Dikembalikan untuk revisi') : `${IS_EN ? 'Waiting' : 'Menunggu'} ${formatDurationHours(waitHours)}`}
                     </div>
                 </div>
@@ -1806,7 +2112,7 @@ function initWorkspace() {
             return;
         }
         footEl.innerHTML = `<tr>
-            <td class="py-3 px-3 text-[11px] uppercase text-slate-500">${T.total}</td>
+            <td class="py-3 px-3 text-2xs uppercase text-slate-500">${T.total}</td>
             ${cols.map((c) => {
                 if (!c.sum) return '<td class="py-3 px-3"></td>';
                 const total = editorRows.reduce((acc, r) => acc + (parseFloat(r[c.key]) || 0), 0);
@@ -2204,7 +2510,7 @@ function initWorkspace() {
             return `<dl class="grid grid-cols-2 lg:grid-cols-3 gap-2">
                 ${subsetCols.map((c) => `
                     <div class="px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                        <dt class="text-[11px] text-slate-500">${reportColLabel(c)}</dt>
+                        <dt class="text-2xs text-slate-500">${reportColLabel(c)}</dt>
                         <dd class="mt-0.5 text-sm font-semibold text-navy ${isNumericCol(c) ? 'font-mono-num' : ''}">${escapeHtml(formatReportCell(c, rows[0][c.key]) || '-')}</dd>
                     </div>`).join('')}
             </dl>`;
@@ -2236,8 +2542,8 @@ function initWorkspace() {
             const gridColsCls = { 2: 'sm:grid-cols-2', 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-4' }[Math.min(4, items.length)] || 'sm:grid-cols-4';
             return `<div class="space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">${IS_EN ? `Breakdown & Filter by ${groupCol.label_en || groupCol.label}` : `Rekap Periode & Filter per ${groupCol.label}`}</span>
-                    <span class="text-[11px] text-slate-400">${IS_EN ? 'Click a source to isolate its figures & active dates' : 'Klik salah satu sumber untuk memisahkan angka & tanggal aktifnya'}</span>
+                    <span class="text-2xs font-bold uppercase tracking-wider text-slate-500">${IS_EN ? `Breakdown & Filter by ${groupCol.label_en || groupCol.label}` : `Rekap Periode & Filter per ${groupCol.label}`}</span>
+                    <span class="text-2xs text-slate-400">${IS_EN ? 'Click a source to isolate its figures & active dates' : 'Klik salah satu sumber untuk memisahkan angka & tanggal aktifnya'}</span>
                 </div>
                 <div class="grid grid-cols-2 ${gridColsCls} gap-2.5">
                     ${items.map((grp) => {
@@ -2246,7 +2552,7 @@ function initWorkspace() {
                         const daysActive = activeDatesForGroup(grp).length;
                         const isTank = /tangki/i.test(grp);
                         const title = grp ? escapeHtml(grp) : (IS_EN ? `Combined (${groupValues.length})` : `Gabungan (${groupValues.length} Sumber)`);
-                        const metrics = primaryMetricCols.map((mc) => `<div class="font-mono-num ${mc.type === 'currency' ? 'text-[11px] text-slate-500' : 'text-sm font-extrabold text-navy'}">${escapeHtml(formatReportCell(mc, sumReportRows(subset, mc)))}</div>`).join('');
+                        const metrics = primaryMetricCols.map((mc) => `<div class="font-mono-num ${mc.type === 'currency' ? 'text-2xs text-slate-500' : 'text-sm font-extrabold text-navy'}">${escapeHtml(formatReportCell(mc, sumReportRows(subset, mc)))}</div>`).join('');
                         return `<button type="button" data-detail-group="${escapeHtml(grp)}" aria-pressed="${active}"
                             class="text-left p-3 rounded-xl border transition cursor-pointer ${active ? 'bg-navy/5 border-navy ring-1 ring-navy/30 shadow-2xs' : 'bg-white border-slate-200/80 hover:border-teal/60 hover:bg-slate-50/60'}">
                             <div class="flex items-center justify-between gap-1.5">
@@ -2254,7 +2560,7 @@ function initWorkspace() {
                                     <span class="w-2 h-2 rounded-full shrink-0 ${!grp ? 'bg-navy' : (isTank ? 'bg-amber-500' : 'bg-teal')}" aria-hidden="true"></span>
                                     <span class="truncate">${title}</span>
                                 </span>
-                                <span class="text-[10px] font-mono-num px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">${daysActive} ${IS_EN ? 'd' : 'hr'}</span>
+                                <span class="text-2xs font-mono-num px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">${daysActive} ${IS_EN ? 'd' : 'hr'}</span>
                             </div>
                             <div class="mt-1.5 space-y-0.5">${metrics}</div>
                         </button>`;
@@ -2271,15 +2577,15 @@ function initWorkspace() {
             const days = new Date(y, m, 0).getDate();
             const cells = Array.from({ length: offset }, () => '<span></span>').concat(Array.from({ length: days }, (_, i) => {
                 const iso = `${month}-${String(i + 1).padStart(2, '0')}`;
-                if (!validDates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-[11px] text-slate-300 dark:text-slate-600">${i + 1}</span>`;
+                if (!validDates.includes(iso)) return `<span class="h-8 flex items-center justify-center rounded-lg text-2xs text-slate-300 dark:text-slate-600">${i + 1}</span>`;
                 const on = iso === current;
                 return `<button type="button" data-day="${iso}" aria-pressed="${on}" aria-label="${escapeHtml(formatWitaDateLabel(iso, IS_EN))}"
-                    class="h-8 rounded-lg text-[11px] font-mono-num font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white shadow-sm' : 'bg-cyan-50 text-navy hover:bg-cyan-100 dark:bg-white/5 dark:hover:bg-white/10'}">${i + 1}</button>`;
+                    class="h-8 rounded-lg text-2xs font-mono-num font-semibold transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-teal/40 ${on ? 'bg-navy text-white shadow-sm' : 'bg-cyan-50 text-navy hover:bg-cyan-100 dark:bg-white/5 dark:hover:bg-white/10'}">${i + 1}</button>`;
             }));
             return `<div class="space-y-2">
                 <div class="text-xs font-semibold text-navy">${escapeHtml(pomecMonthName(month))}</div>
                 <div class="grid grid-cols-7 gap-1 text-center">
-                    ${weekdays.map((w) => `<span class="text-[10px] font-medium text-slate-400">${w}</span>`).join('')}
+                    ${weekdays.map((w) => `<span class="text-2xs font-medium text-slate-400">${w}</span>`).join('')}
                     ${cells.join('')}
                 </div>
             </div>`;
@@ -2294,7 +2600,7 @@ function initWorkspace() {
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div>
                         <h4 id="detail-day-title" class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'Daily detail' : 'Detail harian'}</h4>
-                        <p id="detail-day-subtitle" class="text-[11px] text-slate-500"></p>
+                        <p id="detail-day-subtitle" class="text-2xs text-slate-500"></p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2.5">
                         <div role="group" aria-label="${IS_EN ? 'Detail view mode' : 'Mode tampilan detail'}" class="inline-flex gap-1 p-1 rounded-xl bg-slate-100">
@@ -2320,7 +2626,7 @@ function initWorkspace() {
             </section>` : reportTableHtml(allRows, cols);
         // Laporan bulanan: catatan ringkasan menjadi "Ringkasan bulan" di atas detail harian.
         const summaryHtml = rpt.summary_notes
-            ? `<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs dark:bg-white/5 dark:border-white/10"><span class="font-bold text-navy uppercase tracking-wider text-[11px]">${daily ? (IS_EN ? 'Month summary' : 'Ringkasan bulan') : T.summaryNotes}</span><span class="text-slate-600 dark:text-slate-300">${escapeHtml(rpt.summary_notes)}</span></div>`
+            ? `<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs dark:bg-white/5 dark:border-white/10"><span class="font-bold text-navy uppercase tracking-wider text-2xs">${daily ? (IS_EN ? 'Month summary' : 'Ringkasan bulan') : T.summaryNotes}</span><span class="text-slate-600 dark:text-slate-300">${escapeHtml(rpt.summary_notes)}</span></div>`
             : '';
 
         // Riwayat alur dalam kalimat: siapa (peran), melakukan apa, status dari → ke, catatan, dan jarak dari langkah sebelumnya.
@@ -2369,7 +2675,7 @@ function initWorkspace() {
             const prev = histories[i + 1];
             const role = ROLE_WORD[h.user?.role] || '';
             const flow = h.to_status
-                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 dark:bg-white/5">${h.from_status ? `${escapeHtml(STATUS_WORD[h.from_status] || h.from_status)} <span aria-hidden="true">→</span> ` : ''}${escapeHtml(STATUS_WORD[h.to_status] || h.to_status)}</span>`
+                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-2xs font-semibold text-slate-600 dark:bg-white/5">${h.from_status ? `${escapeHtml(STATUS_WORD[h.from_status] || h.from_status)} <span aria-hidden="true">→</span> ` : ''}${escapeHtml(STATUS_WORD[h.to_status] || h.to_status)}</span>`
                 : '';
             return `
             <li class="flex gap-3.5">
@@ -2378,13 +2684,13 @@ function initWorkspace() {
                 </span>
                 <div class="flex-1 min-w-0 space-y-1.5">
                     <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                        <p class="text-[13px] text-slate-700 dark:text-slate-200"><strong class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</strong> ${escapeHtml(verb)}</p>
-                        <time class="font-mono-num text-[11px] text-slate-400 whitespace-nowrap" datetime="${escapeHtml(h.created_at || '')}">${escapeHtml(formatWita(h.created_at, true))}</time>
+                        <p class="text-sm text-slate-700 dark:text-slate-200"><strong class="font-semibold text-navy">${escapeHtml(h.user?.name || 'System')}</strong> ${escapeHtml(verb)}</p>
+                        <time class="font-mono-num text-2xs text-slate-400 whitespace-nowrap" datetime="${escapeHtml(h.created_at || '')}">${escapeHtml(formatWita(h.created_at, true))}</time>
                     </div>
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-slate-500">
                         ${role ? `<span>${escapeHtml(role)}</span>` : ''}
                         ${flow}
-                        ${rev ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold">${IS_EN ? `Revision ${rev}` : `Revisi ke-${rev}`}</span>` : ''}
+                        ${rev ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-2xs font-semibold">${IS_EN ? `Revision ${rev}` : `Revisi ke-${rev}`}</span>` : ''}
                         ${prev ? `<span class="text-slate-400">${escapeHtml(gapText(timeOf(h) - timeOf(prev)))} ${IS_EN ? 'after the previous step' : 'setelah langkah sebelumnya'}</span>` : `<span class="text-slate-400">${IS_EN ? 'First step' : 'Langkah pertama'}</span>`}
                     </div>
                     ${h.note ? `<p class="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/70 text-xs text-slate-600 dark:bg-white/5 dark:border-white/10"><span class="font-semibold text-slate-500">${IS_EN ? 'Note' : 'Catatan'}:</span> ${escapeHtml(h.note)}</p>` : ''}
@@ -2423,7 +2729,7 @@ function initWorkspace() {
             <div class="p-4 rounded-2xl bg-cyan-50/70 border border-cyan-200 space-y-3">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                     <div class="text-xs font-bold text-navy uppercase tracking-wider">${IS_EN ? 'GM Approval (final)' : 'Persetujuan GM (final)'}</div>
-                    <div class="text-[11px] text-slate-500">${IS_EN ? 'Approved by HOD' : 'Disetujui HOD'}: <strong class="text-navy">${escapeHtml(rpt.reviewer?.name || '-')}</strong>${rpt.reviewed_at ? ` · ${escapeHtml(formatWita(rpt.reviewed_at, true))}` : ''}</div>
+                    <div class="text-2xs text-slate-500">${IS_EN ? 'Approved by HOD' : 'Disetujui HOD'}: <strong class="text-navy">${escapeHtml(rpt.reviewer?.name || '-')}</strong>${rpt.reviewed_at ? ` · ${escapeHtml(formatWita(rpt.reviewed_at, true))}` : ''}</div>
                 </div>
                 <div id="gm-approve-error" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-crimson-dark"></div>
                 <textarea id="gm-approve-note" rows="2" placeholder="${escapeHtml(IS_EN ? 'Note for staff (required when rejecting)' : 'Catatan untuk staf (wajib saat menolak)')}"
@@ -2436,12 +2742,12 @@ function initWorkspace() {
                         ${IS_EN ? 'Reject to Staff' : 'Tolak ke Staf'}
                     </button>
                 </div>
-                <p class="text-[11px] text-slate-500">${IS_EN ? 'Rejected reports go back to staff; after revision they are reviewed by the HOD again.' : 'Laporan yang ditolak kembali ke staf; setelah direvisi akan diperiksa HOD lagi.'}</p>
+                <p class="text-2xs text-slate-500">${IS_EN ? 'Rejected reports go back to staff; after revision they are reviewed by the HOD again.' : 'Laporan yang ditolak kembali ke staf; setelah direvisi akan diperiksa HOD lagi.'}</p>
             </div>
         ` : '';
 
         // Laporan POMEC: isi dari Excel. Staf mengirim draft atau mengunggah ulang perbaikan.
-        const canInputRpt = CURRENT_USER.role === 'it_admin' || (CURRENT_USER.inputtableDepartmentIds || []).includes(rpt.department_id);
+        const canInputRpt = ['gm', 'it_admin'].includes(CURRENT_USER.role) || (CURRENT_USER.inputtableDepartmentIds || []).includes(rpt.department_id);
         const pomecBtn = (action, label, tone) => `<button type="button" onclick="pomecReportAction(${rpt.id}, '${action}')" class="px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${tone}">${label}</button>`;
         const pomecActions = rpt.pomec_import_id ? `
             <div class="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -2501,7 +2807,7 @@ function initWorkspace() {
                 ? `<span class="w-7 h-7 rounded-full bg-crimson text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="${ICON.back}"/></svg></span>`
                 : done
                     ? `<span class="w-7 h-7 rounded-full bg-teal text-white flex items-center justify-center"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="${ICON.check}"/></svg></span>`
-                    : `<span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num ${current ? 'bg-white border-2 border-navy text-navy ring-4 ring-navy/10 dark:bg-transparent' : 'bg-white border border-slate-300 text-slate-400 dark:bg-transparent dark:border-white/20'}">${i + 1}</span>`;
+                    : `<span class="w-7 h-7 rounded-full flex items-center justify-center text-2xs font-bold font-mono-num ${current ? 'bg-white border-2 border-navy text-navy ring-4 ring-navy/10 dark:bg-transparent' : 'bg-white border border-slate-300 text-slate-400 dark:bg-transparent dark:border-white/20'}">${i + 1}</span>`;
             const connector = i < steps.length - 1
                 ? `<span class="flex-1 h-0.5 rounded-full mx-1.5 ${done && (i < currentStep || rpt.status === 'approved') ? 'bg-teal' : 'bg-slate-200 dark:bg-white/10'}" aria-hidden="true"></span>`
                 : '';
@@ -2510,8 +2816,8 @@ function initWorkspace() {
             return `<li class="flex-1 min-w-0 ${i === steps.length - 1 ? 'flex-none' : ''}">
                 <div class="flex items-center">${dot}${connector}</div>
                 <div class="mt-2 pr-2">
-                    <div class="text-[11px] font-semibold ${returnedHere ? 'text-crimson-dark' : (done || current ? 'text-navy' : 'text-slate-400')}">${escapeHtml(text)}</div>
-                    <div class="text-[10px] text-slate-400">${actor}${when ? ` · ${escapeHtml(when)}` : ''}</div>
+                    <div class="text-2xs font-semibold ${returnedHere ? 'text-crimson-dark' : (done || current ? 'text-navy' : 'text-slate-400')}">${escapeHtml(text)}</div>
+                    <div class="text-2xs text-slate-400">${actor}${when ? ` · ${escapeHtml(when)}` : ''}</div>
                 </div>
             </li>`;
         }).join('');
@@ -2531,12 +2837,12 @@ function initWorkspace() {
         const periodLabel = rpt.period_type === 'monthly'
             ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { month: 'long', year: 'numeric', timeZone: 'Asia/Makassar' }).format(new Date(`${String(rpt.period_date).slice(0, 10)}T12:00:00+08:00`))
             : `${formatWitaDateLabel(rpt.period_date, IS_EN)}${rpt.period_type === 'weekly' ? (IS_EN ? ' (week)' : ' (mingguan)') : ''}`;
-        const metaItem = (label, value) => `<div><dt class="text-[11px] text-slate-400">${label}</dt><dd class="mt-0.5 text-[13px] font-semibold text-navy">${value}</dd></div>`;
+        const metaItem = (label, value) => `<div><dt class="text-2xs text-slate-400">${label}</dt><dd class="mt-0.5 text-sm font-semibold text-navy">${value}</dd></div>`;
         const workflowStepperHtml = `
             <section class="rounded-2xl border border-slate-200/80 p-5 space-y-5" aria-label="${IS_EN ? 'Report status' : 'Status laporan'}">
                 <div class="flex flex-wrap items-center gap-3">
                     <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${pillTone}"><span class="w-1.5 h-1.5 rounded-full bg-current" aria-hidden="true"></span>${escapeHtml(STATUS_WORD[rpt.status] || rpt.status)}</span>
-                    <p class="text-[13px] text-slate-600 dark:text-slate-300">${escapeHtml(headline)}</p>
+                    <p class="text-sm text-slate-600 dark:text-slate-300">${escapeHtml(headline)}</p>
                 </div>
                 <ol class="flex items-start">${stepsHtml}</ol>
                 <dl class="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-100 dark:border-white/10">
@@ -2564,7 +2870,7 @@ function initWorkspace() {
             <section class="border border-slate-200/80 rounded-2xl p-5 space-y-4" aria-labelledby="detail-history-title">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                     <h4 id="detail-history-title" class="text-xs font-bold text-navy uppercase tracking-wider">${T.workflowHistory}</h4>
-                    ${historySummary ? `<span class="text-[11px] text-slate-500">${escapeHtml(historySummary)}</span>` : ''}
+                    ${historySummary ? `<span class="text-2xs text-slate-500">${escapeHtml(historySummary)}</span>` : ''}
                 </div>
                 ${historiesHtml ? `<ol class="space-y-4">${historiesHtml}</ol>` : `<p class="text-xs text-slate-400">${IS_EN ? 'No activity yet.' : 'Belum ada aktivitas.'}</p>`}
             </section>
@@ -2727,8 +3033,7 @@ function initWorkspace() {
             // Keluarkan dari antrean GM di dashboard.
             document.querySelector(`[data-gm-queue-id="${reportId}"]`)?.remove();
             const left = document.querySelectorAll('[data-gm-queue-id]').length;
-            const countEl = document.getElementById('gm-queue-count');
-            if (countEl) countEl.textContent = left;
+            document.querySelectorAll('[data-gm-queue-count]').forEach((el) => { el.textContent = left; });
             document.getElementById('gm-queue-empty')?.classList.toggle('hidden', left > 0);
             window.closeModal('modal-report-detail');
         } catch {
@@ -2840,9 +3145,9 @@ function initWorkspace() {
         const tile = (tone, label, value, sub) => {
             const [box, labelCls, valueCls, subCls] = tones[tone];
             return `<div class="rounded-xl border ${box} p-3.5 space-y-1">
-                <dt class="text-[11px] font-medium ${labelCls}">${label}</dt>
-                <dd class="text-xl font-heading font-extrabold font-mono-num ${valueCls}">${value}</dd>
-                <dd class="text-[10px] font-mono-num ${subCls}">${sub}</dd>
+                <dt class="text-2xs font-medium ${labelCls}">${label}</dt>
+                <dd class="text-2xl font-heading font-extrabold font-mono-num ${valueCls}">${value}</dd>
+                <dd class="text-2xs font-mono-num ${subCls}">${sub}</dd>
             </div>`;
         };
 
@@ -2900,7 +3205,7 @@ function initWorkspace() {
     // Pemilih periode Tahun + Bulan (POMEC, Wastage, Receiving): dropdown bulan maksimal 12 opsi berapa pun tahun datanya.
     // Dropdown tahun dibuat sekali di depan select bulan; ganti tahun memilih bulan terbaru di tahun itu
     // lalu memicu 'change' pada select bulan, jadi handler tiap modul tetap satu-satunya sumber state.
-    function renderMonthPicker(monthSelect, months, current, suffix = () => '') {
+    function renderMonthPicker(monthSelect, months, current) {
         let yearSelect = monthSelect.previousElementSibling;
         if (!yearSelect?.hasAttribute('data-year-select')) {
             yearSelect = document.createElement('select');
@@ -2923,7 +3228,7 @@ function initWorkspace() {
         const monthLabel = new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { month: 'long', timeZone: 'Asia/Makassar' });
         monthSelect.innerHTML = months.length
             ? months.filter((m) => m.startsWith(year))
-                .map((m) => `<option value="${m}">${escapeHtml(monthLabel.format(new Date(`${m}-15T12:00:00+08:00`)) + suffix(m))}</option>`).join('')
+                .map((m) => `<option value="${m}">${escapeHtml(monthLabel.format(new Date(`${m}-15T12:00:00+08:00`)))}</option>`).join('')
             : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
         monthSelect.value = current;
     }
@@ -3031,9 +3336,9 @@ function initWorkspace() {
         }
 
         stats.innerHTML = ['electricity', 'water'].includes(pomecType) ? pomecUtilityTiles(rows, typeRows) : items.map(([label, value, hint, tone = 'text-slate-400']) => `<div>
-            <dt class="text-[11px] text-slate-500">${label}</dt>
+            <dt class="text-2xs text-slate-500">${label}</dt>
             <dd class="text-base font-heading font-bold font-mono-num text-navy">${value}</dd>
-            <dd class="text-[11px] ${tone}">${hint}</dd>
+            <dd class="text-2xs ${tone}">${hint}</dd>
         </div>`).join('');
 
         // Rincian per meter hanya berguna kalau meternya lebih dari satu.
@@ -3093,7 +3398,7 @@ function initWorkspace() {
     };
     const pomecStatusBadge = (status) => {
         const [label, tone] = POMEC_STATUS[status] || [status || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-2xs font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
     };
     const pomecUnitHtml = (type) => `<span class="text-slate-400 font-normal">${escapeHtml(pomecUnit(type))}</span>`;
 
@@ -3167,8 +3472,9 @@ function initWorkspace() {
         };
         const yesterday = dayNo(formatWitaIsoDate(new Date())) - 1;
         // Antrean laporan: satu ringkasan yang bisa diklik, bukan diulang per utilitas.
-        const queue = pomecRoot.dataset.inputOnly !== '1' ? '' : [
+        const queue = [
             ['submitted', IS_EN ? 'awaiting HOD' : 'menunggu HOD', 'bg-amber-50 text-amber-800 border-amber-200', ['submitted', 'in_review']],
+            ['reviewed', IS_EN ? 'awaiting GM' : 'menunggu GM', 'bg-cyan-50 text-teal border-cyan-200', ['reviewed']],
             ['returned', IS_EN ? 'returned' : 'dikembalikan', 'bg-rose-50 text-crimson-dark border-rose-200', ['returned']],
             ['draft', IS_EN ? 'in draft' : 'masih draft', 'bg-slate-50 text-slate-600 border-slate-200', ['draft']],
         ].map(([filter, label, tone, statuses]) => {
@@ -3186,9 +3492,10 @@ function initWorkspace() {
                 : (IS_EN ? 'no data yet' : 'belum ada data');
             return [`<span class="inline-flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full ${latest ? 'bg-amber-500' : 'bg-slate-300'}" aria-hidden="true"></span><span class="font-semibold text-navy">${escapeHtml(pomecLabel(type))}</span><span class="font-semibold text-amber-700">${note}</span></span>`];
         });
-        box.classList.toggle('hidden', !behind.length && !queue);
-        box.innerHTML = `<span class="font-semibold text-slate-600">${IS_EN ? 'Needs attention' : 'Perlu perhatian'}</span>${behind.join('')}`
-            + (queue ? `<span class="flex flex-wrap gap-1.5">${queue}</span>` : '');
+        // Pola sama dengan Wastage & Receiving: data terakhir, yang tertinggal, lalu antrean laporan di kanan.
+        const last = POMEC_RECORDS.reduce((max, r) => (r.reading_date > max ? r.reading_date : max), '');
+        box.innerHTML = `<span>${IS_EN ? 'Latest daily record' : 'Data harian terakhir'}: <strong class="font-mono-num text-navy">${last ? escapeHtml(formatWitaDateLabel(last, IS_EN)) : (IS_EN ? 'No data yet' : 'Belum ada data')}</strong></span>${behind.join('')}`
+            + `<span class="flex flex-wrap gap-1.5 ml-auto">${queue}</span>`;
     }
 
     // Kartu KPI, dashboard HOD/staf, dan dashboard GM: bulan terakhir yang ada datanya,
@@ -3233,7 +3540,7 @@ function initWorkspace() {
                     : { text: '', tone: '' };
                 return `<li class="flex items-baseline justify-between gap-3 py-1.5">
                     <span class="inline-flex items-center gap-2 text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${pomecColor(t)}" aria-hidden="true"></span>${escapeHtml(pomecLabel(t))}</span>
-                    <span class="text-right font-mono-num"><span class="font-semibold text-navy">${rows.length ? pomecQty(pomecSum(rows, 'total_usage')) : '-'}</span> ${pomecUnitHtml(t)}<span class="block text-[10px] font-semibold ${trend.tone}">${trend.text}</span></span>
+                    <span class="text-right font-mono-num"><span class="font-semibold text-navy">${rows.length ? pomecQty(pomecSum(rows, 'total_usage')) : '-'}</span> ${pomecUnitHtml(t)}<span class="block text-2xs font-semibold ${trend.tone}">${trend.text}</span></span>
                 </li>`;
             }).join('');
         }
@@ -3242,7 +3549,7 @@ function initWorkspace() {
         set('gm-pomec-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
         set('gm-pomec-cost', total);
         set('gm-pomec-avg', priced.length ? pomecRupiah(pomecPerDay(priced, 'cost')) : '-');
-        set('gm-pomec-trend', change.text || '-', `text-base font-heading font-bold font-mono-num truncate ${change.tone || 'text-slate-400'}`);
+        set('gm-pomec-trend', change.text, `font-semibold ${change.tone}`);
         set('dash-trend-title', title);
         set('dash-trend-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
         if (costTypes.length) {
@@ -3261,7 +3568,7 @@ function initWorkspace() {
             pomecDrawChart(
                 canvas,
                 costTypes.map((t) => ({ label: pomecLabel(t), rows: priced.filter((r) => r.utility_type === t), key: 'cost', color: pomecColor(t) })),
-                { name: title, format: (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)), legend: true, axis: 'Rp', free: false },
+                { name: title, format: (v, short) => (short ? `Rp ${compact.format(v)}` : pomecRupiah(v)), legend: true, axis: 'Rp', free: false, simple: canvas.id === 'gm-chart-pomec-trend', large: canvas.id === 'gm-chart-pomec-trend' },
             );
         } finally {
             [pomecMonth, pomecView] = saved;
@@ -3299,7 +3606,7 @@ function initWorkspace() {
         const passed = nums.filter((d) => dateOf(d) <= today).length;
 
         grid.style.gridTemplateColumns = `5.75rem repeat(${days}, minmax(0, 1fr)) 2.75rem`;
-        const header = '<span></span>' + nums.map((d) => `<span class="text-center font-mono-num text-[9px] ${dateOf(d) === today ? 'font-bold text-navy' : 'text-slate-400'}">${d}</span>`).join('')
+        const header = '<span></span>' + nums.map((d) => `<span class="text-center font-mono-num text-2xs ${dateOf(d) === today ? 'font-bold text-navy' : 'text-slate-400'}">${d}</span>`).join('')
             + `<span class="text-right text-slate-400">${IS_EN ? 'Days' : 'Hari'}</span>`;
         const rows = sources.map(({ key: t, label, color }) => {
             let done = 0;
@@ -3315,7 +3622,7 @@ function initWorkspace() {
             const full = passed > 0 && done >= passed;
             return `<span class="inline-flex items-center gap-1.5 min-w-0 text-xs text-slate-600"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${color}" aria-hidden="true"></span><span class="truncate">${escapeHtml(label)}</span></span>`
                 + cells
-                + `<span class="text-right font-mono-num text-[11px] font-semibold ${full ? 'text-emerald-700' : 'text-navy'}">${done}/${passed}</span>`;
+                + `<span class="text-right font-mono-num text-2xs font-semibold ${full ? 'text-emerald-700' : 'text-navy'}">${done}/${passed}</span>`;
         }).join('');
         grid.innerHTML = header + rows;
 
@@ -3397,9 +3704,9 @@ function initWorkspace() {
         const pricedB = pricedOf(pomecCmpB);
         const costChange = pomecChange(pomecPerDay(pricedA, 'cost'), pomecPerDay(pricedB, 'cost'), pomecCmpB);
         const kpi = (label, value, hint, tone = 'text-navy') => `<div>
-            <dt class="text-[11px] text-slate-500">${label}</dt>
-            <dd class="text-xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
-            <dd class="text-[11px] text-slate-500">${hint}</dd>
+            <dt class="text-2xs text-slate-500">${label}</dt>
+            <dd class="text-2xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
+            <dd class="text-2xs text-slate-500">${hint}</dd>
         </div>`;
         const perDayText = IS_EN ? 'day' : 'hari';
         const costHint = (priced) => (priced.length
@@ -3416,9 +3723,9 @@ function initWorkspace() {
         // Utilitas dengan lebih dari satu meter (dan listrik: LWBP/WBP) bisa dibuka untuk rinciannya.
         const cell = (rows, type, small = false) => {
             if (!rows.length) return '<span class="text-slate-300">—</span>';
-            const cost = rows.some((r) => r.cost !== null) ? `<div class="text-[11px] text-slate-500">${pomecRupiah(pomecSum(rows, 'cost'))}</div>` : '';
+            const cost = rows.some((r) => r.cost !== null) ? `<div class="text-2xs text-slate-500">${pomecRupiah(pomecSum(rows, 'cost'))}</div>` : '';
             return `<div><span class="${small ? 'font-medium text-slate-600' : 'font-semibold text-navy'}">${pomecQty(pomecSum(rows, 'total_usage'))}</span> ${pomecUnitHtml(type)}</div>
-                <div class="text-[11px] text-slate-500">${pomecQty(pomecDailyAverage(rows))} ${escapeHtml(pomecUnit(type))}/${perDayText}</div>${cost}`;
+                <div class="text-2xs text-slate-500">${pomecQty(pomecDailyAverage(rows))} ${escapeHtml(pomecUnit(type))}/${perDayText}</div>${cost}`;
         };
         // "▲ 3,2% vs Okt 2026" cukup jadi "▲ 3,2%": nama bulan sudah ada di kepala kolom.
         const pct = (change) => escapeHtml(change.text.replace(/ vs .*/, '') || '-');
@@ -3426,8 +3733,8 @@ function initWorkspace() {
             const usage = pomecChange(pomecDailyAverage(a), pomecDailyAverage(b), pomecCmpB);
             const hasCost = a.some((r) => r.cost !== null) || b.some((r) => r.cost !== null);
             const cost = hasCost ? pomecChange(pomecPerDay(a.filter((r) => r.cost !== null), 'cost'), pomecPerDay(b.filter((r) => r.cost !== null), 'cost'), pomecCmpB) : null;
-            return `<div class="font-semibold ${usage.tone}">${pct(usage)} <span class="font-normal text-[11px] text-slate-500">${IS_EN ? 'consumption' : 'pemakaian'}</span></div>
-                ${cost ? `<div class="font-semibold ${cost.tone}">${pct(cost)} <span class="font-normal text-[11px] text-slate-500">${IS_EN ? 'cost' : 'biaya'}</span></div>` : ''}`;
+            return `<div class="font-semibold ${usage.tone}">${pct(usage)} <span class="font-normal text-2xs text-slate-500">${IS_EN ? 'consumption' : 'pemakaian'}</span></div>
+                ${cost ? `<div class="font-semibold ${cost.tone}">${pct(cost)} <span class="font-normal text-2xs text-slate-500">${IS_EN ? 'cost' : 'biaya'}</span></div>` : ''}`;
         };
         const share = (rows) => {
             const total = pomecSum(rows, 'lwbp_value') + pomecSum(rows, 'wbp_value');
@@ -3474,8 +3781,8 @@ function initWorkspace() {
             const rows = rowsOf(month, type).filter((r) => r.cost !== null);
             return rows.length ? Math.round(pomecPerDay(rows, 'cost')) : null;
         };
-        Chart.getChart(canvas)?.destroy();
-        new Chart(canvas, {
+        destroyChart(canvas);
+        makeChart(canvas, {
             type: 'bar',
             data: {
                 labels: costTypes.map(pomecLabel),
@@ -3500,8 +3807,8 @@ function initWorkspace() {
                         grace: '10%',
                         grid: { color: chartGridColor() },
                         border: { display: false },
-                        title: { display: true, text: 'Rp', font: { size: 10, weight: '600' } },
-                        ticks: { font: { size: 10 }, callback: (v) => `Rp ${compact.format(v)}` },
+                        title: { display: true, text: 'Rp', font: { size: 11, weight: '600' } },
+                        ticks: { font: { size: 11 }, callback: (v) => `Rp ${compact.format(v)}` },
                     },
                 },
             },
@@ -3635,8 +3942,8 @@ function initWorkspace() {
         const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
         const canvas = document.getElementById('pomec-cmp-daily');
         canvas.setAttribute('aria-label', document.getElementById('pomec-cmp-daily-note').textContent);
-        Chart.getChart(canvas)?.destroy();
-        new Chart(canvas, {
+        destroyChart(canvas);
+        makeChart(canvas, {
             type: 'bar',
             data: {
                 labels,
@@ -3670,14 +3977,14 @@ function initWorkspace() {
                     },
                 },
                 scales: {
-                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkipPadding: 8 } },
                     y: {
                         beginAtZero: true,
                         grace: '10%',
                         grid: { color: chartGridColor() },
                         border: { display: false },
-                        title: { display: true, text: unit, font: { size: 10, weight: '600' } },
-                        ticks: { font: { size: 10 }, maxTicksLimit: 6, callback: (v) => (isCost ? `Rp ${compact.format(v)}` : pomecQty(v)) },
+                        title: { display: true, text: unit, font: { size: 11, weight: '600' } },
+                        ticks: { font: { size: 11 }, maxTicksLimit: 6, callback: (v) => (isCost ? `Rp ${compact.format(v)}` : pomecQty(v)) },
                     },
                 },
             },
@@ -3716,11 +4023,11 @@ function initWorkspace() {
         const pieReason = IS_EN ? 'Pie/Doughnut needs at least 2 series' : 'Pie/Donat butuh minimal 2 seri';
         const warnings = [];
         if (['pie', 'doughnut'].includes(pomecChartType)) {
-            if (pomecType === 'all') warnings.push(IS_EN ? 'Consumption cards have 1 series each — they stay 3D Column.' : 'Kartu pemakaian per utilitas hanya 1 seri — tetap Kolom 3D.');
-            if (singleSeries) warnings.push(IS_EN ? 'The chart on this tab has 1 series — shown as 3D Column.' : 'Grafik di tab ini hanya 1 seri — ditampilkan sebagai Kolom 3D.');
+            if (pomecType === 'all') warnings.push(IS_EN ? 'Consumption cards have 1 series each — they stay Column.' : 'Kartu pemakaian per utilitas hanya 1 seri — tetap Kolom.');
+            if (singleSeries) warnings.push(IS_EN ? 'The chart on this tab has 1 series — shown as Column.' : 'Grafik di tab ini hanya 1 seri — ditampilkan sebagai Kolom.');
         }
         if (['line', 'area'].includes(pomecChartType) && pomecType !== 'compare') {
-            warnings.push(IS_EN ? 'Share charts (composition) are shown as 3D Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom 3D.');
+            warnings.push(IS_EN ? 'Share charts (composition) are shown as Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom.');
         }
         const warningBox = document.getElementById('pomec-chart-warning');
         warningBox.textContent = warnings.join(' ');
@@ -3791,7 +4098,7 @@ function initWorkspace() {
                     accessor: (r) => Number(r.total_usage || 0),
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
-                    cell: (r) => `<span class="font-semibold text-navy">${pomecQty(r.total_usage)}</span>${r.utility_type === 'electricity' ? `<div class="text-[10px] text-slate-500">LWBP ${pomecQty(r.lwbp_value)} · WBP ${pomecQty(r.wbp_value)}</div>` : ''}`,
+                    cell: (r) => `<span class="font-semibold text-navy">${pomecQty(r.total_usage)}</span>${r.utility_type === 'electricity' ? `<div class="text-2xs text-slate-500">LWBP ${pomecQty(r.lwbp_value)} · WBP ${pomecQty(r.wbp_value)}</div>` : ''}`,
                 },
                 {
                     id: 'cost',
@@ -3875,8 +4182,8 @@ function initWorkspace() {
                 },
             },
             scales: {
-                x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
-                y: { stacked: true, beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 10 }, maxTicksLimit: ticks, callback: (v) => format(v, true) } },
+                x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkipPadding: 8 } },
+                y: { stacked: true, beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 11 }, maxTicksLimit: ticks, callback: (v) => format(v, true) } },
             },
         };
     }
@@ -3894,7 +4201,7 @@ function initWorkspace() {
             const { ctx, chartArea } = chart;
             let lastRight = -Infinity;
             ctx.save();
-            ctx.font = `700 10px ${Chart.defaults.font.family}`;
+            ctx.font = `700 11px ${Chart.defaults.font.family}`;
             ctx.fillStyle = isDarkTheme() ? '#E2E8F0' : '#0F2942';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
@@ -3987,14 +4294,14 @@ function initWorkspace() {
     };
 
     // series = [{ label, rows, key, color }]
-    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6, simple = false, axis = '', free = true, highlight = null, onPick = null }) {
+    function pomecDrawChart(canvas, series, { name, format, legend = false, ticks = 6, simple = false, axis = '', free = true, highlight = null, onPick = null, large = false }) {
         const view = pomecView;
         const isPie = ['pie', 'doughnut'].includes(pomecChartType);
         // Pie butuh minimal dua bagian; grafik satu seri (mis. kartu kecil) tetap batang 3D.
         const type = free && !(isPie && series.length < 2) ? pomecChartType : 'bar';
         if (free && !simple) {
             pomecChartNote(canvas.parentElement.parentElement, type !== pomecChartType
-                ? (IS_EN ? `${pomecTypeName(pomecChartType)} needs at least 2 series — this chart is shown as 3D Column.` : `${pomecTypeName(pomecChartType)} butuh minimal 2 seri — grafik ini ditampilkan sebagai Kolom 3D.`)
+                ? (IS_EN ? `${pomecTypeName(pomecChartType)} needs at least 2 series — this chart is shown as Column.` : `${pomecTypeName(pomecChartType)} butuh minimal 2 seri — grafik ini ditampilkan sebagai Kolom.`)
                 : '');
         }
         // Garis biasa tidak ditumpuk (tiap seri garisnya sendiri); batang dan area mengikuti pilihan.
@@ -4061,14 +4368,14 @@ function initWorkspace() {
         const labels = buckets.map((b) => (view === 'day' ? b.label : [b.label, `${b.days} ${IS_EN ? `${(b.days) === 1 ? 'day' : 'days'}` : 'hari'}${highlight?.has(b.key) ? ` · ${highlight.get(b.key)}` : ''}`]));
 
         // Selalu dibuat ulang: jenis dan jumlah dataset berubah antar tampilan.
-        Chart.getChart(canvas)?.destroy();
+        destroyChart(canvas);
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', `${pomecPeriod(view)}: ${name}`);
         const options = pomecBarOptions(buckets, format, legend, ticks, view);
         options.scales.x.stacked = stack;
         options.scales.y.stacked = stack;
         // Satuan di sumbu: jelas mana pemakaian (kWh, m³, …) dan mana biaya (Rp).
-        if (axis) options.scales.y.title = { display: true, text: axis, font: { size: 10, weight: '600' } };
+        if (axis) options.scales.y.title = { display: true, text: axis, font: { size: 11, weight: '600' } };
         options.onHover = (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; };
         options.onClick = (e, els, chart) => (onPick
             ? els[0] && onPick(buckets[els[0].index])
@@ -4077,11 +4384,17 @@ function initWorkspace() {
         if (marks.some(Boolean)) options.scales.y.grace = '15%';
         // Ruang di kanan-atas untuk sisi 3D batang.
         options.layout = { padding: { top: 6, right: 10 } };
-        new Chart(canvas, { type: 'bar', data: { labels, datasets }, options, plugins: [pomecMarker(marks, format)] });
+        // Executive Dashboard: huruf sumbu dan legenda lebih besar untuk GM.
+        if (large) {
+            options.scales.x.ticks.font = { size: 11 };
+            options.scales.y.ticks.font = { size: 11 };
+            if (options.plugins.legend.labels) options.plugins.legend.labels.font = { size: 11 };
+        }
+        makeChart(canvas, { type: 'bar', data: { labels, datasets }, options, plugins: [pomecMarker(marks, format)] });
     }
 
     const pomecTypeName = (type) => ({
-        bar: IS_EN ? '3D Column' : 'Kolom 3D', line: IS_EN ? 'Line' : 'Garis', area: 'Area', pie: 'Pie', doughnut: IS_EN ? 'Doughnut' : 'Donat',
+        bar: IS_EN ? 'Column' : 'Kolom', line: IS_EN ? 'Line' : 'Garis', area: 'Area', pie: 'Pie', doughnut: IS_EN ? 'Doughnut' : 'Donat',
     })[type];
 
     // Validasi: kalau jenis pilihan tidak bisa dipakai di grafik ini, tulis alasannya di bawah grafik (bukan diam-diam berganti).
@@ -4095,7 +4408,7 @@ function initWorkspace() {
         if (!note) {
             note = document.createElement('p');
             note.dataset.chartNote = '';
-            note.className = 'text-[11px] text-amber-700';
+            note.className = 'text-2xs text-amber-700';
             container.appendChild(note);
         }
         note.textContent = `ⓘ ${text}`;
@@ -4106,11 +4419,11 @@ function initWorkspace() {
         const totals = bars.map((dataset) => dataset.data.reduce((sum, v) => sum + (v || 0), 0));
         const total = totals.reduce((sum, v) => sum + v, 0) || 1;
         const share = (v) => pomecQty(Math.round((v / total) * 1000) / 10);
-        Chart.getChart(canvas)?.destroy();
+        destroyChart(canvas);
         canvas.setAttribute('role', 'img');
         canvas.setAttribute('aria-label', `${pomecPeriod(view)}: ${name}`);
         canvas.style.cursor = 'default';
-        new Chart(canvas, {
+        makeChart(canvas, {
             type,
             data: {
                 labels: series.map((item, i) => `${item.label} · ${share(totals[i])}%`),
@@ -4137,7 +4450,7 @@ function initWorkspace() {
         const canvas = document.getElementById(`${id}-chart`);
         const parts = items.filter((item) => item.value > 0);
         box.classList.toggle('hidden', parts.length < 2);
-        Chart.getChart(canvas)?.destroy();
+        destroyChart(canvas);
         if (parts.length < 2) return false;
         const total = parts.reduce((sum, item) => sum + item.value, 0);
         const share = (value) => pomecQty(Math.round((value / total) * 1000) / 10);
@@ -4145,17 +4458,17 @@ function initWorkspace() {
         // (komposisi bukan deret waktu, jadi garis/area tidak bermakna di sini).
         const type = ['pie', 'doughnut'].includes(pomecChartType) ? pomecChartType : 'bar';
         pomecChartNote(box, ['line', 'area'].includes(pomecChartType)
-            ? (IS_EN ? `A share is not a time series — ${pomecTypeName(pomecChartType)} is shown as 3D Column here.` : `Porsi bukan deret waktu — ${pomecTypeName(pomecChartType)} ditampilkan sebagai Kolom 3D di sini.`)
+            ? (IS_EN ? `A share is not a time series — ${pomecTypeName(pomecChartType)} is shown as Column here.` : `Porsi bukan deret waktu — ${pomecTypeName(pomecChartType)} ditampilkan sebagai Kolom di sini.`)
             : '');
         // Total di tengah hanya untuk donat (ada lubangnya).
-        document.getElementById(`${id}-center`).innerHTML = type !== 'doughnut' ? '' : `<span class="text-[10px] text-slate-500">${escapeHtml(centerLabel)}</span>
+        document.getElementById(`${id}-center`).innerHTML = type !== 'doughnut' ? '' : `<span class="text-2xs text-slate-500">${escapeHtml(centerLabel)}</span>
             <span class="text-sm font-heading font-bold font-mono-num text-navy">${escapeHtml(format(total, true))}</span>`;
         document.getElementById(`${id}-legend`).innerHTML = parts.map((item) => `<li class="flex items-baseline justify-between gap-3">
             <span class="inline-flex items-center gap-2 min-w-0 text-slate-600"><span class="w-2.5 h-2.5 rounded-sm shrink-0" style="background-color:${item.color}" aria-hidden="true"></span><span class="truncate">${escapeHtml(item.label)}</span></span>
             <span class="text-right font-mono-num whitespace-nowrap"><span class="font-semibold text-navy">${share(item.value)}%</span> <span class="text-slate-500">${escapeHtml(format(item.value, true))}</span></span>
         </li>`).join('');
         const tooltip = { callbacks: { label: (item) => `${item.label}: ${format(item.raw)} (${share(item.raw)}%)` } };
-        new Chart(canvas, type === 'bar'
+        makeChart(canvas, type === 'bar'
             ? {
                 type: 'bar',
                 data: {
@@ -4247,7 +4560,7 @@ function initWorkspace() {
         // Tanpa data biaya: kartunya disembunyikan, bukan ditampilkan kosong.
         document.getElementById('pomec-cost-card').classList.toggle('hidden', !costTypes.length);
         if (!costTypes.length) {
-            Chart.getChart(costCanvas)?.destroy();
+            destroyChart(costCanvas);
         } else {
             const monthTypes = costTypes.filter((t) => priced.some((r) => r.utility_type === t));
             document.getElementById('pomec-cost-title').textContent = `${IS_EN ? 'Utility Cost' : 'Biaya Utilitas'} · ${pomecMonthName(pomecMonth)}`;
@@ -4263,7 +4576,7 @@ function initWorkspace() {
             document.getElementById('pomec-cost-vs-label').textContent = `${IS_EN ? 'Daily vs' : 'Harian vs'} ${pomecMonthName(pomecCompareMonth())}`;
             const vs = document.getElementById('pomec-cost-vs');
             vs.textContent = change.text || '-';
-            vs.className = `text-xl font-heading font-extrabold font-mono-num ${change.tone || 'text-slate-400'}`;
+            vs.className = `text-2xl font-heading font-extrabold font-mono-num ${change.tone || 'text-slate-400'}`;
             const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
             pomecDrawChart(
                 costCanvas,
@@ -4317,7 +4630,7 @@ function initWorkspace() {
             card.querySelector('[data-value]').classList.toggle('hidden', !rows.length);
             canvas.parentElement.classList.toggle('hidden', !chartRows.length);
             if (!chartRows.length) {
-                Chart.getChart(canvas)?.destroy();
+                destroyChart(canvas);
                 return;
             }
             pomecDrawChart(
@@ -4360,7 +4673,7 @@ function initWorkspace() {
         // Tanpa data, area grafik disembunyikan; tabel sudah menjelaskan.
         canvas.parentElement.parentElement.classList.toggle('hidden', !rows.length);
         if (!rows.length) {
-            Chart.getChart(canvas)?.destroy();
+            destroyChart(canvas);
             return;
         }
         // Garis bulan lalu = total semua meter, cukup ditempel di satu seri.
@@ -4427,9 +4740,10 @@ function initWorkspace() {
                     id: 'report',
                     header: () => (IS_EN ? 'Report' : 'Laporan'),
                     accessor: (x) => x.rpt?.report_code || x.imp.batch_code,
-                    tdClass: 'min-w-[200px]',
+                    // 150px: di 1366px kolom Aksi (Review + Hapus) harus tetap terlihat utuh.
+                    tdClass: 'min-w-[150px]',
                     cell: (x) => `<div class="font-semibold text-navy">${escapeHtml(x.rpt?.report_code || x.imp.batch_code)}</div>
-                        <div class="text-[10px] text-slate-400" title="${escapeHtml(x.imp.batch_code)} · SHA-256: ${escapeHtml(x.imp.file_hash_sha256 || '')}">${escapeHtml(x.imp.original_filename)}</div>`,
+                        <div class="text-2xs text-slate-400" title="${escapeHtml(x.imp.batch_code)} · SHA-256: ${escapeHtml(x.imp.file_hash_sha256 || '')}">${escapeHtml(x.imp.original_filename)}</div>`,
                 },
                 {
                     id: 'utility',
@@ -4452,14 +4766,14 @@ function initWorkspace() {
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
                     cell: (x) => `<span class="font-semibold text-navy">${pomecQty(x.imp.total_usage)}</span> ${pomecUnitHtml(x.imp.utility_type)}
-                        ${x.imp.total_cost === null || x.imp.total_cost === undefined ? '' : `<div class="text-[10px] text-slate-500">${pomecRupiah(x.imp.total_cost)}</div>`}`,
+                        ${x.imp.total_cost === null || x.imp.total_cost === undefined ? '' : `<div class="text-2xs text-slate-500">${pomecRupiah(x.imp.total_cost)}</div>`}`,
                 },
                 {
                     id: 'uploaded',
                     header: () => (IS_EN ? 'Submitted by (WITA)' : 'Diunggah oleh (WITA)'),
                     accessor: (x) => x.imp.committed_at || '',
                     tdClass: 'text-slate-600 whitespace-nowrap',
-                    cell: (x) => `<div>${escapeHtml(x.imp.uploader?.name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${escapeHtml(formatWita(x.imp.committed_at, true))}</div>`,
+                    cell: (x) => `<div>${escapeHtml(x.imp.uploader?.name || '-')}</div><div class="text-2xs font-mono-num text-slate-400">${escapeHtml(formatWita(x.imp.committed_at, true))}</div>`,
                 },
                 {
                     id: 'status',
@@ -4792,11 +5106,11 @@ function initWorkspace() {
                     <td class="py-2.5 px-4 font-mono-num whitespace-nowrap">${escapeHtml(dateLabel(r.reading_date))}</td>
                     <td class="py-2.5 px-4">
                         <div class="font-medium text-navy">${escapeHtml(r.meter_name)}</div>
-                        ${r.errors?.length ? `<div class="text-[11px] mt-0.5 ${r.status === 'changed' ? 'text-amber-800' : 'text-crimson-dark'}">${escapeHtml(r.errors.join(', '))}</div>` : ''}
+                        ${r.errors?.length ? `<div class="text-2xs mt-0.5 ${r.status === 'changed' ? 'text-amber-800' : 'text-crimson-dark'}">${escapeHtml(r.errors.join(', '))}</div>` : ''}
                     </td>
-                    <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecQty(r.total_usage)} ${pomecUnit(p.utility_type)}${r.cost === null ? '' : `<div class="text-[10px] text-slate-500">${pomecRupiah(r.cost)}</div>`}${r.stock_full == null ? '' : `<div class="text-[10px] text-slate-500">${IS_EN ? 'in' : 'masuk'} ${r.qty_received} · ${IS_EN ? 'full' : 'penuh'} ${r.stock_full} · ${IS_EN ? 'empty' : 'kosong'} ${r.stock_empty ?? '-'}</div>`}</td>
+                    <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecQty(r.total_usage)} ${pomecUnit(p.utility_type)}${r.cost === null ? '' : `<div class="text-2xs text-slate-500">${pomecRupiah(r.cost)}</div>`}${r.stock_full == null ? '' : `<div class="text-2xs text-slate-500">${IS_EN ? 'in' : 'masuk'} ${r.qty_received} · ${IS_EN ? 'full' : 'penuh'} ${r.stock_full} · ${IS_EN ? 'empty' : 'kosong'} ${r.stock_empty ?? '-'}</div>`}</td>
                     <td class="py-2.5 px-4 whitespace-nowrap">
-                        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusTone[r.status]}">${statusLabel[r.status]}</span>
+                        <span class="px-2 py-0.5 rounded-full text-2xs font-semibold ${statusTone[r.status]}">${statusLabel[r.status]}</span>
                     </td>
                 </tr>
             `).join('');
@@ -5125,48 +5439,48 @@ function initWorkspace() {
             };
             const permBadgesHtml = (u.is_read_only || extraPerms.length > 0)
                 ? `<div class="flex flex-wrap gap-1 mt-1">
-                    ${u.is_read_only ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono-num text-[10px] font-semibold">PRIMARY: READ-ONLY</span>' : ''}
-                    ${extraPerms.map((p) => `<span class="px-1.5 py-0.5 rounded border font-mono-num text-[10px] font-semibold ${permColors[p.access_level] || permColors.read}">+${escapeHtml(p.department?.code || p.department_id)}: ${escapeHtml((p.access_level || '').toUpperCase())}</span>`).join('')}
+                    ${u.is_read_only ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono-num text-2xs font-semibold">PRIMARY: READ-ONLY</span>' : ''}
+                    ${extraPerms.map((p) => `<span class="px-1.5 py-0.5 rounded border font-mono-num text-2xs font-semibold ${permColors[p.access_level] || permColors.read}">+${escapeHtml(p.department?.code || p.department_id)}: ${escapeHtml((p.access_level || '').toUpperCase())}</span>`).join('')}
                 </div>`
                 : '';
 
             return `<tr class="hover:bg-slate-50/70 transition">
-                <td class="py-3.5 px-5 align-middle min-w-[230px]">
+                <td class="py-3.5 px-4 align-middle min-w-[230px]">
                     <div class="flex items-center gap-3">
                         <span class="w-8 h-8 rounded-xl bg-navy/10 text-navy font-heading font-bold text-xs flex items-center justify-center shrink-0">${initials}</span>
                         <div class="min-w-0">
                             <div class="font-semibold text-navy flex items-center gap-1.5">
                                 <span class="truncate">${escapeHtml(u.name)}</span>
-                                ${isSelf ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold">${IS_EN ? 'You' : 'Anda'}</span>` : ''}
+                                ${isSelf ? `<span class="text-2xs px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold">${IS_EN ? 'You' : 'Anda'}</span>` : ''}
                             </div>
-                            <div class="font-mono-num text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(u.email)}</div>
+                            <div class="font-mono-num text-2xs text-slate-500 truncate mt-0.5">${escapeHtml(u.email)}</div>
                         </div>
                     </div>
                 </td>
-                <td class="py-3.5 px-5 align-middle whitespace-nowrap">
-                    <span class="px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold ${roleBadges[u.role] || roleBadges.staff}">
+                <td class="py-3.5 px-4 align-middle whitespace-nowrap">
+                    <span class="px-2.5 py-1 rounded-full text-2xs font-mono-num font-semibold ${roleBadges[u.role] || roleBadges.staff}">
                         ${escapeHtml((u.role || '').toUpperCase())}
                     </span>
                 </td>
-                <td class="py-3.5 px-5 align-middle min-w-[200px] space-y-1">
+                <td class="py-3.5 px-4 align-middle min-w-[200px] space-y-1">
                     <div class="text-slate-700 font-medium">${escapeHtml(deptText)}</div>
                     ${permBadgesHtml}
                 </td>
-                <td class="py-3.5 px-5 align-middle whitespace-nowrap">
-                    <div class="font-mono-num text-[11px] text-slate-700">${escapeHtml(lastLogin)}</div>
-                    <div class="text-[11px] text-slate-400 font-mono-num mt-0.5">
+                <td class="py-3.5 px-4 align-middle whitespace-nowrap">
+                    <div class="font-mono-num text-2xs text-slate-700">${escapeHtml(lastLogin)}</div>
+                    <div class="text-2xs text-slate-400 font-mono-num mt-0.5">
                         ${sessions > 0 ? `<span class="text-emerald-700 font-semibold">${sessions} ${IS_EN ? 'active session(s)' : 'sesi aktif'}</span>` : (IS_EN ? '0 active sessions' : '0 sesi aktif')}
                         ${u.last_login_ip ? ` &bull; ${escapeHtml(u.last_login_ip)}` : ''}
                     </div>
                 </td>
-                <td class="py-3.5 px-5 align-middle whitespace-nowrap">
+                <td class="py-3.5 px-4 align-middle whitespace-nowrap">
                     <button type="button" onclick="toggleAdminUserStatus(${u.id})" ${isSelf ? 'disabled' : ''}
                         title="${isSelf ? (IS_EN ? 'Cannot deactivate own account' : 'Tidak dapat menonaktifkan akun sendiri') : (IS_EN ? 'Click to toggle status' : 'Klik untuk ubah status')}"
-                        class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${isSelf ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'} ${u.is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-rose-50 text-crimson-dark border-rose-200 hover:bg-rose-100'}">
+                        class="px-2.5 py-1 rounded-full text-2xs font-semibold border transition ${isSelf ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'} ${u.is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-rose-50 text-crimson-dark border-rose-200 hover:bg-rose-100'}">
                         ${u.is_active ? (IS_EN ? 'Active' : 'Aktif') : (IS_EN ? 'Inactive' : 'Nonaktif')}
                     </button>
                 </td>
-                <td class="py-3.5 px-5 align-middle text-right whitespace-nowrap">
+                <td class="py-3.5 px-4 align-middle text-right whitespace-nowrap">
                     <div class="inline-flex items-center justify-end gap-1.5">
                         <button type="button" onclick="openUserModalById(${u.id})" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy font-semibold transition cursor-pointer">
                             ${T.edit}
@@ -5291,21 +5605,21 @@ function initWorkspace() {
             const actorName = log.user?.name || 'System/Guest';
             const metaKeys = log.metadata && typeof log.metadata === 'object' ? Object.keys(log.metadata) : [];
             const metaBtn = metaKeys.length > 0
-                ? `<button type="button" onclick="openAuditDetailModal(${Number(log.id)})" class="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-navy hover:text-white text-[10px] font-mono-num font-semibold text-teal border border-slate-200 transition cursor-pointer">Payload (${metaKeys.length})</button>`
+                ? `<button type="button" onclick="openAuditDetailModal(${Number(log.id)})" class="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-navy hover:text-white text-2xs font-mono-num font-semibold text-teal border border-slate-200 transition cursor-pointer">Payload (${metaKeys.length})</button>`
                 : '';
 
             return `
                 <tr class="hover:bg-slate-50/70 transition">
-                    <td class="py-3.5 px-5 align-top whitespace-nowrap font-mono-num text-[11px] text-slate-500">${escapeHtml(formatWita(log.created_at, true))}</td>
+                    <td class="py-3.5 px-5 align-top whitespace-nowrap font-mono-num text-2xs text-slate-500">${escapeHtml(formatWita(log.created_at, true))}</td>
                     <td class="py-3.5 px-5 align-top whitespace-nowrap">
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold border ${auditModuleBadgeCss(log.module)}">${escapeHtml(log.module || '-')}</span>
+                        <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-semibold border ${auditModuleBadgeCss(log.module)}">${escapeHtml(log.module || '-')}</span>
                     </td>
                     <td class="py-3.5 px-5 align-top whitespace-nowrap">
-                        <span class="px-2 py-0.5 rounded-lg text-[11px] font-mono-num font-semibold border ${auditEventBadgeCss(log)}">${escapeHtml(log.event || '-')}</span>
+                        <span class="px-2 py-0.5 rounded-lg text-2xs font-mono-num font-semibold border ${auditEventBadgeCss(log)}">${escapeHtml(log.event || '-')}</span>
                     </td>
                     <td class="py-3.5 px-5 align-top whitespace-nowrap">
                         <div class="font-semibold text-navy">${escapeHtml(actorName)}</div>
-                        <div class="font-mono-num text-[10px] text-slate-400 mt-0.5">${escapeHtml(log.ip_address || '-')}</div>
+                        <div class="font-mono-num text-2xs text-slate-400 mt-0.5">${escapeHtml(log.ip_address || '-')}</div>
                     </td>
                     <td class="py-3.5 px-5 align-top text-slate-600 leading-snug max-w-md">
                         <div>${escapeHtml(log.description || '-')}</div>
@@ -5358,13 +5672,13 @@ function initWorkspace() {
 
         tbody.innerHTML = pageItems.map((h) => `
             <tr class="hover:bg-slate-50/70 transition">
-                <td class="py-3.5 px-5 font-mono-num text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(formatWita(h.created_at, true))}</td>
+                <td class="py-3.5 px-5 font-mono-num text-2xs text-slate-500 whitespace-nowrap">${escapeHtml(formatWita(h.created_at, true))}</td>
                 <td class="py-3.5 px-5 font-mono-num font-semibold text-navy whitespace-nowrap">${escapeHtml(h.report?.report_code || '-')}</td>
                 <td class="py-3.5 px-5 whitespace-nowrap">
-                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-navy font-mono-num text-[10px] font-semibold">${escapeHtml(h.report?.department?.code || '-')}</span>
+                    <span class="px-2 py-0.5 rounded-md bg-slate-100 text-navy font-mono-num text-2xs font-semibold">${escapeHtml(h.report?.department?.code || '-')}</span>
                 </td>
                 <td class="py-3.5 px-5 whitespace-nowrap">
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${actionCss[h.action] || 'bg-slate-100 text-slate-700 border-slate-200'}">${escapeHtml(String(h.action || '').toUpperCase())}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-2xs font-semibold border ${actionCss[h.action] || 'bg-slate-100 text-slate-700 border-slate-200'}">${escapeHtml(String(h.action || '').toUpperCase())}</span>
                 </td>
                 <td class="py-3.5 px-5 text-slate-700 font-medium whitespace-nowrap">${escapeHtml(h.user?.name || 'System')}</td>
                 <td class="py-3.5 px-5 text-slate-600">${escapeHtml(h.note || '-')}</td>
@@ -5884,8 +6198,8 @@ function initWorkspace() {
                     const isThis = btn.dataset.chatFilter === activeChatTrack;
                     const isGuideBtn = btn.dataset.chatFilter === 'guide';
                     btn.className = isThis
-                        ? `px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white shadow-2xs transition cursor-pointer truncate ${isGuideBtn ? 'text-teal' : 'text-navy'}`
-                        : 'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-500 hover:text-navy transition cursor-pointer truncate';
+                        ? `px-2.5 py-1.5 rounded-lg text-2xs font-semibold bg-white shadow-2xs transition cursor-pointer truncate ${isGuideBtn ? 'text-teal' : 'text-navy'}`
+                        : 'px-2.5 py-1.5 rounded-lg text-2xs font-semibold text-slate-500 hover:text-navy transition cursor-pointer truncate';
                 });
             }
 
@@ -6039,11 +6353,11 @@ function initWorkspace() {
                     <div class="p-2.5 rounded-xl bg-alabaster border border-slate-200/80 space-y-1">
                         <div class="flex items-start justify-between gap-2">
                             <span class="font-medium text-navy leading-snug">${escapeHtml(c.title)}</span>
-                            <span class="shrink-0 font-mono-num text-[11px] px-2 py-0.5 rounded-full border font-semibold ${toneMap[c.badge_tone] || toneMap.slate}">
+                            <span class="shrink-0 font-mono-num text-2xs px-2 py-0.5 rounded-full border font-semibold ${toneMap[c.badge_tone] || toneMap.slate}">
                                 ${escapeHtml(c.badge)}
                             </span>
                         </div>
-                        <div class="inline-flex items-center text-[11px] text-slate-500">${escapeHtml(c.meta)}</div>
+                        <div class="inline-flex items-center text-2xs text-slate-500">${escapeHtml(c.meta)}</div>
                     </div>
                 `).join('')}
             </div>`;
@@ -6053,7 +6367,7 @@ function initWorkspace() {
             if (!Array.isArray(list) || list.length === 0) return '';
             return `<div class="flex flex-wrap gap-1.5 pt-1">${list.map((s) => `
                 <button type="button" data-chat-suggest="${escapeHtml(s)}"
-                    class="text-[11px] px-2.5 py-1 rounded-full border border-slate-200 bg-alabaster text-navy hover:border-teal hover:bg-teal/5 hover:text-teal transition cursor-pointer">${escapeHtml(s)}</button>
+                    class="text-2xs px-2.5 py-1 rounded-full border border-slate-200 bg-alabaster text-navy hover:border-teal hover:bg-teal/5 hover:text-teal transition cursor-pointer">${escapeHtml(s)}</button>
             `).join('')}</div>`;
         }
 
@@ -6125,7 +6439,7 @@ function initWorkspace() {
             fb.className = `p-1 rounded-md ${isUp ? 'text-teal' : 'text-crimson'} cursor-default`;
             fb.querySelector('svg').setAttribute('fill', 'currentColor');
             fb.querySelector('svg').setAttribute('fill-opacity', '0.15');
-            group.insertAdjacentHTML('beforeend', `<span class="text-[10px] text-slate-400">${IS_EN ? 'Thanks' : 'Terima kasih'}</span>`);
+            group.insertAdjacentHTML('beforeend', `<span class="text-2xs text-slate-400">${IS_EN ? 'Thanks' : 'Terima kasih'}</span>`);
             sendFeedback(Number(wrap.dataset.turnId), rating);
 
             // Down-vote: optional one-line reason, inline (no browser prompt).
@@ -6133,8 +6447,8 @@ function initWorkspace() {
                 wrap.insertAdjacentHTML('beforeend', `
                     <form data-chat-fb-form class="flex items-center gap-1.5 pt-1">
                         <input name="comment" maxlength="500" autocomplete="off" placeholder="${IS_EN ? 'What was wrong? (optional)' : 'Apa yang kurang tepat? (opsional)'}"
-                            class="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 bg-alabaster focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal">
-                        <button type="submit" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-navy text-white text-[11px] font-semibold hover:bg-navy/90 transition cursor-pointer">${IS_EN ? 'Send' : 'Kirim'}</button>
+                            class="flex-1 min-w-0 px-2.5 py-1.5 text-2xs rounded-lg border border-slate-200 bg-alabaster focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal">
+                        <button type="submit" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-navy text-white text-2xs font-semibold hover:bg-navy/90 transition cursor-pointer">${IS_EN ? 'Send' : 'Kirim'}</button>
                     </form>`);
                 wrap.querySelector('[data-chat-fb-form] input')?.focus();
                 messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -6147,7 +6461,7 @@ function initWorkspace() {
             e.preventDefault();
             const comment = form.elements.namedItem('comment').value.trim().slice(0, 500);
             if (comment) sendFeedback(Number(form.closest('[data-turn-id]').dataset.turnId), -1, comment);
-            form.outerHTML = `<div class="pt-1 text-[11px] text-slate-400">${IS_EN ? 'Thanks — your feedback helps IT improve the assistant.' : 'Terima kasih — masukan Anda membantu IT memperbaiki asisten.'}</div>`;
+            form.outerHTML = `<div class="pt-1 text-2xs text-slate-400">${IS_EN ? 'Thanks — your feedback helps IT improve the assistant.' : 'Terima kasih — masukan Anda membantu IT memperbaiki asisten.'}</div>`;
         });
 
         window.sendChatQuestion = async function (questionText) {
@@ -6194,7 +6508,7 @@ function initWorkspace() {
                                     <span class="w-1.5 h-1.5 rounded-full bg-teal animate-bounce [animation-delay:-0.15s]"></span>
                                     <span class="w-1.5 h-1.5 rounded-full bg-teal animate-bounce"></span>
                                 </span>
-                                <span data-chat-stage class="text-[11px] font-medium text-navy/80 transition-opacity">${escapeHtml(stages[0])}</span>
+                                <span data-chat-stage class="text-2xs font-medium text-navy/80 transition-opacity">${escapeHtml(stages[0])}</span>
                             </div>
                             <div class="h-2 bg-slate-100 rounded-full w-4/5 animate-pulse" aria-hidden="true"></div>
                         </div>
@@ -6244,7 +6558,7 @@ function initWorkspace() {
                 const llmErrType = data.meta?.llm_error_type || '';
                 const isLimitOrAuth = ['rate_limit', 'quota_exceeded', 'auth_error', 'model_not_found'].includes(llmErrType);
                 const issueBanner = llmIssue
-                    ? `<div class="rounded-xl border px-2.5 py-1.5 text-[11px] leading-snug ${isLimitOrAuth ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800'}"><span class="font-semibold">${isLimitOrAuth ? (LOCALE === 'en' ? 'Model Limit / Config Notice:' : 'Info Limit / Kuota AI:') : (LOCALE === 'en' ? 'AI Notice:' : 'Catatan AI:')}</span> ${escapeHtml(llmIssue)}</div>`
+                    ? `<div class="rounded-xl border px-2.5 py-1.5 text-2xs leading-snug ${isLimitOrAuth ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800'}"><span class="font-semibold">${isLimitOrAuth ? (LOCALE === 'en' ? 'Model Limit / Config Notice:' : 'Info Limit / Kuota AI:') : (LOCALE === 'en' ? 'AI Notice:' : 'Catatan AI:')}</span> ${escapeHtml(llmIssue)}</div>`
                     : '';
                 setHeaderBernie(llmIssue ? 'idle' : 'celebrate', 1600);
                 lWrap.innerHTML = `
@@ -6253,7 +6567,7 @@ function initWorkspace() {
                         ${renderPopupCards(data.cards)}
                         ${renderSuggestions(data.suggestions)}
                         ${issueBanner}
-                        <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400 pt-1.5 border-t border-slate-100">
+                        <div class="flex items-center justify-between gap-2 text-2xs text-slate-400 pt-1.5 border-t border-slate-100">
                             <span class="truncate">${escapeHtml(sourceLabel)}${filterText}</span>
                             <span class="inline-flex items-center gap-1 shrink-0">
                                 <button type="button" data-chat-copy title="${IS_EN ? 'Copy reply' : 'Salin jawaban'}"
@@ -6291,190 +6605,6 @@ function initWorkspace() {
         });
     })();
 
-    function renderGmCharts() {
-        const gmData = boot.gmCharts;
-        if (!gmData) return;
-
-        // Grafik POMEC di dashboard GM digambar renderPomecSummaries(), sama dengan ringkasan POMEC.
-        const statusCanvas = document.getElementById('gm-chart-report-status');
-        if (statusCanvas && gmData.reportStatus) {
-            Chart.getChart(statusCanvas)?.destroy();
-            const rs = gmData.reportStatus;
-            const hasAny = (rs.approved + rs.reviewed + rs.submitted + rs.returned + rs.draft) > 0;
-            new Chart(statusCanvas, {
-                type: 'doughnut',
-                data: {
-                    labels: [
-                        IS_EN ? 'Final (GM)' : 'Final (GM)',
-                        IS_EN ? 'Awaiting GM' : 'Menunggu GM',
-                        IS_EN ? 'Awaiting HOD' : 'Menunggu HOD',
-                        IS_EN ? 'Returned' : 'Dikembalikan',
-                        'Draft',
-                    ],
-                    datasets: [{
-                        data: hasAny ? [rs.approved, rs.reviewed, rs.submitted, rs.returned, rs.draft] : [1],
-                        backgroundColor: hasAny ? ['#059669', '#0891B2', '#D97706', '#F04E30', isDarkTheme() ? '#475569' : '#CBD5E1'] : chartEmptyTrackColor(),
-                        borderWidth: 0,
-                        borderRadius: hasAny ? 4 : 0,
-                        spacing: hasAny ? 2 : 0,
-                        hoverOffset: hasAny ? 5 : 0,
-                    }],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: '70%',
-                    rotation: -90,
-                    animation: doughnutAnimation(),
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: { enabled: hasAny },
-                    },
-                },
-            });
-        }
-
-        const hkCanvas = document.getElementById('gm-chart-hk-rooms');
-        if (hkCanvas && gmData.hkRooms) {
-            Chart.getChart(hkCanvas)?.destroy();
-            const hk = gmData.hkRooms;
-            new Chart(hkCanvas, {
-                type: 'bar',
-                data: {
-                    labels: ['Vacant Clean (VC)', 'Occupied Clean (OC)', 'Vacant Dirty (VD)', 'Out of Order (OOO)'],
-                    datasets: [{
-                        label: IS_EN ? 'Rooms' : 'Jumlah Kamar',
-                        data: [hk.vc || 0, hk.oc || 0, hk.vd || 0, hk.ooo || 0],
-                        backgroundColor: ['#059669', '#1E6B7B', '#F59E0B', '#F04E30'],
-                        borderRadius: 5,
-                        barThickness: 18,
-                    }],
-                },
-                options: {
-                    indexAxis: 'y',
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    animation: chartStagger(30, 180),
-                    plugins: {
-                        legend: { display: false },
-                    },
-                    scales: {
-                        x: {
-                            beginAtZero: true,
-                            grid: { color: chartGridColor() },
-                            border: { display: false },
-                            ticks: { precision: 0, font: { size: 11 } },
-                        },
-                        y: {
-                            grid: { display: false },
-                            border: { display: false },
-                            ticks: { font: { size: 11, weight: '600' }, color: chartStrongLabelColor() },
-                        },
-                    },
-                },
-            });
-        }
-        // Laporan per departemen: tumpukan status (Final → Draft) untuk tiap departemen operasional.
-        const deptCanvas = document.getElementById('gm-chart-dept-status');
-        if (deptCanvas) {
-            const byDept = new Map();
-            REPORTS_DATA.forEach((r) => {
-                const code = r.department?.code;
-                if (!code || code === 'ANG') return;
-                if (!byDept.has(code)) byDept.set(code, { code, name: IS_EN ? (r.department?.name_en || r.department?.name) : r.department?.name, items: [] });
-                byDept.get(code).items.push(r);
-            });
-            const depts = [...byDept.values()].sort((a, b) => a.code.localeCompare(b.code));
-            upsertChart(deptCanvas, {
-                type: 'bar',
-                data: {
-                    labels: depts.map((d) => d.code),
-                    datasets: REPORT_STATUS_META.map((m) => ({
-                        label: m.label,
-                        data: depts.map((d) => d.items.filter((r) => r.status === m.key).length),
-                        backgroundColor: m.color,
-                        stack: 'dept',
-                        maxBarThickness: 38,
-                    })),
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    animation: chartStagger(40, 260),
-                    interaction: { mode: 'index', intersect: false },
-                    plugins: {
-                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } } },
-                        tooltip: {
-                            filter: (item) => item.raw > 0,
-                            callbacks: { title: (items) => { const d = depts[items[0].dataIndex]; return d ? `${d.name || d.code} (${d.code})` : ''; } },
-                        },
-                    },
-                    scales: {
-                        x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '700' }, color: chartStrongLabelColor() } },
-                        y: { stacked: true, beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { precision: 0, font: { size: 11 } } },
-                    },
-                    onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
-                    onClick: (evt, els) => {
-                        const d = depts[els[0]?.index];
-                        if (!d) return;
-                        window.location.href = `/?tab=reports&dept=${encodeURIComponent(d.code)}`;
-                    },
-                },
-            });
-        }
-
-        // Gauge okupansi (setengah lingkaran) dan komposisi pendapatan F&B.
-        const readValues = (el) => { try { return JSON.parse(el.dataset.values || '[]'); } catch { return []; } };
-        const occCanvas = document.getElementById('gm-chart-occupancy');
-        if (occCanvas) {
-            const [sold, free] = readValues(occCanvas);
-            const any = (sold + free) > 0;
-            upsertChart(occCanvas, {
-                type: 'doughnut',
-                data: {
-                    labels: [IS_EN ? 'Occupied' : 'Terisi', IS_EN ? 'Available' : 'Tersedia'],
-                    datasets: [{ data: any ? [sold, free] : [1], backgroundColor: any ? ['#1E6B7B', isDarkTheme() ? '#334155' : '#E2E8F0'] : chartEmptyTrackColor(), borderWidth: 0 }],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    rotation: -90,
-                    circumference: 180,
-                    cutout: '68%',
-                    animation: doughnutAnimation(),
-                    plugins: { legend: { display: false }, tooltip: { enabled: any } },
-                },
-            });
-        }
-        const fnbCanvas = document.getElementById('gm-chart-fnb-mix');
-        if (fnbCanvas) {
-            const [food, bev] = readValues(fnbCanvas);
-            const any = (food + bev) > 0;
-            upsertChart(fnbCanvas, {
-                type: 'doughnut',
-                data: {
-                    labels: ['Food', 'Beverage'],
-                    datasets: [{ data: any ? [food, bev] : [1], backgroundColor: any ? ['#F04E30', '#C5A059'] : chartEmptyTrackColor(), borderWidth: 0, spacing: any ? 2 : 0 }],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: '66%',
-                    animation: doughnutAnimation(),
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: { enabled: any, callbacks: { label: (item) => `${item.label}: Rp ${Number(item.raw).toLocaleString('id-ID')}` } },
-                    },
-                },
-            });
-        }
-    }
-
-    try {
-        renderGmCharts();
-    } catch (err) {
-        console.error('Failed to render GM charts:', err);
-    }
     function renderReportHistories() {
         const tbody = document.getElementById('report-histories-tbody');
         const countEl = document.getElementById('report-history-count');
@@ -6530,7 +6660,7 @@ function initWorkspace() {
             const transition = `${h.from_status ? `${escapeHtml(h.from_status.toUpperCase())} &rarr; ` : ''}${escapeHtml((h.to_status || '').toUpperCase())}`;
             const rptHtml = h.report
                 ? `<button type="button" onclick="openReportDetail(${h.report.id})" class="font-mono-num font-bold text-navy hover:text-teal cursor-pointer">${escapeHtml(h.report.report_code)}</button>
-                   <span class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num text-[10px] font-semibold">${escapeHtml(h.report.department?.code || '')}</span>
+                   <span class="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono-num text-2xs font-semibold">${escapeHtml(h.report.department?.code || '')}</span>
                    <div class="text-slate-600 truncate max-w-[260px] mt-0.5">${escapeHtml(h.report.title)}</div>`
                 : '<span class="text-slate-400">-</span>';
 
@@ -6538,8 +6668,8 @@ function initWorkspace() {
                 <td class="py-3.5 px-5 font-mono-num text-slate-600 whitespace-nowrap">${escapeHtml(formatWita(h.created_at, true))}</td>
                 <td class="py-3.5 px-5 min-w-[220px]">${rptHtml}</td>
                 <td class="py-3.5 px-5 whitespace-nowrap">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border ${cls}">${escapeHtml((h.action || '').toUpperCase())}</span>
-                    <span class="font-mono-num text-[11px] text-slate-500 ml-1.5">${transition}</span>
+                    <span class="px-2 py-0.5 rounded-full text-2xs font-semibold border ${cls}">${escapeHtml((h.action || '').toUpperCase())}</span>
+                    <span class="font-mono-num text-2xs text-slate-500 ml-1.5">${transition}</span>
                 </td>
                 <td class="py-3.5 px-5 text-slate-700 font-medium whitespace-nowrap">${escapeHtml(h.user?.name || 'System')}</td>
                 <td class="py-3.5 px-5 text-slate-600 min-w-[200px]">${escapeHtml(h.note || '-')}</td>
@@ -6560,7 +6690,7 @@ function initWorkspace() {
             <tr class="hover:bg-slate-50/70 transition">
                 <td class="py-3.5 px-4 font-mono-num font-semibold text-navy">${escapeHtml(bak.filename)}</td>
                 <td class="py-3.5 px-4 whitespace-nowrap">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-teal/10 text-teal border border-teal/20">${escapeHtml(bak.extension)}</span>
+                    <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-semibold bg-teal/10 text-teal border border-teal/20">${escapeHtml(bak.extension)}</span>
                 </td>
                 <td class="py-3.5 px-4 text-right font-mono-num text-slate-600 whitespace-nowrap">${escapeHtml(bak.size_human)}</td>
                 <td class="py-3.5 px-4 font-mono-num text-slate-500 whitespace-nowrap">${escapeHtml(bak.created_wita || formatWita(bak.created_at_iso, true))}</td>
@@ -6873,7 +7003,7 @@ function initWorkspace() {
         const ROUTES = IS_EN
             ? { unmatched: 'Not recognised', greeting: 'Greeting / identity', small_talk: 'Small talk', out_of_scope: 'Off-topic (declined)', 'Security Guardrail': 'Blocked by security', 'RBAC Guard': 'Outside access scope', Maintenance: 'Chatbot switched off', Glossary: 'Knowledge base — glossary', FAQ: 'Knowledge base — FAQ', 'Application Guide': 'Knowledge base — guide', departments: 'Department list', data_availability: 'Available dates', department_reports: 'Report list', report_stats: 'Report statistics', report_detail: 'One report in detail', report_explain: 'Report analysis (AI explains)', report_compare: 'Report KPI comparison', report_row_search: 'Report table row search', cross_analysis: 'Cross-module analysis (POMEC + reports)', pomec_compare: 'POMEC comparison' }
             : { unmatched: 'Belum dikenali', greeting: 'Sapaan / identitas', small_talk: 'Obrolan ringan', out_of_scope: 'Di luar topik (ditolak)', 'Security Guardrail': 'Diblokir keamanan', 'RBAC Guard': 'Di luar hak akses', Maintenance: 'Chatbot dinonaktifkan', Glossary: 'Knowledge base — glosarium', FAQ: 'Knowledge base — FAQ', 'Application Guide': 'Knowledge base — panduan', departments: 'Daftar departemen', data_availability: 'Tanggal data tersedia', department_reports: 'Daftar laporan', report_stats: 'Statistik laporan', report_detail: 'Detail satu laporan', report_explain: 'Analisis laporan (dijelaskan AI)', report_compare: 'Perbandingan KPI laporan', report_row_search: 'Pencarian baris tabel laporan', cross_analysis: 'Korelasi lintas modul (POMEC + laporan)', pomec_compare: 'Perbandingan POMEC' };
-        const fact = (k, v) => `<div class="rounded-xl border border-slate-200/80 bg-alabaster px-3 py-2 min-w-0"><div class="text-[10px] uppercase tracking-wider text-slate-400">${k}</div><div class="text-xs font-semibold text-navy truncate" title="${escapeHtml(v)}">${escapeHtml(v)}</div></div>`;
+        const fact = (k, v) => `<div class="rounded-xl border border-slate-200/80 bg-alabaster px-3 py-2 min-w-0"><div class="text-2xs uppercase tracking-wider text-slate-400">${k}</div><div class="text-xs font-semibold text-navy truncate" title="${escapeHtml(v)}">${escapeHtml(v)}</div></div>`;
 
         testForm?.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -6900,7 +7030,7 @@ function initWorkspace() {
                     </div>
                     ${data.meta?.llm_issue ? `<div class="mb-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">${escapeHtml(data.meta.llm_issue)}</div>` : ''}
                     <div class="rounded-2xl border ${unmatched ? 'border-amber-200 bg-amber-50/60' : 'border-slate-200/80 bg-slate-50/60'} px-4 py-3 text-sm text-slate-700 leading-relaxed space-y-2">${renderChatText(data.reply || '')}</div>
-                    ${data.cards?.length ? `<p class="mt-2 text-[11px] text-slate-400">+ ${data.cards.length} ${IS_EN ? 'data card(s) shown under the answer' : 'kartu data ditampilkan di bawah jawaban'}</p>` : ''}
+                    ${data.cards?.length ? `<p class="mt-2 text-2xs text-slate-400">+ ${data.cards.length} ${IS_EN ? 'data card(s) shown under the answer' : 'kartu data ditampilkan di bawah jawaban'}</p>` : ''}
                     ${unmatched ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-amber-800">${IS_EN ? 'The assistant does not know this yet.' : 'Asisten belum mengenali pertanyaan ini.'}
                         <button type="button" data-kb-from-question="${escapeHtml(question)}" class="px-2.5 py-1 rounded-lg bg-teal/10 text-teal font-semibold hover:bg-teal hover:text-white transition cursor-pointer">${IS_EN ? 'Make article' : 'Jadikan artikel'}</button></div>` : ''}`;
             } catch (err) {
@@ -6934,7 +7064,11 @@ function initWorkspace() {
     };
     const wstKg = (v) => `${pomecQty(v)} KG`;
     const wstGram = (kg, covers) => (covers > 0 ? `${pomecQty(Math.round((kg / covers) * 10000) / 10)} g/cover` : '-');
-    let wstTab = 'all'; // 'all' | kelompok kategori | 'compare'
+    // Tanpa tab Ringkasan (GM/IT Admin), Wastage dibuka di kategori pertama.
+    const wstDefaultTab = (document.querySelector('[data-wastage-open="all"]') || !document.querySelector('[data-wastage-open]'))
+        ? 'all'
+        : document.querySelector('[data-wastage-open]').dataset.wastageOpen;
+    let wstTab = wstDefaultTab; // 'all' | kelompok kategori | 'compare'
     let wstMonth = '';
     let wstView = 'day';
     let wstMetric = 'kg'; // 'kg' | 'cover'
@@ -6982,7 +7116,7 @@ function initWorkspace() {
         const months = wstMonths();
         if (!months.includes(wstMonth)) wstMonth = months[0] || '';
         const monthSelect = document.getElementById('wastage-month-filter');
-        renderMonthPicker(monthSelect, months, wstMonth, (m) => ` · ${wstOfMonth(m).length} ${IS_EN ? `${(wstOfMonth(m).length) === 1 ? 'day' : 'days'}` : 'hari'}`);
+        renderMonthPicker(monthSelect, months, wstMonth);
 
         document.querySelectorAll('.wastage-tab').forEach((tab) => tab.setAttribute('aria-pressed', tab.dataset.wastageOpen === wstTab ? 'true' : 'false'));
         document.querySelectorAll('[data-wastage-view]').forEach((btn) => btn.setAttribute('aria-pressed', btn.dataset.wastageView === wstView ? 'true' : 'false'));
@@ -6995,10 +7129,10 @@ function initWorkspace() {
         const single = wstTab !== 'all' && wstTab !== 'compare' && wstFieldsOf(wstTab).length < 2;
         const warnings = [];
         if (['pie', 'doughnut'].includes(pomecChartType) && (single || wstMetric === 'cover')) {
-            warnings.push(IS_EN ? 'This chart has 1 series — shown as 3D Column.' : 'Grafik ini hanya 1 seri — ditampilkan sebagai Kolom 3D.');
+            warnings.push(IS_EN ? 'This chart has 1 series — shown as Column.' : 'Grafik ini hanya 1 seri — ditampilkan sebagai Kolom.');
         }
         if (['line', 'area'].includes(pomecChartType) && wstTab !== 'compare') {
-            warnings.push(IS_EN ? 'Share charts (composition) are shown as 3D Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom 3D.');
+            warnings.push(IS_EN ? 'Share charts (composition) are shown as Column.' : 'Grafik porsi (komposisi) ditampilkan sebagai Kolom.');
         }
         const warningBox = document.getElementById('wastage-chart-warning');
         warningBox.textContent = warnings.join(' ');
@@ -7058,9 +7192,9 @@ function initWorkspace() {
                 cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
             }[tone];
             return `<div class="rounded-xl border ${tones[0]} p-3.5 space-y-1" ${attrs}>
-                <dt class="text-[11px] font-medium ${tones[1]}">${label}</dt>
-                <dd class="text-xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
-                <dd class="text-[10px] font-mono-num ${tones[3]}">${sub}</dd>
+                <dt class="text-2xs font-medium ${tones[1]}">${label}</dt>
+                <dd class="text-2xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
+                <dd class="text-2xs font-mono-num ${tones[3]}">${sub}</dd>
             </div>`;
         };
         const awaiting = WASTAGE_REPORTS.filter((w) => ['submitted', 'in_review'].includes(w.status)).length;
@@ -7198,13 +7332,13 @@ function initWorkspace() {
                 { id: 'total_kg', header: () => (wstTab === 'all' ? 'Total (KG)' : `${wstGroupLabel(wstTab)} (KG)`), accessor: (r) => (wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`]), align: 'right', tdClass: 'font-mono-num whitespace-nowrap', cell: (r) => `<span class="font-semibold text-navy">${pomecQty(wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`])}</span>` },
                 { id: 'covers', header: 'Cover', accessor: (r) => r.covers, align: 'right', tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => pomecQty(r.covers) },
                 { id: 'gram', header: () => (IS_EN ? 'Grams / cover' : 'Gram / cover'), accessor: (r) => (r.covers ? (wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`]) / r.covers : 0), align: 'right', tdClass: 'font-mono-num text-slate-600 whitespace-nowrap', cell: (r) => wstGram(wstTab === 'all' ? r.total_kg : r[`g_${wstTab}`], r.covers).replace(' g/cover', '') },
-                { id: 'record_code', header: () => (IS_EN ? 'Report ID' : 'ID Laporan'), accessor: (r) => r.record_code || '', tdClass: 'font-mono-num text-[11px] text-teal whitespace-nowrap', cell: (r) => escapeHtml(r.record_code || '-') },
+                { id: 'record_code', header: () => (IS_EN ? 'Report ID' : 'ID Laporan'), accessor: (r) => r.record_code || '', tdClass: 'font-mono-num text-2xs text-teal whitespace-nowrap', cell: (r) => escapeHtml(r.record_code || '-') },
                 {
                     id: 'actions',
                     header: '',
                     align: 'right',
                     tdClass: 'whitespace-nowrap',
-                    cell: (r) => `<button type="button" data-wastage-row-pdf="${Number(r.id)}" data-date="${escapeHtml(r.reading_date)}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy text-[11px] font-semibold transition cursor-pointer">PDF</button>`,
+                    cell: (r) => `<button type="button" data-wastage-row-pdf="${Number(r.id)}" data-date="${escapeHtml(r.reading_date)}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy text-2xs font-semibold transition cursor-pointer">PDF</button>`,
                 },
             ],
         });
@@ -7255,7 +7389,7 @@ function initWorkspace() {
                     header: () => (IS_EN ? 'Report' : 'Laporan'),
                     accessor: (w) => w.report_code,
                     cell: (w) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(wstReportOf(w)?.report_code || w.report_code)}</div>
-                        <div class="text-[11px] text-slate-500 truncate max-w-[260px]">${escapeHtml(w.report_code)} · ${escapeHtml(w.source_type === 'manual' ? (IS_EN ? 'Manual entry' : 'Input manual') : (w.original_filename || '-'))}</div>`,
+                        <div class="text-2xs text-slate-500 truncate max-w-[260px]">${escapeHtml(w.report_code)} · ${escapeHtml(w.source_type === 'manual' ? (IS_EN ? 'Manual entry' : 'Input manual') : (w.original_filename || '-'))}</div>`,
                 },
                 {
                     id: 'period',
@@ -7265,7 +7399,7 @@ function initWorkspace() {
                     cell: (w) => {
                         if (!w.first_date) return escapeHtml(pomecMonthName(w.period_month));
                         const range = w.first_date === w.last_date ? formatWitaDateLabel(w.last_date, IS_EN) : `${Number(w.first_date.slice(8))}–${formatWitaDateLabel(w.last_date, IS_EN)}`;
-                        return `${escapeHtml(range)}<div class="text-[10px] text-slate-400">${w.days_count} ${IS_EN ? `${(w.days_count) === 1 ? 'day' : 'days'}` : 'hari'}</div>`;
+                        return `${escapeHtml(range)}<div class="text-2xs text-slate-400">${w.days_count} ${IS_EN ? `${(w.days_count) === 1 ? 'day' : 'days'}` : 'hari'}</div>`;
                     },
                 },
                 {
@@ -7274,20 +7408,20 @@ function initWorkspace() {
                     accessor: (w) => Number(w.total_wastage_kg || 0),
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
-                    cell: (w) => `<span class="font-semibold text-navy">${wstKg(w.total_wastage_kg)}</span><div class="text-[10px] text-slate-500">${pomecQty(w.total_cover)} cover · ${wstGram(Number(w.total_wastage_kg), Number(w.total_cover))}</div>`,
+                    cell: (w) => `<span class="font-semibold text-navy">${wstKg(w.total_wastage_kg)}</span><div class="text-2xs text-slate-500">${pomecQty(w.total_cover)} cover · ${wstGram(Number(w.total_wastage_kg), Number(w.total_cover))}</div>`,
                 },
                 {
                     id: 'uploaded',
                     header: () => (IS_EN ? 'Submitted by (WITA)' : 'Dikirim oleh (WITA)'),
                     accessor: (w) => w.imported_at || w.created_at || '',
-                    cell: (w) => `<div class="text-navy">${escapeHtml(w.importer_name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${escapeHtml(formatWita(w.imported_at || w.created_at, true))}</div>`,
+                    cell: (w) => `<div class="text-navy">${escapeHtml(w.importer_name || '-')}</div><div class="text-2xs font-mono-num text-slate-400">${escapeHtml(formatWita(w.imported_at || w.created_at, true))}</div>`,
                 },
                 {
                     id: 'status',
                     header: 'Status',
                     accessor: (w) => POMEC_STATUS_ORDER[w.status] ?? 9,
                     tdClass: 'whitespace-nowrap',
-                    cell: (w) => pomecStatusBadge(w.status) + (w.status === 'returned' && w.review_note ? `<div class="mt-1 text-[10px] text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(w.review_note)}">${escapeHtml(w.review_note)}</div>` : ''),
+                    cell: (w) => pomecStatusBadge(w.status) + (w.status === 'returned' && w.review_note ? `<div class="mt-1 text-2xs text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(w.review_note)}">${escapeHtml(w.review_note)}</div>` : ''),
                 },
                 {
                     id: 'actions',
@@ -7340,9 +7474,9 @@ function initWorkspace() {
         };
         const dayText = IS_EN ? 'day' : 'hari';
         const kpi = (label, value, hint, tone = 'text-navy') => `<div>
-            <dt class="text-[11px] text-slate-500">${label}</dt>
-            <dd class="text-xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
-            <dd class="text-[11px] text-slate-500">${hint}</dd>
+            <dt class="text-2xs text-slate-500">${label}</dt>
+            <dd class="text-2xl font-heading font-extrabold font-mono-num ${tone}">${value}</dd>
+            <dd class="text-2xs text-slate-500">${hint}</dd>
         </div>`;
         const hint = (rows) => (rows.length ? `${IS_EN ? 'Avg' : 'Rata-rata'} ${wstKg(perDay(rows, 'total_kg'))}/${dayText} · ${wstGram(pomecSum(rows, 'total_kg'), pomecSum(rows, 'covers'))}` : (IS_EN ? 'No data' : 'Belum ada data'));
         const change = pomecChange(perDay(a, 'total_kg'), perDay(b, 'total_kg'), wstCmpB);
@@ -7354,7 +7488,7 @@ function initWorkspace() {
 
         const pct = (c) => escapeHtml(c.text.replace(/ vs .*/, '') || '-');
         const cell = (rows, key) => (rows.length
-            ? `<div><span class="font-semibold text-navy">${pomecQty(pomecSum(rows, key))}</span> <span class="text-slate-400">KG</span></div><div class="text-[11px] text-slate-500">${pomecQty(perDay(rows, key))} KG/${dayText} · ${pomecQty(Math.round(gram(rows, key) * 10) / 10)} g/cover</div>`
+            ? `<div><span class="font-semibold text-navy">${pomecQty(pomecSum(rows, key))}</span> <span class="text-slate-400">KG</span></div><div class="text-2xs text-slate-500">${pomecQty(perDay(rows, key))} KG/${dayText} · ${pomecQty(Math.round(gram(rows, key) * 10) / 10)} g/cover</div>`
             : '<span class="text-slate-300">—</span>');
         const row = (label, color, key, bold = false) => {
             const kg = pomecChange(perDay(a, key), perDay(b, key), wstCmpB);
@@ -7363,7 +7497,7 @@ function initWorkspace() {
                 <td class="py-3 px-5 ${bold ? 'font-bold' : 'font-semibold'} text-navy whitespace-nowrap"><span class="inline-flex items-center gap-2">${color ? `<span class="w-2 h-2 rounded-full" style="background-color:${color}" aria-hidden="true"></span>` : ''}${escapeHtml(label)}</span></td>
                 <td class="py-3 px-5 text-right font-mono-num">${cell(a, key)}</td>
                 <td class="py-3 px-5 text-right font-mono-num">${cell(b, key)}</td>
-                <td class="py-3 px-5 text-right font-mono-num"><div class="font-semibold ${kg.tone}">${pct(kg)} <span class="font-normal text-[11px] text-slate-500">KG/${dayText}</span></div><div class="font-semibold ${g.tone}">${pct(g)} <span class="font-normal text-[11px] text-slate-500">g/cover</span></div></td>
+                <td class="py-3 px-5 text-right font-mono-num"><div class="font-semibold ${kg.tone}">${pct(kg)} <span class="font-normal text-2xs text-slate-500">KG/${dayText}</span></div><div class="font-semibold ${g.tone}">${pct(g)} <span class="font-normal text-2xs text-slate-500">g/cover</span></div></td>
             </tr>`;
         };
         document.getElementById('wastage-cmp-rows').innerHTML = WST_GROUP_KEYS.map((g) => row(wstGroupLabel(g), WST_COLORS[g], `g_${g}`)).join('')
@@ -7371,8 +7505,8 @@ function initWorkspace() {
 
         // Rata-rata KG per hari per kategori: bulan A tegas, bulan B pudar.
         const canvas = document.getElementById('wastage-cmp-chart');
-        Chart.getChart(canvas)?.destroy();
-        new Chart(canvas, {
+        destroyChart(canvas);
+        makeChart(canvas, {
             type: 'bar',
             data: {
                 labels: WST_GROUP_KEYS.map(wstGroupLabel),
@@ -7392,7 +7526,7 @@ function initWorkspace() {
                 },
                 scales: {
                     x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
-                    y: { beginAtZero: true, grace: '10%', grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 10, weight: '600' } }, ticks: { font: { size: 10 } } },
+                    y: { beginAtZero: true, grace: '10%', grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 11, weight: '600' } }, ticks: { font: { size: 11 } } },
                 },
             },
         });
@@ -7475,8 +7609,8 @@ function initWorkspace() {
         document.getElementById('wastage-cmp-daily-note').textContent = `${label} · KG · ${IS_EN ? 'bars' : 'batang'}: ${nameA}, ${IS_EN ? 'line' : 'garis'}: ${nameB}`;
         const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
         const canvas = document.getElementById('wastage-cmp-daily');
-        Chart.getChart(canvas)?.destroy();
-        new Chart(canvas, {
+        destroyChart(canvas);
+        makeChart(canvas, {
             type: 'bar',
             data: {
                 labels,
@@ -7501,8 +7635,8 @@ function initWorkspace() {
                     },
                 },
                 scales: {
-                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
-                    y: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 10, weight: '600' } }, ticks: { font: { size: 10 } } },
+                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkipPadding: 8 } },
+                    y: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 11, weight: '600' } }, ticks: { font: { size: 11 } } },
                 },
             },
         });
@@ -7545,7 +7679,7 @@ function initWorkspace() {
             window.switchWorkspaceTab('wastage');
             const rec = WASTAGE_RECORDS.find((r) => r.wastage_report_id === rpt.wastage_report_id);
             if (rec) wstMonth = pomecMonthOf(rec);
-            if (wstTab === 'compare') wstTab = 'all';
+            if (wstTab === 'compare') wstTab = wstDefaultTab;
             renderWastage();
             window.scrollTo({ top: 0 });
             if (action === 'reupload') window.openWastageUpload?.(rpt);
@@ -7766,7 +7900,9 @@ function initWorkspace() {
         manual: ['Manual', 'bg-amber-50 text-amber-700 border-amber-200'],
     };
 
-    let rcvTab = 'overview';
+    // Tanpa tab Ringkasan (GM/IT Admin), Receiving dibuka di tab Dokumen.
+    const rcvDefaultTab = document.querySelector('[data-receiving-tab="overview"]') || !document.querySelector('[data-receiving-tab]') ? 'overview' : 'documents';
+    let rcvTab = rcvDefaultTab;
     let rcvTrend = 'month';
     let rcvMonth = '';
     let rcvStore = '';
@@ -7795,12 +7931,12 @@ function initWorkspace() {
     const rcvPct = (part, total) => (total ? Math.round((part / total) * 1000) / 10 : 0);
     const rcvStatusBadge = (status) => {
         const [label, tone] = RCV_STATUS[status] || [status || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border text-2xs font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
     };
-    const rcvTypeBadge = (type) => `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${RCV_TYPE_TONE[type] || 'bg-slate-100 text-slate-600 border-slate-200'}">${escapeHtml(RCV_TYPE_LABEL[type] || type)}</span>`;
+    const rcvTypeBadge = (type) => `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-2xs font-semibold whitespace-nowrap ${RCV_TYPE_TONE[type] || 'bg-slate-100 text-slate-600 border-slate-200'}">${escapeHtml(RCV_TYPE_LABEL[type] || type)}</span>`;
     const rcvSourceBadge = (source) => {
         const [label, tone] = RCV_SOURCE[source] || [source || '-', 'bg-slate-100 text-slate-600 border-slate-200'];
-        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
+        return `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-2xs font-semibold whitespace-nowrap ${tone}">${escapeHtml(label)}</span>`;
     };
 
     // Filter yang sama dipakai KPI, grafik, dan tabel. Tren bulanan mengabaikan filter periode
@@ -7858,7 +7994,7 @@ function initWorkspace() {
     function rcvBarChart(canvasId, { labels, values, colors, horizontal = false, fullLabels = null, hint = null }) {
         const canvas = document.getElementById(canvasId);
         if (!canvas) return;
-        Chart.getChart(canvas)?.destroy();
+        destroyChart(canvas);
         rcvChartEmpty(canvasId, labels.length === 0, IS_EN ? 'No data for these filters.' : 'Belum ada data untuk filter ini.');
         if (!labels.length) return;
         const titles = fullLabels || labels;
@@ -7880,7 +8016,7 @@ function initWorkspace() {
                 spanGaps: true,
             }
             : { data: values, backgroundColor: colors, maxBarThickness: horizontal ? 26 : 46, borderWidth: 0, borderRadius: 4 };
-        new Chart(canvas, {
+        makeChart(canvas, {
             type: 'bar',
             data: {
                 labels,
@@ -7906,13 +8042,13 @@ function initWorkspace() {
                 },
                 scales: horizontal
                     ? {
-                        x: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 12, callback: (value) => pomecShortRp(value) } },
+                        x: { beginAtZero: true, grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkipPadding: 12, callback: (value) => pomecShortRp(value) } },
                         y: {
                             grid: { display: false },
                             border: { display: false },
                             ticks: {
                                 autoSkip: false,
-                                font: { size: 10, weight: '600' },
+                                font: { size: 11, weight: '600' },
                                 callback: (value, index) => {
                                     const label = String(labels[index] ?? value);
                                     return label.length > 24 ? `${label.slice(0, 23)}…` : label;
@@ -7921,8 +8057,8 @@ function initWorkspace() {
                         },
                     }
                     : {
-                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
-                        y: { beginAtZero: true, grace: '12%', grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 10 }, callback: (value) => pomecShortRp(value) } },
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkipPadding: 8 } },
+                        y: { beginAtZero: true, grace: '12%', grid: { color: chartGridColor() }, border: { display: false }, ticks: { font: { size: 11 }, callback: (value) => pomecShortRp(value) } },
                     },
             },
         });
@@ -8002,14 +8138,14 @@ function initWorkspace() {
                     header: () => (IS_EN ? 'Report' : 'Laporan'),
                     accessor: (b) => b.batch_code,
                     cell: (b) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(rcvReportOf(b)?.report_code || b.batch_code)}</div>
-                        <div class="text-[11px] text-slate-500">${escapeHtml(b.batch_code)} · ${escapeHtml((RCV_SOURCE[b.source_type] || [b.source_type])[0] || '-')}</div>`,
+                        <div class="text-2xs text-slate-500">${escapeHtml(b.batch_code)} · ${escapeHtml((RCV_SOURCE[b.source_type] || [b.source_type])[0] || '-')}</div>`,
                 },
                 {
                     id: 'period',
                     header: () => (IS_EN ? 'Period' : 'Periode'),
                     accessor: (b) => b.period_month,
                     tdClass: 'font-mono-num text-slate-600 whitespace-nowrap',
-                    cell: (b) => `${escapeHtml(pomecMonthName(b.period_month))}<div class="text-[10px] text-slate-400">${b.document_count} ${IS_EN ? 'documents' : 'dokumen'} · ${b.supplier_count} supplier</div>`,
+                    cell: (b) => `${escapeHtml(pomecMonthName(b.period_month))}<div class="text-2xs text-slate-400">${b.document_count} ${IS_EN ? 'documents' : 'dokumen'} · ${b.supplier_count} supplier</div>`,
                 },
                 {
                     id: 'total',
@@ -8017,20 +8153,20 @@ function initWorkspace() {
                     accessor: (b) => Number(b.total_amount || 0),
                     align: 'right',
                     tdClass: 'font-mono-num whitespace-nowrap',
-                    cell: (b) => `<span class="font-semibold text-navy">${pomecRupiah(b.total_amount)}</span><div class="text-[10px] text-slate-500">${b.item_count} item</div>`,
+                    cell: (b) => `<span class="font-semibold text-navy">${pomecRupiah(b.total_amount)}</span><div class="text-2xs text-slate-500">${b.item_count} item</div>`,
                 },
                 {
                     id: 'submitted',
                     header: () => (IS_EN ? 'Submitted by (WITA)' : 'Dikirim oleh (WITA)'),
                     accessor: (b) => b.submitted_at || '',
-                    cell: (b) => `<div class="text-navy">${escapeHtml(rcvReportOf(b)?.creator?.name || '-')}</div><div class="text-[10px] font-mono-num text-slate-400">${b.submitted_at ? escapeHtml(formatWita(b.submitted_at, true)) : (IS_EN ? 'Not submitted yet' : 'Belum dikirim')}</div>`,
+                    cell: (b) => `<div class="text-navy">${escapeHtml(rcvReportOf(b)?.creator?.name || '-')}</div><div class="text-2xs font-mono-num text-slate-400">${b.submitted_at ? escapeHtml(formatWita(b.submitted_at, true)) : (IS_EN ? 'Not submitted yet' : 'Belum dikirim')}</div>`,
                 },
                 {
                     id: 'status',
                     header: 'Status',
                     accessor: (b) => POMEC_STATUS_ORDER[b.status] ?? 9,
                     tdClass: 'whitespace-nowrap',
-                    cell: (b) => pomecStatusBadge(b.status) + (b.status === 'returned' && b.review_note ? `<div class="mt-1 text-[10px] text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(b.review_note)}">${escapeHtml(b.review_note)}</div>` : ''),
+                    cell: (b) => pomecStatusBadge(b.status) + (b.status === 'returned' && b.review_note ? `<div class="mt-1 text-2xs text-crimson-dark max-w-[220px] truncate" title="${escapeHtml(b.review_note)}">${escapeHtml(b.review_note)}</div>` : ''),
                 },
                 {
                     id: 'actions',
@@ -8072,7 +8208,7 @@ function initWorkspace() {
             window.switchWorkspaceTab('receiving');
             const batch = RECEIVING_BATCHES.find((b) => b.id === rpt.receiving_batch_id);
             if (batch) rcvMonth = batch.period_month;
-            rcvTab = 'overview';
+            rcvTab = rcvDefaultTab;
             renderReceiving();
             return;
         }
@@ -8115,9 +8251,9 @@ function initWorkspace() {
                 cyan: ['border-cyan-200/70 bg-cyan-50/50', 'text-teal', 'text-teal', 'text-slate-500'],
             }[tone];
             return `<div class="rounded-xl border ${tones[0]} p-3.5 space-y-1" ${attrs}>
-                <dt class="text-[11px] font-medium ${tones[1]}">${label}</dt>
-                <dd class="text-xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
-                <dd class="text-[10px] font-mono-num ${tones[3]}">${sub}</dd>
+                <dt class="text-2xs font-medium ${tones[1]}">${label}</dt>
+                <dd class="text-2xl font-heading font-extrabold font-mono-num ${tones[2]}">${value}</dd>
+                <dd class="text-2xs font-mono-num ${tones[3]}">${sub}</dd>
             </div>`;
         };
         box.innerHTML = [
@@ -8142,8 +8278,8 @@ function initWorkspace() {
         // Pie/Donat tidak bermakna untuk deret waktu: beri tahu bahwa tren tetap tampil sebagai kolom.
         pomecChartNote(document.querySelector('[data-rcv-trend-card]'), ['pie', 'doughnut'].includes(pomecChartType)
             ? (IS_EN
-                ? `${pomecTypeName(pomecChartType)} is not used for a time series — the trend is shown as a 3D Column.`
-                : `${pomecTypeName(pomecChartType)} tidak dipakai untuk deret waktu — tren ditampilkan sebagai Kolom 3D.`)
+                ? `${pomecTypeName(pomecChartType)} is not used for a time series — the trend is shown as a column chart.`
+                : `${pomecTypeName(pomecChartType)} tidak dipakai untuk deret waktu — tren ditampilkan sebagai Kolom.`)
             : '');
         // Tren: bulanan memakai semua bulan dalam jendela; harian memakai bulan terpilih.
         if (rcvTrend === 'month') {
@@ -8262,7 +8398,7 @@ function initWorkspace() {
                     id: 'doc_number',
                     header: () => (IS_EN ? 'Document' : 'Dokumen'),
                     accessor: (row) => row.doc_number,
-                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.doc_number)}</div><div class="text-[11px] text-slate-400 font-mono-num">#${escapeHtml(row.doc_serial)}</div>`,
+                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.doc_number)}</div><div class="text-2xs text-slate-400 font-mono-num">#${escapeHtml(row.doc_serial)}</div>`,
                 },
                 {
                     id: 'supplier_name',
@@ -8309,7 +8445,7 @@ function initWorkspace() {
                     id: 'item_name',
                     header: () => (IS_EN ? 'Item' : 'Item'),
                     accessor: (row) => row.item_name,
-                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.item_name)}</div><div class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(row.part_number || '-')}${row.po_number ? ` · PO ${escapeHtml(row.po_number)}` : ''}</div>`,
+                    cell: (row) => `<div class="font-semibold text-navy">${escapeHtml(row.item_name)}</div><div class="text-2xs text-slate-400 font-mono-num">${escapeHtml(row.part_number || '-')}${row.po_number ? ` · PO ${escapeHtml(row.po_number)}` : ''}</div>`,
                 },
                 {
                     id: 'doc_number',
@@ -8351,7 +8487,7 @@ function initWorkspace() {
                     id: 'cost_group',
                     header: () => (IS_EN ? 'Group' : 'Grup'),
                     accessor: (row) => row.cost_group,
-                    cell: (row) => `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono-num text-[11px] font-semibold">${escapeHtml(row.cost_group || '-')}</span>`,
+                    cell: (row) => `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono-num text-2xs font-semibold">${escapeHtml(row.cost_group || '-')}</span>`,
                 },
             ],
         });
@@ -8410,7 +8546,7 @@ function initWorkspace() {
                     id: 'account_code',
                     header: () => (IS_EN ? 'Account' : 'Akun'),
                     accessor: (row) => row.account_code,
-                    cell: (row) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(row.account_code)}</div><div class="text-[11px] text-slate-500">${escapeHtml(row.account_name || '-')}</div>`,
+                    cell: (row) => `<div class="font-semibold text-navy font-mono-num">${escapeHtml(row.account_code)}</div><div class="text-2xs text-slate-500">${escapeHtml(row.account_name || '-')}</div>`,
                 },
                 {
                     id: 'allocation_type',
@@ -8473,7 +8609,7 @@ function initWorkspace() {
         box.innerHTML = `
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 space-y-1">
-                    <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">${IS_EN ? 'Document detail' : 'Detail dokumen'} · ${escapeHtml(formatWitaDateLabel(doc.doc_date, IS_EN))}</p>
+                    <p class="text-2xs font-semibold uppercase tracking-wider text-slate-400">${IS_EN ? 'Document detail' : 'Detail dokumen'} · ${escapeHtml(formatWitaDateLabel(doc.doc_date, IS_EN))}</p>
                     <h3 class="text-base font-heading font-extrabold text-navy">${escapeHtml(doc.doc_number)} <span class="text-xs font-semibold text-slate-400 font-mono-num">#${escapeHtml(doc.doc_serial)}</span></h3>
                     <p class="text-xs text-slate-500">${escapeHtml(doc.supplier_name)} · Store ${escapeHtml(rcvStoreOf(doc))} · CC ${escapeHtml(doc.cost_center || '-')}</p>
                 </div>
@@ -8487,7 +8623,7 @@ function initWorkspace() {
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full min-w-[520px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <thead class="bg-slate-50/90 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500">
                         <tr>
                             <th scope="col" class="py-2.5 px-4">${IS_EN ? 'Item' : 'Item'}</th>
                             <th scope="col" class="py-2.5 px-4 text-right">Qty</th>
@@ -8497,7 +8633,7 @@ function initWorkspace() {
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         ${doc.items.map((item) => `<tr>
-                            <td class="py-2.5 px-4"><div class="font-semibold text-navy">${escapeHtml(item.item_name)}</div><div class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(item.part_number || '-')}${item.po_number ? ` · PO ${escapeHtml(item.po_number)}` : ''}</div></td>
+                            <td class="py-2.5 px-4"><div class="font-semibold text-navy">${escapeHtml(item.item_name)}</div><div class="text-2xs text-slate-400 font-mono-num">${escapeHtml(item.part_number || '-')}${item.po_number ? ` · PO ${escapeHtml(item.po_number)}` : ''}</div></td>
                             <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecQty(item.quantity)} <span class="text-slate-400">${escapeHtml(item.unit_f || '')}</span></td>
                             <td class="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">${pomecRupiah(item.price)}</td>
                             <td class="py-2.5 px-4 text-right font-mono-num font-semibold text-navy whitespace-nowrap">${pomecRupiah(item.amount)}</td>
@@ -8513,7 +8649,7 @@ function initWorkspace() {
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 ${(doc.allocations || []).map((row) => `<div class="rounded-xl border border-slate-200/80 bg-slate-50/60 px-4 py-3 space-y-1">
-                    <div class="flex items-center justify-between gap-2">${rcvTypeBadge(row.allocation_type)}<span class="text-[11px] text-slate-400 font-mono-num">${escapeHtml(row.account_code)}</span></div>
+                    <div class="flex items-center justify-between gap-2">${rcvTypeBadge(row.allocation_type)}<span class="text-2xs text-slate-400 font-mono-num">${escapeHtml(row.account_code)}</span></div>
                     <div class="text-xs font-semibold text-navy">${escapeHtml(row.account_name || row.group_name || '-')}</div>
                     <div class="text-sm font-mono-num font-bold text-navy">${pomecRupiah(row.debit)}</div>
                 </div>`).join('') || `<p class="text-xs text-slate-400">${IS_EN ? 'No allocation recorded.' : 'Belum ada alokasi tercatat.'}</p>`}
@@ -8608,12 +8744,12 @@ function initWorkspace() {
         body.innerHTML = docs.map((doc) => {
             const [tone, label] = statusTone[doc.status] || statusTone.error;
             return `<tr>
-                <td class="py-2 px-3"><div class="font-semibold text-navy">${escapeHtml(doc.doc_number || '-')}</div><div class="text-[10px] text-slate-400">#${escapeHtml(String(doc.doc_serial || ''))}</div></td>
+                <td class="py-2 px-3"><div class="font-semibold text-navy">${escapeHtml(doc.doc_number || '-')}</div><div class="text-2xs text-slate-400">#${escapeHtml(String(doc.doc_serial || ''))}</div></td>
                 <td class="py-2 px-3 whitespace-nowrap">${doc.doc_date ? escapeHtml(formatWitaDateLabel(doc.doc_date, IS_EN)) : '-'}</td>
                 <td class="py-2 px-3">${escapeHtml(doc.supplier_name || '-')}</td>
                 <td class="py-2 px-3 text-right font-mono-num">${(doc.items || []).length}</td>
                 <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap">${pomecRupiah(doc.subtotal || 0)}</td>
-                <td class="py-2 px-3"><span class="inline-flex px-2 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap ${tone}" title="${escapeHtml((doc.errors || []).join(' · '))}">${label}</span></td>
+                <td class="py-2 px-3"><span class="inline-flex px-2 py-0.5 rounded-full border text-2xs font-semibold whitespace-nowrap ${tone}" title="${escapeHtml((doc.errors || []).join(' · '))}">${label}</span></td>
             </tr>`;
         }).join('');
         document.getElementById('rcv-preview-area')?.classList.toggle('hidden', !docs.length);
@@ -8793,53 +8929,335 @@ function initWorkspace() {
     }
     // [RECEIVING-ANALYSIS] END
 
+    // Overview departemen (GM/IT Admin): ringkasan modul + laporan terbaru. Detail tetap di halaman modul.
+    // Didefinisikan setelah POMEC, Wastage, dan Receiving karena memakai data dan helper ketiganya.
+    const DEPT_MODULE = {
+        ENG: { tab: 'pomec', label: 'POMEC Control' },
+        FNB: { tab: 'wastage', label: 'Wastage Report' },
+        FIN: { tab: 'receiving', label: 'Receiving Analysis' },
+    };
+    // Bulan berjalan (WITA) kalau ada datanya, selain itu bulan terakhir sebelumnya; sama dengan pomecDefaultMonth.
+    const deptLatestMonth = (months) => {
+        const current = formatWitaIsoDate(new Date()).slice(0, 7);
+        return months.find((m) => m <= current) || months[0] || '';
+    };
+    // Kartu angka di ringkasan modul: klik membuka halaman modul pada bulan yang dipilih.
+    const deptTile = (label, value, sub = '', tone = 'text-navy') => `<div role="button" tabindex="0" class="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5 space-y-1 min-w-0 cursor-pointer hover:border-teal hover:bg-white hover:shadow-sm transition">
+        <dt class="text-2xs font-medium text-slate-500 truncate">${label}</dt>
+        <dd class="text-2xl font-heading font-extrabold font-mono-num ${tone} truncate">${value}</dd>
+        <dd class="text-2xs font-mono-num text-slate-400 truncate">${sub || '&nbsp;'}</dd>
+    </div>`;
+    // Baris yang bisa diklik (jump = "jenis|nilai") membuka halaman modul pada bagian itu.
+    const deptJumpAttrs = (jump) => (jump
+        ? `type="button" data-dept-jump="${escapeHtml(jump)}" class="group w-full text-left rounded-lg -mx-2 px-2 hover:bg-slate-50 transition cursor-pointer"`
+        : 'class="block"');
+    const deptJumpTag = (jump) => (jump ? 'button' : 'div');
+    const deptArrow = '<span class="ml-1 text-teal opacity-0 group-hover:opacity-100 transition" aria-hidden="true">&rarr;</span>';
+    const deptRow = (color, label, value, sub = '', jump = '') => `<li><${deptJumpTag(jump)} ${deptJumpAttrs(jump)}><span class="flex items-baseline justify-between gap-3 py-2">
+        <span class="inline-flex items-center gap-2 text-slate-600 min-w-0"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${color}" aria-hidden="true"></span><span class="truncate group-hover:text-navy">${label}</span>${jump ? deptArrow : ''}</span>
+        <span class="text-right font-mono-num shrink-0"><span class="font-semibold text-navy">${value}</span>${sub ? `<span class="block text-2xs font-semibold text-slate-500">${sub}</span>` : ''}</span>
+    </span></${deptJumpTag(jump)}></li>`;
+    const deptList = (title, rows) => `<div class="text-2xs font-medium text-slate-500 pb-1">${title}</div><ul class="divide-y divide-slate-100 text-xs">${rows.join('')}</ul>`;
+    const deptEmpty = (text) => `<div class="col-span-full rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-slate-500">${text}</div>`;
+
+    // Baris porsi dengan bar tipis (kategori wastage, supplier): angka + persentase + panjang bar.
+    const deptShareRow = (color, label, value, pct, jump = '') => `<li><${deptJumpTag(jump)} ${deptJumpAttrs(jump)}><span class="block py-2 space-y-1.5">
+        <span class="flex items-baseline justify-between gap-3">
+            <span class="inline-flex items-center gap-2 text-slate-600 min-w-0"><span class="w-2 h-2 rounded-full shrink-0" style="background-color:${color}" aria-hidden="true"></span><span class="truncate group-hover:text-navy">${label}</span>${jump ? deptArrow : ''}</span>
+            <span class="font-mono-num shrink-0"><span class="font-semibold text-navy">${value}</span> <span class="text-2xs font-semibold text-slate-500">${pomecQty(pct)}%</span></span>
+        </span>
+        <span class="block h-1.5 rounded-full bg-slate-100 overflow-hidden"><span class="block h-full rounded-full" style="width:${Math.min(100, pct)}%;background-color:${color}"></span></span>
+    </span></${deptJumpTag(jump)}></li>`;
+    const deptTrendText = (change) => escapeHtml(change.text.replace(/ vs .*/, '') || '-');
+    const deptTrendSub = (change) => (change.text ? escapeHtml(change.text.replace(/^.* vs /, 'vs ')) : '');
+    const deptLastDate = (dates) => dates.reduce((max, d) => (d > max ? d : max), '');
+    // Bulan pilihan per departemen (pemilih Periode di kartu modul).
+    const deptModuleMonth = {};
+
+    document.getElementById('dept-module-month')?.addEventListener('change', (e) => {
+        const code = reportFilterState.dept;
+        if (!DEPT_MODULE[code]) return;
+        deptModuleMonth[code] = e.target.value;
+        renderDeptModuleCard(code);
+    });
+
+    function renderDeptModuleCard(code) {
+        const card = document.getElementById('reports-dept-module');
+        const mod = DEPT_MODULE[code];
+        const show = !!(card && mod && document.getElementById(`${mod.tab}-root`));
+        card?.classList.toggle('hidden', !show);
+        if (!show) return;
+
+        const isEng = code === 'ENG';
+        card.querySelectorAll('[data-dept-module]').forEach((el) => el.classList.toggle('hidden', el.dataset.deptModule !== code));
+        // Tanpa grafik (F&B, Finance) daftar porsi memakai lebar penuh.
+        const side = document.getElementById('dept-module-side');
+        side.classList.toggle('lg:col-span-4', isEng);
+        side.classList.toggle('lg:col-span-12', !isEng);
+        const link = document.getElementById('dept-module-link');
+        link.innerHTML = `${IS_EN ? 'Open' : 'Buka'} ${escapeHtml(mod.label)} &rarr;`;
+        link.onclick = () => window.openDeptModule(mod.tab);
+        const setHtml = (id, html) => { document.getElementById(id).innerHTML = html; };
+        const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        setText('dept-module-title', mod.label);
+        const modIconImg = document.querySelector('#dept-module-icon img');
+        if (modIconImg) {
+            const modIconMap = { ENG: 'lightning', FNB: 'trash', FIN: 'truck' };
+            modIconImg.src = `/images/nav3d/${modIconMap[code] || 'chart-line-up'}.webp`;
+        }
+        setHtml('dept-module-list', '');
+        const noData = IS_EN ? 'No data for this period. Details open in the module page.' : 'Belum ada data pada periode ini. Detail ada di halaman modul.';
+
+        const months = isEng ? pomecMonths() : (code === 'FNB' ? wstMonths() : rcvMonths());
+        const month = months.includes(deptModuleMonth[code]) ? deptModuleMonth[code] : deptLatestMonth(months);
+        const monthSelect = document.getElementById('dept-module-month');
+        renderMonthPicker(monthSelect, months, month);
+        monthSelect.closest('label')?.classList.toggle('hidden', !months.length);
+        if (!month) {
+            setText('dept-module-note', '');
+            side.classList.add('hidden');
+            return setHtml('dept-module-stats', deptEmpty(noData));
+        }
+        side.classList.remove('hidden');
+        card.dataset.month = month;
+        const prev = pomecPrevMonth(month);
+
+        if (isEng) {
+            const ofMonth = (m, match) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === m && match(r));
+            const isPriced = (r) => r.cost !== null;
+            const monthRows = ofMonth(month, () => true);
+            const priced = ofMonth(month, isPriced);
+            const change = pomecChange(pomecPerDay(priced, 'cost'), pomecPerDay(ofMonth(prev, isPriced), 'cost'), prev);
+            const costTypes = Object.keys(POMEC_TYPES).filter((t) => priced.some((r) => r.utility_type === t));
+            const scope = `${costTypes.map(pomecLabel).join(' + ')} · ${IS_EN ? 'before tax' : 'sebelum pajak'}`;
+            const daysInMonth = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+            setText('dept-module-note', IS_EN ? 'Utility consumption and cost from the Engineering daily records' : 'Pemakaian dan biaya utilitas dari data harian Engineering');
+            setText('dept-module-chart-note', scope);
+            setHtml('dept-module-stats', [
+                deptTile(IS_EN ? 'Utility cost' : 'Biaya utilitas', priced.length ? pomecRupiah(pomecSum(priced, 'cost')) : '-', IS_EN ? 'before tax' : 'sebelum pajak'),
+                deptTile(IS_EN ? 'Change per day' : 'Perubahan per hari', deptTrendText(change), deptTrendSub(change), change.tone || 'text-slate-400'),
+                deptTile(IS_EN ? 'Days recorded' : 'Hari tercatat', String(new Set(monthRows.map((r) => r.reading_date)).size), `${IS_EN ? 'of' : 'dari'} ${daysInMonth} ${IS_EN ? 'days' : 'hari'}`),
+                deptTile(IS_EN ? 'Latest daily record' : 'Data harian terakhir', monthRows.length ? escapeHtml(formatWitaDateLabel(deptLastDate(monthRows.map((r) => r.reading_date)), IS_EN)) : '-'),
+            ].join(''));
+            setHtml('dept-module-list', deptList(IS_EN ? 'Consumption' : 'Pemakaian', Object.keys(POMEC_TYPES).map((t) => {
+                const rows = ofMonth(month, (r) => r.utility_type === t);
+                const trend = rows.length
+                    ? pomecChange(pomecDailyAverage(rows), pomecDailyAverage(ofMonth(prev, (r) => r.utility_type === t)), prev)
+                    : { text: '' };
+                return deptRow(pomecColor(t), escapeHtml(pomecLabel(t)), `${rows.length ? pomecQty(pomecSum(rows, 'total_usage')) : '-'} ${pomecUnitHtml(t)}`, escapeHtml(trend.text), `type|${t}`);
+            })));
+            const canvas = document.getElementById('dept-pomec-trend-chart');
+            if (costTypes.length) {
+                drawPomecCostTrend(canvas, month, priced, costTypes, `${IS_EN ? 'Utility Cost' : 'Biaya Utilitas'} · ${pomecMonthName(month)}`);
+                // Klik batang: buka POMEC pada utilitas itu dan bulan ini.
+                patchChartOptions(canvas, {
+                    onHover: (evt, els) => { evt.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (evt, els) => {
+                        const type = els.length ? costTypes[els[0].datasetIndex] : '';
+                        if (type) openDeptModuleAt('ENG', month, 'type', type);
+                    },
+                });
+            } else if (canvas && typeof Chart !== 'undefined') {
+                destroyChart(canvas);
+            }
+            return;
+        }
+
+        if (code === 'FNB') {
+            const rows = wstOfMonth(month);
+            const prevRows = wstOfMonth(prev);
+            const kg = pomecSum(rows, 'total_kg');
+            const covers = pomecSum(rows, 'covers');
+            const prevCovers = pomecSum(prevRows, 'covers');
+            const change = pomecChange(covers ? kg / covers : 0, prevCovers ? pomecSum(prevRows, 'total_kg') / prevCovers : 0, prev);
+            setText('dept-module-note', IS_EN ? 'Food waste in KG and grams per guest cover' : 'Sisa makanan dalam KG dan gram per cover tamu');
+            setHtml('dept-module-stats', [
+                deptTile('Total wastage', wstKg(kg), `${rows.length} ${IS_EN ? `${rows.length === 1 ? 'day' : 'days'} recorded` : 'hari tercatat'}`),
+                deptTile(IS_EN ? 'Waste per cover' : 'Sisa per cover', wstGram(kg, covers), `${pomecQty(covers)} cover`),
+                deptTile(IS_EN ? 'Per cover change' : 'Perubahan per cover', deptTrendText(change), deptTrendSub(change), change.tone || 'text-slate-400'),
+                deptTile(IS_EN ? 'Latest daily record' : 'Data harian terakhir', rows.length ? escapeHtml(formatWitaDateLabel(deptLastDate(rows.map((r) => r.reading_date)), IS_EN)) : '-'),
+            ].join(''));
+            setHtml('dept-module-list', deptList(IS_EN ? 'Waste by category' : 'Sisa per kategori', WST_GROUP_KEYS.map((g) => {
+                const groupKg = pomecSum(rows, `g_${g}`);
+                return deptShareRow(WST_COLORS[g] || '#64748B', escapeHtml(wstGroupLabel(g)), wstKg(groupKg), kg ? Math.round((groupKg / kg) * 1000) / 10 : 0, `group|${g}`);
+            })));
+            return;
+        }
+
+        // FIN: Receiving Analysis
+        const docs = RECEIVING_DOCS.filter((d) => rcvMonthOf(d) === month);
+        const total = rcvSum(docs, 'subtotal');
+        const change = pomecChange(total, rcvSum(RECEIVING_DOCS.filter((d) => rcvMonthOf(d) === prev), 'subtotal'), prev);
+        const suppliers = rcvGroup(docs, (d) => d.supplier_name, (d) => d.subtotal);
+        setText('dept-module-note', IS_EN ? 'Goods received from suppliers (Power Pro receiving report)' : 'Penerimaan barang dari supplier (laporan receiving Power Pro)');
+        setHtml('dept-module-stats', [
+            deptTile(IS_EN ? 'Total receiving' : 'Total penerimaan', pomecRupiah(total)),
+            deptTile(IS_EN ? 'Change vs last month' : 'Perubahan vs bulan lalu', deptTrendText(change), deptTrendSub(change), change.tone || 'text-slate-400'),
+            deptTile(IS_EN ? 'Documents' : 'Dokumen', String(docs.length), `${docs.reduce((n, d) => n + d.items.length, 0)} item`),
+            deptTile(IS_EN ? 'Latest document' : 'Dokumen terakhir', docs.length ? escapeHtml(formatWitaDateLabel(deptLastDate(docs.map((d) => d.doc_date)), IS_EN)) : '-'),
+        ].join(''));
+        setHtml('dept-module-list', deptList(`${IS_EN ? 'Top suppliers' : 'Supplier terbesar'} · ${suppliers.length} supplier`, suppliers.slice(0, 5).map((sup, i) =>
+            deptShareRow(i === 0 ? '#0F2942' : '#1E6B7B', escapeHtml(sup.key), pomecShortRp(sup.total), rcvPct(sup.total, total), `supplier|${sup.key}`))));
+    }
+
+    // Buka halaman modul tepat di bagian yang diklik: utilitas (POMEC), kategori (Wastage), atau supplier (Receiving).
+    function openDeptModuleAt(code, month, kind = '', value = '') {
+        if (code === 'ENG') {
+            const firstTab = document.querySelector('[data-pomec-open]')?.dataset.pomecOpen || 'all';
+            const keepTab = pomecType !== 'compare' && document.querySelector(`[data-pomec-open="${pomecType}"]`);
+            pomecType = kind === 'type' ? value : (keepTab ? pomecType : firstTab);
+            pomecMeter = '';
+            pomecMonth = month;
+            window.openDeptModule('pomec');
+            renderPomec();
+        } else if (code === 'FNB') {
+            wstTab = kind === 'group' ? value : wstDefaultTab;
+            wstMonth = month;
+            window.openDeptModule('wastage');
+            renderWastage();
+        } else if (code === 'FIN') {
+            rcvMonth = month;
+            rcvSupplier = kind === 'supplier' ? value : '';
+            // Supplier yang diklik: tab Supplier; lainnya tab bawaan.
+            rcvTab = kind === 'supplier' && document.querySelector('[data-receiving-tab="suppliers"]') ? 'suppliers' : rcvDefaultTab;
+            window.openDeptModule('receiving');
+            renderReceiving();
+        }
+    }
+
+    const deptModuleCard = document.getElementById('reports-dept-module');
+    const handleDeptModuleClick = (target) => {
+        const code = reportFilterState.dept;
+        const month = deptModuleCard.dataset.month || '';
+        if (!DEPT_MODULE[code] || !month) return false;
+        const row = target.closest('[data-dept-jump]');
+        if (row) {
+            const [kind, ...rest] = row.dataset.deptJump.split('|');
+            openDeptModuleAt(code, month, kind, rest.join('|'));
+            return true;
+        }
+        if (target.closest('#dept-module-stats [role="button"]')) {
+            openDeptModuleAt(code, month);
+            return true;
+        }
+        return false;
+    };
+    deptModuleCard?.addEventListener('click', (e) => handleDeptModuleClick(e.target));
+    deptModuleCard?.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('#dept-module-stats [role="button"]') && handleDeptModuleClick(e.target)) {
+            e.preventDefault();
+        }
+    });
+
+    function renderDeptOverview(code) {
+        renderDeptModuleCard(code);
+        const list = document.getElementById('reports-dept-recent-list');
+        if (!list) return;
+        // Yang sudah ada di Antrean Tindakan tidak diulang di sini.
+        const latest = REPORTS_DATA.filter((r) => r.department?.code === code && !needsMyAction(r))
+            .sort((a, b) => formatWitaIsoDate(b.period_date).localeCompare(formatWitaIsoDate(a.period_date)) || new Date(b.updated_at) - new Date(a.updated_at))
+            .slice(0, 5);
+        list.innerHTML = latest.map((r) => `<li>
+            <button type="button" data-open-report="${Number(r.id)}" class="w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-left hover:bg-slate-50/70 transition cursor-pointer">
+                <span class="flex-1 min-w-[180px]">
+                    <span class="block truncate font-semibold text-navy">${escapeHtml(r.title)}</span>
+                    <span class="block text-2xs font-mono-num text-slate-500">${escapeHtml(r.report_code)} &bull; ${escapeHtml(r.creator?.name || '-')}</span>
+                </span>
+                <span class="text-slate-500 whitespace-nowrap">${escapeHtml(formatWitaDateLabel(r.period_date, IS_EN))}</span>
+                ${statusBadgeHtml(r.status)}
+            </button>
+        </li>`).join('') || `<li class="px-5 py-6 text-center text-slate-400">${IS_EN ? 'No reports yet.' : 'Belum ada laporan.'}</li>`;
+    }
+
+    document.getElementById('reports-dept-recent')?.addEventListener('click', (e) => {
+        const target = e.target.closest('button');
+        if (!target) return;
+        if (target.dataset.openReport) {
+            window.openReportDetail(Number(target.dataset.openReport));
+        } else if (target.hasAttribute('data-show-all-reports')) {
+            reportFilterState.list = true;
+            renderReportsTable();
+            renderReportHistories();
+        }
+    });
+
     bindSortableHeaders('reports-table', tableStates.reports, renderReportsTable);
     bindSortableHeaders('reports-history-table', tableStates.histories, renderReportHistories);
     bindSortableHeaders('admin-users-table', tableStates.users, renderAdminUsers);
     bindSortableHeaders('admin-audit-table', tableStates.audit, renderAdminAuditLogs);
 
-    renderReportsTable();
-    renderReportHistories();
-    renderPomec();
-    renderPomecImports();
     bindWastageEvents(); // [WASTAGE-REPORT]
-    renderWastage(); // [WASTAGE-REPORT]
     bindReceivingEvents(); // [RECEIVING-ANALYSIS]
-    renderReceiving(); // [RECEIVING-ANALYSIS]
-    renderAdminUsers();
-    renderAdminAuditLogs();
-    renderAuditWorkflowLogs();
-    renderAdminBackups();
+
+    // Render hanya tab yang sedang dibuka agar muat halaman awal (terutama Executive & Main Dashboard) ringan;
+    // tab lain baru dirender saat pertama kali diklik.
+    function ensureTabRendered(tabKey) {
+        if (renderedTabs.has(tabKey)) return;
+        renderedTabs.add(tabKey);
+        try {
+            if (tabKey === 'executive') {
+                renderExecutiveCharts();
+                if (!renderedTabs.has('_pomecCore')) {
+                    renderedTabs.add('_pomecCore');
+                    renderPomec();
+                }
+            } else if (tabKey === 'dashboard') {
+                if (!renderedTabs.has('_pomecCore')) {
+                    renderedTabs.add('_pomecCore');
+                    renderPomec();
+                }
+            } else if (tabKey === 'reports') {
+                renderReportsTable();
+                renderReportHistories();
+                if (!renderedTabs.has('_pomecCore')) {
+                    renderedTabs.add('_pomecCore');
+                    renderPomec();
+                }
+            } else if (tabKey === 'pomec') {
+                if (!renderedTabs.has('_pomecCore')) {
+                    renderedTabs.add('_pomecCore');
+                    renderPomec();
+                }
+                renderPomecImports();
+            } else if (tabKey === 'wastage') {
+                renderWastage();
+            } else if (tabKey === 'receiving') {
+                renderReceiving();
+            } else if (tabKey === 'admin') {
+                renderAdminUsers();
+                renderAdminBackups();
+            } else if (tabKey === 'audit') {
+                renderAdminAuditLogs();
+                renderAuditWorkflowLogs();
+            }
+        } catch (err) {
+            console.error(`Failed to render tab "${tabKey}":`, err);
+        }
+    }
+
+    const initialTab = boot.activeTab || 'home';
+    ensureTabRendered(initialTab);
+    flushPendingCharts();
+
+    // Cetak selalu terang: latar gelap tidak ikut tercetak, teks terangnya jadi tidak terbaca.
+    let printingFromDark = false;
+    window.addEventListener('beforeprint', () => {
+        printingFromDark = document.documentElement.classList.contains('dark');
+        document.documentElement.classList.remove('dark');
+    });
+    window.addEventListener('afterprint', () => {
+        if (printingFromDark) document.documentElement.classList.add('dark');
+    });
+
+    playExecutiveIntro();
 
     window.addEventListener('sbwm-theme-change', () => {
         applyChartThemeDefaults();
-        try {
-            renderGmCharts();
-        } catch (err) {
-            console.error('Failed to refresh GM charts on theme switch:', err);
-        }
-        try {
-            renderReportsTable();
-        } catch (err) {
-            console.error('Failed to refresh Reports charts on theme switch:', err);
-        }
-        try {
-            renderPomec();
-        } catch (err) {
-            console.error('Failed to refresh POMEC charts on theme switch:', err);
-        }
-        // [WASTAGE-REPORT]
-        try {
-            renderWastage();
-        } catch (err) {
-            console.error('Failed to refresh Wastage charts on theme switch:', err);
-        }
-        // [RECEIVING-ANALYSIS]
-        try {
-            renderReceiving();
-        } catch (err) {
-            console.error('Failed to refresh Receiving charts on theme switch:', err);
-        }
+        const visiblePanel = document.querySelector('.workspace-panel:not(.hidden)');
+        const currentTab = visiblePanel?.id?.replace(/^tab-panel-/, '') || initialTab;
+        renderedTabs.clear();
+        ensureTabRendered(currentTab);
+        flushPendingCharts();
     });
 }
 

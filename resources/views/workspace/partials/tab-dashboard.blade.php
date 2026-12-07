@@ -11,7 +11,7 @@
     ];
 @endphp
 
-@if ($user->isItAdmin())
+@if ($user->canViewExecutiveDashboard())
     @php
         $topo = $topologySummary ?? ['total' => 0, 'healthy' => 0, 'warning' => 0, 'degraded' => 0, 'last_checked_wita' => null];
         $db = $databaseStats ?? ['connection' => 'SQLITE', 'database' => 'database.sqlite', 'size_human' => '-', 'total_tables' => 0, 'total_rows' => 0];
@@ -25,7 +25,7 @@
 
         $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)]';
         $wita = fn ($dt) => $dt?->copy()->timezone('Asia/Makassar');
-        $eyebrow = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500';
+        $eyebrow = 'text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500';
         $btnPrimary = 'px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105';
         $btnPrimaryStyle = 'background: #C5A059; color: #091A2B;';
         $btnSecondary = 'px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer';
@@ -77,7 +77,7 @@
         <!-- Header: judul + aksi cepat (pola sama dengan Executive Dashboard) -->
         <section class="{{ $card }} px-6 py-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div class="space-y-1">
-                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">IT Administrator • System Control Center</p>
+                <p class="text-2xs font-bold uppercase tracking-[0.14em] text-gold-ink">{{ $user->roleLabel($locale) }} • System Control Center</p>
                 <h2 class="text-2xl font-heading font-extrabold text-navy">
                     {{ $isEn ? 'Infrastructure & Security' : 'Infrastruktur & Keamanan' }}
                 </h2>
@@ -94,7 +94,9 @@
                     {{ $isEn ? 'Run Health Check' : 'Cek Kesehatan Sistem' }}
                 </button>
                 <button type="button" onclick="switchWorkspaceTab('admin')" class="{{ $btnSecondary }}">User Management</button>
-                <button type="button" onclick="switchWorkspaceTab('audit')" class="{{ $btnSecondary }}">Audit Trail</button>
+                @if ($user->canViewAuditTrail())
+                    <button type="button" onclick="switchWorkspaceTab('audit')" class="{{ $btnSecondary }}">Audit Trail</button>
+                @endif
                 <button type="button" onclick="switchWorkspaceTab('executive')" class="{{ $btnSecondary }}">Executive Dashboard</button>
             </div>
         </section>
@@ -106,7 +108,7 @@
                     aria-label="{{ $topo['healthy'] ?? 0 }} / {{ $topo['total'] ?? 0 }} {{ $statusUi['healthy']['label'] }}">
                     <div class="absolute inset-[9px] rounded-full bg-white flex flex-col items-center justify-center">
                         <span class="text-lg font-heading font-extrabold font-mono-num text-navy leading-none">{{ $topo['healthy'] ?? 0 }}/{{ $topo['total'] ?? 0 }}</span>
-                        <span class="text-[10px] text-slate-500">{{ $statusUi['healthy']['label'] }}</span>
+                        <span class="text-2xs text-slate-500">{{ $statusUi['healthy']['label'] }}</span>
                     </div>
                 </div>
                 <div class="min-w-0 space-y-1.5">
@@ -129,7 +131,7 @@
                     <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Manage' : 'Kelola' }} &rarr;</button>
                 </div>
                 <div class="flex items-baseline gap-2">
-                    <span class="text-3xl font-heading font-extrabold font-mono-num text-navy">{{ $activeUsersCount }}</span>
+                    <span class="text-2xl font-heading font-extrabold font-mono-num text-navy">{{ $activeUsersCount }}</span>
                     <span class="text-sm text-slate-500">/ {{ $totalUsersCount }} {{ $isEn ? 'active accounts' : 'akun aktif' }}</span>
                 </div>
                 <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
@@ -145,9 +147,9 @@
             <div class="{{ $card }} p-4 flex flex-col justify-between gap-3">
                 <div class="flex items-center justify-between">
                     <span class="{{ $eyebrow }}">Database</span>
-                    <span class="px-2 py-0.5 rounded-md bg-cyan-50 text-teal text-[11px] font-mono-num font-bold">{{ strtoupper($db['connection']) }}</span>
+                    <span class="px-2 py-0.5 rounded-md bg-cyan-50 text-teal text-2xs font-mono-num font-bold">{{ strtoupper($db['connection']) }}</span>
                 </div>
-                <div class="text-3xl font-heading font-extrabold font-mono-num text-navy">{{ $db['size_human'] }}</div>
+                <div class="text-2xl font-heading font-extrabold font-mono-num text-navy">{{ $db['size_human'] }}</div>
                 <div class="grid grid-cols-2 gap-2 text-xs">
                     <div class="rounded-lg bg-slate-50 px-2.5 py-1.5">
                         <div class="font-mono-num font-bold text-navy">{{ $db['total_tables'] }}</div>
@@ -166,7 +168,7 @@
                     <button type="button" onclick="switchWorkspaceTab('admin')" class="text-xs font-semibold text-teal hover:underline cursor-pointer">Backup &rarr;</button>
                 </div>
                 <div class="flex items-baseline gap-2">
-                    <span class="text-3xl font-heading font-extrabold font-mono-num {{ $backupCount === 0 ? 'text-amber-700' : 'text-navy' }}">{{ $backupCount }}</span>
+                    <span class="text-2xl font-heading font-extrabold font-mono-num {{ $backupCount === 0 ? 'text-amber-700' : 'text-navy' }}">{{ $backupCount }}</span>
                     <span class="text-sm text-slate-500">snapshot</span>
                 </div>
                 @if ($latestBackup)
@@ -213,8 +215,8 @@
                     <div class="flex-1 min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 space-y-2">
                         <div class="flex items-center justify-between gap-2">
                             <div class="min-w-0">
-                                <div class="text-[11px] font-mono-num font-bold uppercase tracking-wider text-navy">{{ $zTitle }}</div>
-                                <div class="text-[11px] text-slate-500 truncate">{{ $zSub }}</div>
+                                <div class="text-2xs font-mono-num font-bold uppercase tracking-wider text-navy">{{ $zTitle }}</div>
+                                <div class="text-2xs text-slate-500 truncate">{{ $zSub }}</div>
                             </div>
                             <span class="w-2.5 h-2.5 rounded-full shrink-0 {{ $statusUi[$zState]['dot'] }}" title="{{ $statusUi[$zState]['label'] }}"></span>
                         </div>
@@ -227,10 +229,10 @@
                                     <span class="text-xs font-semibold text-navy leading-snug">{{ $isEn ? $node->name_en : $node->name }}</span>
                                 </div>
                                 @if ($node->host_or_endpoint)
-                                    <div class="pl-4 text-[11px] font-mono-num text-slate-500 truncate">{{ $node->host_or_endpoint }}</div>
+                                    <div class="pl-4 text-2xs font-mono-num text-slate-500 truncate">{{ $node->host_or_endpoint }}</div>
                                 @endif
                                 @if ($node->status !== 'healthy')
-                                    <div class="pl-4"><span class="inline-block px-1.5 py-px rounded-full border text-[10px] font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span></div>
+                                    <div class="pl-4"><span class="inline-block px-1.5 py-px rounded-full border text-2xs font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span></div>
                                 @else
                                     <span class="sr-only">{{ $ui['label'] }}</span>
                                 @endif
@@ -241,9 +243,9 @@
             </div>
         </section>
 
-        <!-- Perlu perhatian + audit trail -->
+        <!-- Perlu perhatian + audit trail (audit khusus IT Admin) -->
         <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div class="lg:col-span-5 {{ $card }} overflow-hidden flex flex-col">
+            <div class="{{ $user->canViewAuditTrail() ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-amber-50 text-amber-700"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg></span><div>
                         <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Needs Attention' : 'Perlu Perhatian' }}</h3>
@@ -259,10 +261,10 @@
                             <div class="min-w-0 space-y-0.5">
                                 <div class="flex flex-wrap items-center gap-2">
                                     <span class="text-sm font-semibold text-navy">{{ $isEn ? $comp->name_en : $comp->name }}</span>
-                                    <span class="px-1.5 py-px rounded-full border text-[10px] font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span>
+                                    <span class="px-1.5 py-px rounded-full border text-2xs font-semibold {{ $ui['pill'] }}">{{ $ui['label'] }}</span>
                                 </div>
                                 <p class="text-xs text-slate-600 leading-relaxed">{{ $comp->it_technical_detail }}</p>
-                                <p class="text-[11px] text-slate-400">{{ $comp->zone }}</p>
+                                <p class="text-2xs text-slate-400">{{ $comp->zone }}</p>
                             </div>
                         </li>
                     @empty
@@ -274,6 +276,7 @@
                 </ul>
             </div>
 
+            @if ($user->canViewAuditTrail())
             <div class="lg:col-span-7 {{ $card }} overflow-hidden flex flex-col">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-navy/8 text-navy"><svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></span><div>
@@ -288,16 +291,16 @@
                     @forelse ($auditLogs->take(8) as $log)
                         @php $at = $wita($log->created_at); @endphp
                         <li class="px-5 py-3 flex items-start gap-3 hover:bg-slate-50/70 transition">
-                            <span class="shrink-0 w-20 text-center px-1.5 py-0.5 rounded-md border text-[10px] font-semibold truncate {{ $moduleTone[$log->module] ?? 'bg-slate-50 text-slate-700 border-slate-200' }}">{{ $log->module }}</span>
+                            <span class="shrink-0 w-20 text-center px-1.5 py-0.5 rounded-md border text-2xs font-semibold truncate {{ $moduleTone[$log->module] ?? 'bg-slate-50 text-slate-700 border-slate-200' }}">{{ $log->module }}</span>
                             <div class="min-w-0 grow">
                                 <p class="text-xs text-navy leading-snug">{{ $log->description }}</p>
-                                <p class="text-[11px] text-slate-500 truncate">
+                                <p class="text-2xs text-slate-500 truncate">
                                     <span class="font-semibold">{{ $log->user?->name ?? 'System' }}</span>
                                     · <span class="font-mono-num">{{ $log->event }}</span>
                                     · <span class="font-mono-num">{{ $log->ip_address ?? '-' }}</span>
                                 </p>
                             </div>
-                            <time class="shrink-0 text-right text-[11px] font-mono-num text-slate-500" datetime="{{ $at?->toIso8601String() }}" title="{{ $at?->format('d M Y, H:i:s') }} WITA">
+                            <time class="shrink-0 text-right text-2xs font-mono-num text-slate-500" datetime="{{ $at?->toIso8601String() }}" title="{{ $at?->format('d M Y, H:i:s') }} WITA">
                                 {{ $at?->locale($locale)->diffForHumans(short: true) }}
                             </time>
                         </li>
@@ -306,10 +309,9 @@
                     @endforelse
                 </ul>
             </div>
+            @endif
         </section>
     </div>
-@elseif ($user->isGm())
-    @include('workspace.partials.executive-view')
 @else
     @php
         $card = 'bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)]';
@@ -326,9 +328,18 @@
         $staffActionReports = $isStaff
             ? $reports->whereIn('status', ['returned', 'draft'])->sortBy(fn ($r) => $r->status === 'returned' ? 0 : 1)->values()
             : collect();
+        // HOD: antrean terlama di atas, dan laporan yang sudah dikembalikan tapi belum diperbaiki staf.
         $hodQueue = ! $isStaff
-            ? $reports->whereIn('status', ['submitted', 'in_review'])->sortBy('submitted_at')->values()
+            ? $reports->whereIn('status', ['submitted', 'in_review'])->sortBy(fn ($r) => $r->submitted_at ?? $r->updated_at)->values()
             : collect();
+        $hodReturned = ! $isStaff
+            ? $reports->where('status', 'returned')->sortBy('updated_at')->values()
+            : collect();
+        $overdueDays = 2;
+        $ageDays = fn ($at) => $at ? (int) floor($at->diffInDays(now(), true)) : 0;
+        $ageLabel = fn (int $days) => $days === 0 ? ($isEn ? 'today' : 'hari ini') : ($isEn ? $days.' day'.($days > 1 ? 's' : '') : $days.' hari');
+        $hodOverdue = $hodQueue->filter(fn ($r) => $ageDays($r->submitted_at ?? $r->updated_at) > $overdueDays)->count();
+        $hasCalendar = $canPomec || ($canWastage ?? false);
         $tone = [
             'slate' => ['bg-slate-50 border-slate-200', 'text-slate-700', 'ring-slate-400'],
             'amber' => ['bg-amber-50/70 border-amber-200', 'text-amber-700', 'ring-amber-400'],
@@ -337,11 +348,11 @@
         ];
     @endphp
     <!-- Operational Dashboard (Separated Focus: Staff vs HOD) -->
-    <div class="space-y-5" data-dash-anim>
+    <div class="flex flex-col gap-5" data-dash-anim>
         <!-- Header: peran dan tindakan utama sesuai fokus layer -->
         <section class="{{ $card }} px-6 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div class="space-y-1">
-                <p class="text-[11px] font-bold uppercase tracking-[0.14em] text-gold-ink">
+                <p class="text-2xs font-bold uppercase tracking-[0.14em] text-gold-ink">
                     {{ $isStaff
                         ? ($isEn ? 'Staff Operational Workspace • Daily Input & Revisions' : 'Ruang Kerja Staf • Input Harian & Revisi')
                         : ($isEn ? 'HOD Supervision Center • Team Review & Analytics' : 'Pusat Supervisi HOD • Verifikasi & Analitik Tim') }}
@@ -373,26 +384,6 @@
                         + {{ $isEn ? 'Import Receiving' : 'Input Receiving' }}
                     </button>
                 @endif
-                @if ($user->canReviewReports())
-                    <button type="button" onclick="openStatusList('submitted')" class="px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer hover:brightness-105" style="background: #C5A059; color: #091A2B;">
-                        {{ $isEn ? 'Review Queue' : 'Antrean Review' }} ({{ $pendingReviewCount }})
-                    </button>
-                    @if ($canPomec)
-                        <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                            POMEC
-                        </button>
-                    @endif
-                    @if ($canWastage ?? false)
-                        <button type="button" onclick="switchWorkspaceTab('wastage')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                            Wastage
-                        </button>
-                    @endif
-                    @if ($canReceiving ?? false)
-                        <button type="button" onclick="switchWorkspaceTab('receiving')" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                            Receiving
-                        </button>
-                    @endif
-                @endif
                 <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
                     {{ $isEn ? 'History' : 'Histori' }}
                 </button>
@@ -414,9 +405,9 @@
                             </svg>
                         </span>
                         <div>
-                            <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'My Action List (Revisions & Drafts)' : 'Daftar Tugas Saya (Revisi & Draft)' }}</h2>
+                            <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'My Action List (Revisions & Drafts)' : 'Daftar Tugas Saya (Revisi & Draft)' }}</h2>
                         </div>
-                        <span class="px-2 py-0.5 rounded-full text-[11px] font-mono-num font-bold {{ $returnedTotal > 0 ? 'bg-rose-50 text-crimson-dark' : ($staffActionReports->isNotEmpty() ? 'bg-slate-100 text-navy' : 'bg-emerald-50 text-emerald-700') }}">{{ $staffActionReports->count() }}</span>
+                        <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-bold {{ $returnedTotal > 0 ? 'bg-rose-50 text-crimson-dark' : ($staffActionReports->isNotEmpty() ? 'bg-slate-100 text-navy' : 'bg-emerald-50 text-emerald-700') }}">{{ $staffActionReports->count() }}</span>
                     </div>
                     @if ($staffActionReports->isEmpty())
                         <p class="text-xs font-medium text-emerald-700">
@@ -430,7 +421,7 @@
                             @php $isRet = $actRpt->status === 'returned'; @endphp
                             <li>
                                 <button type="button" onclick="openReportDetail({{ $actRpt->id }})" class="w-full flex flex-wrap items-center gap-x-4 gap-y-1.5 px-5 py-3 text-left hover:bg-slate-50 transition cursor-pointer">
-                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 {{ $isRet ? 'bg-rose-50 text-crimson-dark border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200' }}">
+                                    <span class="px-2 py-0.5 rounded-full text-2xs font-bold border shrink-0 {{ $isRet ? 'bg-rose-50 text-crimson-dark border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200' }}">
                                         {{ $isRet ? ($isEn ? 'REVISE' : 'REVISI') : 'DRAFT' }}
                                     </span>
                                     <span class="min-w-0 grow">
@@ -459,19 +450,28 @@
                         <span class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                         </span>
-                        <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Awaiting HOD Verification' : 'Antrean Verifikasi HOD' }}</h2>
-                        <span id="hod-queue-count" class="px-2 py-0.5 rounded-full text-[11px] font-mono-num font-bold {{ $hodQueue->isEmpty() ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-800' }}">{{ $hodQueue->count() }}</span>
+                        <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Awaiting HOD Verification' : 'Antrean Verifikasi HOD' }}</h2>
+                        <span id="hod-queue-count" class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-bold {{ $hodQueue->isEmpty() ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-800' }}">{{ $hodQueue->count() }}</span>
+                        @if ($hodOverdue > 0)
+                            <span class="px-2 py-0.5 rounded-full text-2xs font-semibold bg-rose-50 text-crimson-dark border border-rose-200">
+                                {{ $isEn ? "{$hodOverdue} waiting over {$overdueDays} days" : "{$hodOverdue} menunggu lebih dari {$overdueDays} hari" }}
+                            </span>
+                        @endif
                     </div>
                     <p id="hod-queue-empty" class="{{ $hodQueue->isEmpty() ? '' : 'hidden' }} text-xs font-medium text-emerald-700">
                         {{ $isEn ? 'All staff submissions have been verified.' : 'Semua laporan kiriman staf sudah diperiksa.' }}
                     </p>
                     @if ($hodQueue->isNotEmpty())
-                        <p class="w-full text-xs text-slate-500">{{ $isEn ? 'Verify completeness & accuracy before forwarding to the General Manager, or return to staff for correction.' : 'Periksa kelengkapan & kesesuaian angka sebelum diteruskan ke General Manager, atau kembalikan ke staf untuk revisi.' }}</p>
+                        <p class="w-full text-xs text-slate-500">{{ $isEn ? 'Oldest first. Verify completeness & accuracy before forwarding to the General Manager, or return to staff for correction.' : 'Terlama di atas. Periksa kelengkapan & kesesuaian angka sebelum diteruskan ke General Manager, atau kembalikan ke staf untuk revisi.' }}</p>
                     @endif
                 </div>
                 @if ($hodQueue->isNotEmpty())
                     <ul class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
                         @foreach ($hodQueue as $hq)
+                            @php
+                                $waited = $ageDays($hq->submitted_at ?? $hq->updated_at);
+                                $late = $waited > $overdueDays;
+                            @endphp
                             <li data-hod-queue-id="{{ $hq->id }}">
                                 <button type="button" onclick="openReportDetail({{ $hq->id }})" class="w-full flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-left hover:bg-slate-50 transition cursor-pointer">
                                     <span class="font-mono-num text-xs font-semibold text-navy w-40 shrink-0">{{ $hq->report_code }}</span>
@@ -480,6 +480,9 @@
                                         <span class="block text-xs text-slate-500">{{ $hq->department?->code }} · {{ $hq->period_date?->locale($locale)->translatedFormat('d M Y') }}</span>
                                     </span>
                                     <span class="text-xs text-slate-500 shrink-0">{{ $isEn ? 'Author' : 'Penyusun' }}: <strong class="text-navy">{{ $hq->creator?->name ?? '-' }}</strong> · <span class="font-mono-num">{{ ($hq->submitted_at ?? $hq->updated_at)?->timezone('Asia/Makassar')->locale($locale)->translatedFormat('d M H:i') }}</span></span>
+                                    <span class="shrink-0 w-28 text-right text-2xs font-semibold {{ $late ? 'text-crimson-dark' : 'text-slate-500' }}">
+                                        {{ $waited === 0 ? ($isEn ? 'sent today' : 'dikirim hari ini') : ($isEn ? 'waiting ' : 'menunggu ').$ageLabel($waited) }}
+                                    </span>
                                     <span class="shrink-0 px-3 py-1.5 rounded-lg bg-navy text-white text-xs font-semibold">{{ $isEn ? 'Verify' : 'Periksa' }}</span>
                                 </button>
                             </li>
@@ -489,11 +492,11 @@
             </section>
         @endif
 
-        <!-- Alur laporan: Draft → HOD → GM → Final -->
-        <section class="{{ $card }} p-5 space-y-3">
+        <!-- Alur laporan: Draft → HOD → GM → Final (HOD: paling bawah, sebagai rekap) -->
+        <section class="{{ $card }} p-5 space-y-3 {{ $isStaff ? '' : 'order-last' }}">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Report Flow' : 'Alur Laporan' }}</h2>
-                <p class="text-[11px] text-slate-500">{{ $isEn ? 'Click a stage to open its reports.' : 'Klik tahap untuk membuka daftar laporannya.' }}</p>
+                <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Report Flow' : 'Alur Laporan' }}</h2>
+                <p class="text-2xs text-slate-500">{{ $isEn ? 'Click a stage to open its reports.' : 'Klik tahap untuk membuka daftar laporannya.' }}</p>
             </div>
             <div class="grid grid-cols-2 md:grid-cols-[repeat(4,minmax(0,1fr))_auto_minmax(0,1fr)] items-stretch gap-2">
                 @foreach ($flow as $i => [$key, $statuses, $label, $actor, $color, $mine])
@@ -502,7 +505,7 @@
                         class="relative text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer {{ $bg }} {{ $mine && $n > 0 ? 'ring-2 '.$ring : '' }}">
                         <span class="block text-2xl font-heading font-extrabold font-mono-num {{ $text }}">{{ $n }}</span>
                         <span class="block text-xs font-semibold text-navy">{{ $label }}</span>
-                        <span class="block text-[10px] text-slate-500">{{ $actor }}</span>
+                        <span class="block text-2xs text-slate-500">{{ $actor }}</span>
                         @if ($i < count($flow) - 1)
                             <span class="hidden md:block absolute -right-2 top-1/2 -translate-y-1/2 z-10 text-slate-300 text-base leading-none" aria-hidden="true">&rsaquo;</span>
                         @endif
@@ -513,7 +516,7 @@
                     class="col-span-2 md:col-span-1 text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer bg-rose-50/70 border-rose-200 {{ $isStaff && $returnedTotal > 0 ? 'ring-2 ring-rose-400' : '' }}">
                     <span class="block text-2xl font-heading font-extrabold font-mono-num text-crimson">{{ $returnedTotal }}</span>
                     <span class="block text-xs font-semibold text-navy">{{ $isEn ? 'Returned' : 'Dikembalikan' }}</span>
-                    <span class="block text-[10px] text-slate-500">{{ $isEn ? 'Staff revises' : 'Staf merevisi' }}</span>
+                    <span class="block text-2xs text-slate-500">{{ $isEn ? 'Staff revises' : 'Staf merevisi' }}</span>
                 </button>
             </div>
         </section>
@@ -524,8 +527,8 @@
                 <section id="dash-calendar" class="lg:col-span-7 {{ $card }} p-5 space-y-3 min-w-0">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div>
-                            <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Input Completeness' : 'Kelengkapan Input' }}</h2>
-                            <p class="text-[11px] text-slate-500">{{ $isEn ? 'Daily data per report type. Click a day to open it.' : 'Data harian per jenis laporan. Klik tanggal untuk membukanya.' }}</p>
+                            <h2 class="text-base font-heading font-bold text-navy">{{ $isStaff ? ($isEn ? 'Input Completeness' : 'Kelengkapan Input') : ($isEn ? 'Team Input Completeness' : 'Kelengkapan Input Tim') }}</h2>
+                            <p class="text-2xs text-slate-500">{{ $isEn ? 'Daily data per report type. Click a day to open it.' : 'Data harian per jenis laporan. Klik tanggal untuk membukanya.' }}</p>
                         </div>
                         <div class="inline-flex items-center gap-1">
                             <button type="button" data-dash-cal="-1" aria-label="{{ $isEn ? 'Previous month' : 'Bulan sebelumnya' }}" class="w-7 h-7 rounded-lg border border-slate-200 hover:bg-slate-50 text-navy cursor-pointer disabled:opacity-30 disabled:cursor-default">&lsaquo;</button>
@@ -534,9 +537,9 @@
                         </div>
                     </div>
                     <div class="overflow-x-auto">
-                        <div id="dash-cal-grid" class="min-w-[520px] grid gap-[2px] text-[10px]"></div>
+                        <div id="dash-cal-grid" class="min-w-[520px] grid gap-[2px] text-2xs"></div>
                     </div>
-                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-slate-500">
                         <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] bg-emerald-500"></span>{{ $isEn ? 'Filled' : 'Terisi' }}</span>
                         <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] border border-rose-300 bg-rose-50"></span>{{ $isEn ? 'Not filled yet' : 'Belum diisi' }}</span>
                         <span class="inline-flex items-center gap-1.5"><span class="w-3 h-3 rounded-[3px] bg-slate-100"></span>{{ $isEn ? 'Upcoming' : 'Belum waktunya' }}</span>
@@ -545,10 +548,39 @@
                 </section>
             @endif
 
-            <!-- Laporan terbaru: daftar ringkas -->
-            <section class="{{ ($canPomec || ($canWastage ?? false)) ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
+            @unless ($isStaff)
+                <!-- HOD: laporan yang sudah dikembalikan dan masih menunggu perbaikan staf -->
+                <section id="hod-returned" class="{{ $hasCalendar ? 'lg:col-span-5' : 'lg:col-span-12' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
+                    <div class="px-5 py-4 border-b border-slate-100 space-y-0.5">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Awaiting Staff Revision' : 'Menunggu Perbaikan Staf' }}</h2>
+                            <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-bold {{ $hodReturned->isEmpty() ? 'bg-slate-100 text-slate-500' : 'bg-rose-50 text-crimson-dark' }}">{{ $hodReturned->count() }}</span>
+                        </div>
+                        <p class="text-2xs text-slate-500">{{ $isEn ? 'Reports you returned that staff have not resubmitted yet.' : 'Laporan yang Anda kembalikan dan belum dikirim ulang oleh staf.' }}</p>
+                    </div>
+                    <ul class="divide-y divide-slate-100">
+                        @forelse ($hodReturned as $rr)
+                            @php $since = $ageDays($rr->updated_at); @endphp
+                            <li>
+                                <button type="button" onclick="openReportDetail({{ $rr->id }})" class="w-full flex items-center gap-3 px-5 py-3 text-left hover:bg-slate-50/70 transition cursor-pointer">
+                                    <span class="min-w-0 grow">
+                                        <span class="block text-xs font-semibold text-navy truncate" title="{{ $rr->title }}">{{ $rr->title }}</span>
+                                        <span class="block text-2xs text-slate-500 truncate">{{ $rr->creator?->name ?? '-' }}@if ($rr->review_note) · {{ $rr->review_note }}@endif</span>
+                                    </span>
+                                    <span class="shrink-0 text-2xs font-semibold {{ $since > $overdueDays ? 'text-crimson-dark' : 'text-slate-500' }}">{{ $ageLabel($since) }}</span>
+                                </button>
+                            </li>
+                        @empty
+                            <li class="px-5 py-8 text-center text-xs font-medium text-emerald-700">{{ $isEn ? 'No reports waiting for staff revision.' : 'Tidak ada laporan yang menunggu perbaikan staf.' }}</li>
+                        @endforelse
+                    </ul>
+                </section>
+            @endunless
+
+            <!-- Laporan terbaru: daftar ringkas (HOD: paling bawah, lebar penuh) -->
+            <section class="{{ (! $isStaff || ! $hasCalendar) ? 'lg:col-span-12 order-last' : 'lg:col-span-5' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-                    <h2 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Recent Reports' : 'Laporan Terbaru' }}</h2>
+                    <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Recent Reports' : 'Laporan Terbaru' }}</h2>
                     <button type="button" onclick="switchWorkspaceTab('reports')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">
                         {{ $isEn ? 'View All' : 'Lihat Semua' }} &rarr;
                     </button>
@@ -560,9 +592,9 @@
                             <button type="button" onclick="openReportDetail({{ $rpt->id }})" class="w-full flex items-center gap-3 px-5 py-3 text-left hover:bg-slate-50/70 transition cursor-pointer">
                                 <span class="min-w-0 grow">
                                     <span class="block text-xs font-semibold text-navy truncate" title="{{ $rpt->title }}">{{ $rpt->title }}</span>
-                                    <span class="block text-[11px] font-mono-num text-slate-500 truncate">{{ $rpt->report_code }} · {{ $rpt->period_date->locale($locale)->translatedFormat('d M Y') }}</span>
+                                    <span class="block text-2xs font-mono-num text-slate-500 truncate">{{ $rpt->report_code }} · {{ $rpt->period_date->locale($locale)->translatedFormat('d M Y') }}</span>
                                 </span>
-                                <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap {{ $cls }}">{{ $lbl }}</span>
+                                <span class="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-2xs font-semibold border whitespace-nowrap {{ $cls }}">{{ $lbl }}</span>
                             </button>
                         </li>
                     @empty
@@ -576,8 +608,8 @@
                 <section class="lg:col-span-7 {{ $card }} p-5 space-y-3 min-w-0">
                     <div class="flex flex-wrap items-baseline justify-between gap-2">
                         <div>
-                            <h2 id="dash-trend-title" class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Utility Cost' : 'Biaya Utilitas' }}</h2>
-                            <p id="dash-trend-note" class="text-[11px] text-slate-500"></p>
+                            <h2 id="dash-trend-title" class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Utility Cost' : 'Biaya Utilitas' }}</h2>
+                            <p id="dash-trend-note" class="text-2xs text-slate-500"></p>
                         </div>
                         <button type="button" onclick="switchWorkspaceTab('pomec')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">POMEC &rarr;</button>
                     </div>
@@ -587,18 +619,18 @@
                 </section>
 
                 <section class="lg:col-span-5 {{ $card }} p-5 space-y-3">
-                    <h2 id="dash-pomec-title" class="text-sm font-heading font-bold text-navy">POMEC Control</h2>
+                    <h2 id="dash-pomec-title" class="text-base font-heading font-bold text-navy">POMEC Control</h2>
                     {{-- Diisi workspace.js: biaya utilitas lalu pemakaian per utilitas, sama seperti ringkasan POMEC. --}}
                     <div>
-                        <div class="text-[11px] text-slate-500">{{ $isEn ? 'Utility cost' : 'Biaya utilitas' }}</div>
-                        <div id="dash-pomec-cost" class="text-lg font-heading font-extrabold font-mono-num text-navy">-</div>
-                        <div class="flex flex-wrap gap-x-2 text-[11px]">
+                        <div class="text-2xs text-slate-500">{{ $isEn ? 'Utility cost' : 'Biaya utilitas' }}</div>
+                        <div id="dash-pomec-cost" class="text-2xl font-heading font-extrabold font-mono-num text-navy">-</div>
+                        <div class="flex flex-wrap gap-x-2 text-2xs">
                             <span id="dash-pomec-note" class="text-slate-500"></span>
                             <span id="dash-pomec-trend"></span>
                         </div>
                     </div>
                     <div>
-                        <div class="text-[11px] text-slate-500 pb-1">{{ $isEn ? 'Consumption' : 'Pemakaian' }}</div>
+                        <div class="text-2xs text-slate-500 pb-1">{{ $isEn ? 'Consumption' : 'Pemakaian' }}</div>
                         <ul id="dash-pomec-usage" class="divide-y divide-slate-100 text-xs"></ul>
                     </div>
                 </section>

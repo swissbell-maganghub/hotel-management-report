@@ -15,6 +15,7 @@ class Department extends Model
         'name',
         'name_en',
         'description',
+        'description_en',
         'is_active',
     ];
 

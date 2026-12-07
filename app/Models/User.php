@@ -67,6 +67,18 @@ class User extends Authenticatable
         return $this->role === self::ROLE_IT_ADMIN;
     }
 
+    /** GM dan IT Admin punya menu, tampilan, dan hak yang sama; bedanya hanya Audit Trail. */
+    public function hasFullAccess(): bool
+    {
+        return $this->isGm() || $this->isItAdmin();
+    }
+
+    /** Audit Trail: khusus IT Admin. */
+    public function canViewAuditTrail(): bool
+    {
+        return $this->isItAdmin();
+    }
+
     public function canViewExecutiveDashboard(): bool
     {
         return $this->isGm() || $this->isItAdmin();
@@ -79,12 +91,8 @@ class User extends Authenticatable
 
     public function accessLevelForDepartment(?int $departmentId): ?string
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return UserDepartmentPermission::LEVEL_REVIEW;
-        }
-
-        if ($this->isGm()) {
-            return UserDepartmentPermission::LEVEL_READ;
         }
 
         if (! $departmentId) {
@@ -119,12 +127,8 @@ class User extends Authenticatable
 
     public function inputtableDepartmentIds(): array
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return Department::where('is_active', true)->pluck('id')->all();
-        }
-
-        if ($this->isGm()) {
-            return [];
         }
 
         return array_values(array_filter(
@@ -135,12 +139,8 @@ class User extends Authenticatable
 
     public function reviewableDepartmentIds(): array
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return Department::where('is_active', true)->pluck('id')->all();
-        }
-
-        if ($this->isGm()) {
-            return [];
         }
 
         return array_values(array_filter(
@@ -174,39 +174,35 @@ class User extends Authenticatable
             return false;
         }
 
-        return $this->isItAdmin() || count($this->inputtableDepartmentIds()) > 0;
+        return $this->hasFullAccess() || count($this->inputtableDepartmentIds()) > 0;
     }
 
     public function canReviewReports(): bool
     {
-        return $this->isItAdmin() || count($this->reviewableDepartmentIds()) > 0;
+        return $this->hasFullAccess() || count($this->reviewableDepartmentIds()) > 0;
     }
 
-    /**
-     * System Topology menu: IT Admin only (GM focuses strictly on business and executive views).
-     */
+    /** System Topology menu: GM dan IT Admin. */
     public function canViewTopology(): bool
     {
-        return $this->isItAdmin();
+        return $this->hasFullAccess();
     }
 
-    /**
-     * Edit components & run live health checks: IT Admin only.
-     */
+    /** Edit components & run live health checks: GM dan IT Admin. */
     public function canEditTopology(): bool
     {
-        return $this->isItAdmin();
+        return $this->hasFullAccess();
     }
 
     /** Persetujuan akhir laporan (setelah HOD): GM, dan IT Admin yang punya hak penuh. */
     public function canApproveAsGm(): bool
     {
-        return $this->isGm() || $this->isItAdmin();
+        return $this->hasFullAccess();
     }
 
     public function canManageUsers(): bool
     {
-        return $this->isItAdmin();
+        return $this->hasFullAccess();
     }
 
     public function canAccessPomec(): bool
@@ -222,12 +218,8 @@ class User extends Authenticatable
 
     public function canModifyPomec(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
-        }
-
-        if ($this->isGm()) {
-            return false;
         }
 
         $engId = Department::where('code', 'ENG')->value('id');
@@ -254,12 +246,8 @@ class User extends Authenticatable
 
     public function canModifyWastage(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
-        }
-
-        if ($this->isGm()) {
-            return false;
         }
 
         $fnbId = self::fnbDepartmentId();
@@ -269,7 +257,7 @@ class User extends Authenticatable
 
     public function canReviewWastage(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
         }
 
@@ -303,7 +291,7 @@ class User extends Authenticatable
 
     public function canAccessReceiving(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
         }
 
@@ -314,12 +302,8 @@ class User extends Authenticatable
 
     public function canModifyReceiving(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
-        }
-
-        if ($this->isGm()) {
-            return false;
         }
 
         $finId = self::financeDepartmentId();
@@ -329,7 +313,7 @@ class User extends Authenticatable
 
     public function canReviewReceiving(): bool
     {
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return true;
         }
 
@@ -356,11 +340,7 @@ class User extends Authenticatable
 
     public function scopeLabel(string $locale = 'id'): string
     {
-        if ($this->isGm()) {
-            return $locale === 'en' ? 'All Departments' : 'Semua Departemen';
-        }
-
-        if ($this->isItAdmin()) {
+        if ($this->hasFullAccess()) {
             return $locale === 'en' ? 'System & All Depts (Full)' : 'Sistem & Semua Dept (Penuh)';
         }
 

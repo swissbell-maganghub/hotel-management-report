@@ -21,15 +21,15 @@
     <section class="bg-white border border-slate-200/80 rounded-2xl px-5 py-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div class="space-y-1.5">
             <div class="flex flex-wrap items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-full bg-navy text-white text-[10px] font-mono-num font-bold tracking-wider uppercase">
+                <span class="px-2.5 py-0.5 rounded-full bg-navy text-white text-2xs font-mono-num font-bold tracking-wider uppercase">
                     GOVERNANCE &amp; COMPLIANCE AUDIT TRAIL
                 </span>
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-mono-num font-semibold">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-2xs font-mono-num font-semibold">
                     <span class="w-1.5 h-1.5 rounded-full bg-teal"></span>
                     <span>WITA &bull; UTC+8</span>
                 </span>
             </div>
-            <h2 class="text-base sm:text-lg font-heading font-extrabold text-navy">
+            <h2 class="text-lg font-heading font-extrabold text-navy">
                 {{ $isEn ? 'Security, Activity & Compliance Audit Center' : 'Pusat Audit Keamanan, Aktivitas & Kepatuhan Sistem' }}
             </h2>
             <p class="text-xs text-slate-500">
@@ -67,28 +67,28 @@
                 <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Loaded Audit Events' : 'Total Log Audit' }}</div>
                 <div class="flex items-baseline justify-between mt-1">
                     <div class="text-2xl font-heading font-extrabold font-mono-num text-navy" id="audit-kpi-total">{{ $auditTotalCount }}</div>
-                    <span class="text-[10px] font-mono-num text-slate-400">Latest 250</span>
+                    <span class="text-2xs font-mono-num text-slate-400">Latest 250</span>
                 </div>
             </div>
             <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                 <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Auth & RBAC Events' : 'Keamanan & RBAC' }}</div>
                 <div class="flex items-baseline justify-between mt-1">
                     <div class="text-2xl font-heading font-extrabold font-mono-num text-teal" id="audit-kpi-security">{{ $auditSecurityCount }}</div>
-                    <span class="text-[10px] font-mono-num text-teal font-semibold">Auth &bull; RBAC</span>
+                    <span class="text-2xs font-mono-num text-teal font-semibold">Auth &bull; RBAC</span>
                 </div>
             </div>
             <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                 <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Report & POMEC Activity' : 'Operasional & Utilitas' }}</div>
                 <div class="flex items-baseline justify-between mt-1">
                     <div class="text-2xl font-heading font-extrabold font-mono-num text-emerald-700" id="audit-kpi-ops">{{ $auditOpsCount }}</div>
-                    <span class="text-[10px] font-mono-num text-emerald-700 font-semibold">Reports &bull; POMEC</span>
+                    <span class="text-2xs font-mono-num text-emerald-700 font-semibold">Reports &bull; POMEC</span>
                 </div>
             </div>
             <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
                 <div class="text-xs font-medium text-slate-500">{{ $isEn ? 'Sensitive / Blocked Alerts' : 'Event Sensitif / Diblokir' }}</div>
                 <div class="flex items-baseline justify-between mt-1">
                     <div class="text-2xl font-heading font-extrabold font-mono-num text-amber-600" id="audit-kpi-alerts">{{ $auditAlertCount }}</div>
-                    <span class="text-[10px] font-mono-num text-amber-700 font-semibold">Watchlist</span>
+                    <span class="text-2xs font-mono-num text-amber-700 font-semibold">Watchlist</span>
                 </div>
             </div>
         </section>
@@ -111,7 +111,7 @@
                     @endforeach
                 </div>
 
-                <span id="admin-audit-count" class="px-2.5 py-1 rounded-lg bg-slate-100 text-navy font-mono-num text-[11px] font-semibold shrink-0">
+                <span id="admin-audit-count" class="px-2.5 py-1 rounded-lg bg-slate-100 text-navy font-mono-num text-2xs font-semibold shrink-0">
                     {{ $auditTotalCount }}
                 </span>
             </div>
@@ -147,7 +147,7 @@
                 </select>
 
                 <div class="lg:col-span-2 flex items-center gap-1.5">
-                    <input id="admin-audit-date-from" type="date" title="{{ $isEn ? 'From date' : 'Dari tanggal' }}"
+                    <input id="admin-audit-date-from" type="date" data-pretty-date title="{{ $isEn ? 'From date' : 'Dari tanggal' }}"
                         class="w-full px-2.5 py-2 text-xs font-mono-num rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-teal/25">
                     <button type="button" id="admin-audit-reset-btn" onclick="resetAuditFilters()"
                         class="hidden shrink-0 px-2.5 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-crimson-dark hover:bg-crimson hover:text-white transition cursor-pointer">
@@ -160,7 +160,7 @@
             <div class="overflow-x-auto">
                 <table id="admin-audit-table" class="w-full min-w-[960px] text-left border-collapse text-xs">
                     <thead>
-                        <tr class="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                        <tr class="border-b border-slate-100 bg-slate-50/70 text-2xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                             <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="created_at">{{ $isEn ? 'Timestamp (WITA)' : 'Waktu (WITA)' }}</th>
                             <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="module">{{ $isEn ? 'Module' : 'Modul' }}</th>
                             <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="event">Event</th>
@@ -171,18 +171,18 @@
                     <tbody id="admin-audit-list" class="divide-y divide-slate-100">
                         @forelse ($auditLogs->take(10) as $log)
                             <tr class="hover:bg-slate-50/70 transition">
-                                <td class="py-3.5 px-5 align-top whitespace-nowrap font-mono-num text-[11px] text-slate-500">
+                                <td class="py-3.5 px-5 align-top whitespace-nowrap font-mono-num text-2xs text-slate-500">
                                     {{ $log->created_at?->copy()->timezone('Asia/Makassar')->format('d M Y, H:i:s').' WITA' }}
                                 </td>
                                 <td class="py-3.5 px-5 align-top whitespace-nowrap">
-                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-slate-100 text-navy border border-slate-200">{{ $log->module }}</span>
+                                    <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-semibold bg-slate-100 text-navy border border-slate-200">{{ $log->module }}</span>
                                 </td>
                                 <td class="py-3.5 px-5 align-top whitespace-nowrap font-mono-num font-semibold text-navy">
                                     {{ $log->event }}
                                 </td>
                                 <td class="py-3.5 px-5 align-top whitespace-nowrap">
                                     <div class="font-semibold text-navy">{{ $log->user?->name ?? 'System/Guest' }}</div>
-                                    <div class="font-mono-num text-[10px] text-slate-400">{{ $log->ip_address ?? '-' }}</div>
+                                    <div class="font-mono-num text-2xs text-slate-400">{{ $log->ip_address ?? '-' }}</div>
                                 </td>
                                 <td class="py-3.5 px-5 align-top text-slate-600 leading-snug">
                                     {{ $log->description }}
@@ -207,7 +207,7 @@
         <section class="bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h3 class="text-sm font-heading font-bold text-navy">
+                    <h3 class="text-base font-heading font-bold text-navy">
                         {{ $isEn ? 'Department Report Approval & Revision Audit' : 'Audit Alur Persetujuan & Revisi Laporan Departemen' }}
                     </h3>
                     <p class="text-xs text-slate-500 mt-0.5">
@@ -232,7 +232,7 @@
                         <option value="returned_by_gm">Rejected by GM</option>
                         <option value="updated">Updated</option>
                     </select>
-                    <span id="audit-workflow-count" class="px-2.5 py-1 rounded-lg bg-slate-100 text-navy font-mono-num text-[11px] font-semibold">
+                    <span id="audit-workflow-count" class="px-2.5 py-1 rounded-lg bg-slate-100 text-navy font-mono-num text-2xs font-semibold">
                         {{ ($reportHistories ?? collect())->count() }}
                     </span>
                 </div>
@@ -241,7 +241,7 @@
             <div class="overflow-x-auto">
                 <table id="audit-workflow-table" class="w-full min-w-[880px] text-left border-collapse text-xs">
                     <thead>
-                        <tr class="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                        <tr class="border-b border-slate-100 bg-slate-50/70 text-2xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
                             <th class="py-3.5 px-5">{{ $isEn ? 'Timestamp (WITA)' : 'Waktu (WITA)' }}</th>
                             <th class="py-3.5 px-5">{{ $isEn ? 'Report Code' : 'Kode Laporan' }}</th>
                             <th class="py-3.5 px-5">{{ $isEn ? 'Department' : 'Departemen' }}</th>
@@ -263,8 +263,8 @@
     <div class="modal-panel bg-white border border-slate-200 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden text-xs">
         <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
             <div>
-                <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Audit Event Inspection' : 'Detail Inspeksi Event Audit' }}</h3>
-                <p id="audit-modal-subtitle" class="text-[11px] font-mono-num text-slate-500 mt-0.5">-</p>
+                <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Audit Event Inspection' : 'Detail Inspeksi Event Audit' }}</h3>
+                <p id="audit-modal-subtitle" class="text-2xs font-mono-num text-slate-500 mt-0.5">-</p>
             </div>
             <button type="button" onclick="closeModal('modal-audit-detail')" class="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 cursor-pointer" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -273,23 +273,23 @@
         <div class="p-5 space-y-4">
             <div class="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5">
                 <div>
-                    <div class="text-[10px] uppercase tracking-wider text-slate-400">{{ $isEn ? 'Module & Event' : 'Modul & Event' }}</div>
+                    <div class="text-2xs uppercase tracking-wider text-slate-400">{{ $isEn ? 'Module & Event' : 'Modul & Event' }}</div>
                     <div id="audit-modal-event" class="font-mono-num font-semibold text-navy mt-0.5">-</div>
                 </div>
                 <div>
-                    <div class="text-[10px] uppercase tracking-wider text-slate-400">{{ $isEn ? 'Actor & IP' : 'Pelaku & Alamat IP' }}</div>
+                    <div class="text-2xs uppercase tracking-wider text-slate-400">{{ $isEn ? 'Actor & IP' : 'Pelaku & Alamat IP' }}</div>
                     <div id="audit-modal-actor" class="font-semibold text-navy mt-0.5">-</div>
                 </div>
             </div>
 
             <div>
-                <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1">{{ $isEn ? 'Description' : 'Deskripsi Aktivitas' }}</div>
+                <div class="text-2xs uppercase tracking-wider text-slate-400 mb-1">{{ $isEn ? 'Description' : 'Deskripsi Aktivitas' }}</div>
                 <p id="audit-modal-desc" class="text-slate-700 leading-relaxed bg-slate-50 border border-slate-200/80 rounded-xl p-3"></p>
             </div>
 
             <div>
-                <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1">{{ $isEn ? 'Structured Metadata Payload' : 'Payload Metadata JSON' }}</div>
-                <pre id="audit-modal-meta" class="font-mono-num text-[11px] text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 overflow-x-auto max-h-60 whitespace-pre-wrap"></pre>
+                <div class="text-2xs uppercase tracking-wider text-slate-400 mb-1">{{ $isEn ? 'Structured Metadata Payload' : 'Payload Metadata JSON' }}</div>
+                <pre id="audit-modal-meta" class="font-mono-num text-2xs text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 overflow-x-auto max-h-60 whitespace-pre-wrap"></pre>
             </div>
         </div>
     </div>

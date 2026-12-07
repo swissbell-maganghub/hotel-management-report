@@ -51,7 +51,7 @@
             <div class="text-xs font-bold text-navy mb-2.5">{{ $isEn ? 'Role & Department Scope Reference' : 'Referensi Hak Akses Role & Department Scope' }}</div>
             <div class="overflow-x-auto bg-white border border-slate-200 rounded-xl">
                 <table class="w-full min-w-[780px] text-left border-collapse text-xs">
-                    <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] tracking-wider">
+                    <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-2xs tracking-wider">
                         <tr>
                             <th class="py-3 px-4">Role</th>
                             <th class="py-3 px-4">Scope</th>
@@ -139,7 +139,7 @@
                         {{ $sLabel }}
                     </button>
                 @endforeach
-                <span id="admin-users-count" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-navy font-mono-num text-[11px] font-semibold">
+                <span id="admin-users-count" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-navy font-mono-num text-2xs font-semibold">
                     {{ $managedUsers->count() }}/{{ $managedUsers->count() }}
                 </span>
                 <button type="button" id="admin-users-reset-btn" onclick="resetAdminUserFilters()" class="hidden px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-crimson-dark hover:bg-crimson hover:text-white transition cursor-pointer">
@@ -152,13 +152,13 @@
         <div class="overflow-x-auto">
             <table id="admin-users-table" class="w-full min-w-[980px] text-left border-collapse text-xs">
                 <thead>
-                    <tr class="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
-                        <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="name">{{ $isEn ? 'User' : 'Pengguna' }}</th>
-                        <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="role">Role</th>
-                        <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="department">{{ $isEn ? 'Department Scope' : 'Cakupan Departemen' }}</th>
-                        <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="last_login_at">{{ $isEn ? 'Last Login (WITA) & Sessions' : 'Login Terakhir (WITA) & Sesi' }}</th>
-                        <th class="py-3.5 px-5 cursor-pointer select-none hover:text-navy transition" data-sort-key="is_active">Status</th>
-                        <th class="py-3.5 px-5 text-right">{{ $isEn ? 'Actions' : 'Aksi' }}</th>
+                    <tr class="border-b border-slate-100 bg-slate-50/70 text-2xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">
+                        <th class="py-3.5 px-4 cursor-pointer select-none hover:text-navy transition" data-sort-key="name">{{ $isEn ? 'User' : 'Pengguna' }}</th>
+                        <th class="py-3.5 px-4 cursor-pointer select-none hover:text-navy transition" data-sort-key="role">Role</th>
+                        <th class="py-3.5 px-4 cursor-pointer select-none hover:text-navy transition" data-sort-key="department">{{ $isEn ? 'Department Scope' : 'Cakupan Departemen' }}</th>
+                        <th class="py-3.5 px-4 cursor-pointer select-none hover:text-navy transition" data-sort-key="last_login_at">{{ $isEn ? 'Last Login (WITA) & Sessions' : 'Login Terakhir (WITA) & Sesi' }}</th>
+                        <th class="py-3.5 px-4 cursor-pointer select-none hover:text-navy transition" data-sort-key="is_active">Status</th>
+                        <th class="py-3.5 px-4 text-right">{{ $isEn ? 'Actions' : 'Aksi' }}</th>
                     </tr>
                 </thead>
                 <tbody id="admin-users-tbody" class="divide-y divide-slate-100">
@@ -182,29 +182,29 @@
                                 : ($isEn ? 'Never' : 'Belum pernah');
                         @endphp
                         <tr class="hover:bg-slate-50/70 transition">
-                            <td class="py-3.5 px-5 align-middle min-w-[230px]">
+                            <td class="py-3.5 px-4 align-middle min-w-[230px]">
                                 <div class="flex items-center gap-3">
                                     <span class="w-8 h-8 rounded-xl bg-navy/10 text-navy font-heading font-bold text-xs flex items-center justify-center shrink-0">{{ strtoupper(substr($u->name, 0, 2)) }}</span>
                                     <div class="min-w-0">
                                         <div class="font-semibold text-navy flex items-center gap-1.5">
                                             <span class="truncate">{{ $u->name }}</span>
                                             @if ($isSelf)
-                                                <span class="text-[10px] px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold">{{ $isEn ? 'You' : 'Anda' }}</span>
+                                                <span class="text-2xs px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold">{{ $isEn ? 'You' : 'Anda' }}</span>
                                             @endif
                                         </div>
-                                        <div class="font-mono-num text-[11px] text-slate-500 truncate mt-0.5">{{ $u->email }}</div>
+                                        <div class="font-mono-num text-2xs text-slate-500 truncate mt-0.5">{{ $u->email }}</div>
                                     </div>
                                 </div>
                             </td>
-                            <td class="py-3.5 px-5 align-middle whitespace-nowrap">
-                                <span class="px-2.5 py-1 rounded-full text-[11px] font-mono-num font-semibold {{ $roleBadgeCss[$u->role] ?? $roleBadgeCss['staff'] }}">{{ strtoupper($u->role) }}</span>
+                            <td class="py-3.5 px-4 align-middle whitespace-nowrap">
+                                <span class="px-2.5 py-1 rounded-full text-2xs font-mono-num font-semibold {{ $roleBadgeCss[$u->role] ?? $roleBadgeCss['staff'] }}">{{ strtoupper($u->role) }}</span>
                             </td>
-                            <td class="py-3.5 px-5 align-middle min-w-[200px] space-y-1">
+                            <td class="py-3.5 px-4 align-middle min-w-[200px] space-y-1">
                                 <div class="text-slate-700 font-medium">{{ $deptText }}</div>
                                 @if ($u->is_read_only || ($u->extraPermissions && $u->extraPermissions->isNotEmpty()))
                                     <div class="flex flex-wrap gap-1">
                                         @if ($u->is_read_only)
-                                            <span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono-num text-[10px] font-semibold">PRIMARY: READ-ONLY</span>
+                                            <span class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono-num text-2xs font-semibold">PRIMARY: READ-ONLY</span>
                                         @endif
                                         @foreach ($u->extraPermissions as $perm)
                                             @php
@@ -214,27 +214,27 @@
                                                     default => 'bg-slate-100 text-slate-600 border-slate-200',
                                                 };
                                             @endphp
-                                            <span class="px-1.5 py-0.5 rounded border font-mono-num text-[10px] font-semibold {{ $permCls }}">
+                                            <span class="px-1.5 py-0.5 rounded border font-mono-num text-2xs font-semibold {{ $permCls }}">
                                                 +{{ $perm->department?->code }}: {{ strtoupper($perm->access_level) }}
                                             </span>
                                         @endforeach
                                     </div>
                                 @endif
                             </td>
-                            <td class="py-3.5 px-5 align-middle whitespace-nowrap">
-                                <div class="font-mono-num text-[11px] text-slate-700">{{ $lastLogin }}</div>
-                                <div class="text-[11px] text-slate-400 font-mono-num mt-0.5">
+                            <td class="py-3.5 px-4 align-middle whitespace-nowrap">
+                                <div class="font-mono-num text-2xs text-slate-700">{{ $lastLogin }}</div>
+                                <div class="text-2xs text-slate-400 font-mono-num mt-0.5">
                                     {!! $sessions > 0 ? '<span class="text-emerald-700 font-semibold">'.$sessions.' '.($isEn ? 'active session(s)' : 'sesi aktif').'</span>' : ($isEn ? '0 active sessions' : '0 sesi aktif') !!}
                                     @if ($u->last_login_ip) &bull; {{ $u->last_login_ip }} @endif
                                 </div>
                             </td>
-                            <td class="py-3.5 px-5 align-middle whitespace-nowrap">
+                            <td class="py-3.5 px-4 align-middle whitespace-nowrap">
                                 <button type="button" onclick="toggleAdminUserStatus({{ $u->id }})" @disabled($isSelf)
-                                    class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition {{ $isSelf ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer' }} {{ $u->is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-rose-50 text-crimson-dark border-rose-200 hover:bg-rose-100' }}">
+                                    class="px-2.5 py-1 rounded-full text-2xs font-semibold border transition {{ $isSelf ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer' }} {{ $u->is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-rose-50 text-crimson-dark border-rose-200 hover:bg-rose-100' }}">
                                     {{ $u->is_active ? ($isEn ? 'Active' : 'Aktif') : ($isEn ? 'Inactive' : 'Nonaktif') }}
                                 </button>
                             </td>
-                            <td class="py-3.5 px-5 align-middle text-right whitespace-nowrap">
+                            <td class="py-3.5 px-4 align-middle text-right whitespace-nowrap">
                                 <div class="inline-flex items-center justify-end gap-1.5">
                                     <button type="button" onclick="openUserModalById({{ $u->id }})" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-navy hover:text-white text-navy font-semibold transition cursor-pointer">{{ $isEn ? 'Edit' : 'Ubah' }}</button>
                                     <button type="button" onclick="openAdminResetPasswordModalById({{ $u->id }})" class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-600 hover:text-white text-amber-800 font-semibold transition cursor-pointer">Reset PW</button>
@@ -283,7 +283,7 @@
                     <div class="space-y-0.5 min-w-0">
                         <div class="font-mono-num font-bold text-teal">{{ $tpl->code }} &bull; {{ $tpl->department?->code }}</div>
                         <div class="font-semibold text-navy truncate">{{ $tpl->localizedName($locale) }}</div>
-                        <div class="text-[11px] text-slate-500">{{ count($tpl->columns_schema ?? []) }} {{ $isEn ? 'columns' : 'kolom' }}</div>
+                        <div class="text-2xs text-slate-500">{{ count($tpl->columns_schema ?? []) }} {{ $isEn ? 'columns' : 'kolom' }}</div>
                     </div>
                     <button type="button" onclick="toggleTemplateStatus({{ $tpl->id }})"
                         class="shrink-0 px-2.5 py-1 rounded-full font-semibold border cursor-pointer transition {{ $tpl->is_active ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200' }}">
@@ -335,7 +335,7 @@
                 <div class="lg:col-span-8 border border-slate-200/80 rounded-2xl overflow-hidden">
                     <div class="overflow-x-auto">
                         <table class="w-full min-w-[640px] text-left border-collapse text-xs">
-                            <thead class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500">
                                 <tr>
                                     <th class="py-3 px-4">{{ $isEn ? 'Backup Filename' : 'Nama File Backup' }}</th>
                                     <th class="py-3 px-4">{{ $isEn ? 'Format' : 'Format' }}</th>
@@ -349,7 +349,7 @@
                                     <tr class="hover:bg-slate-50/70 transition">
                                         <td class="py-3.5 px-4 font-mono-num font-semibold text-navy">{{ $bak['filename'] }}</td>
                                         <td class="py-3.5 px-4 whitespace-nowrap">
-                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-teal/10 text-teal border border-teal/20">{{ $bak['extension'] }}</span>
+                                            <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-semibold bg-teal/10 text-teal border border-teal/20">{{ $bak['extension'] }}</span>
                                         </td>
                                         <td class="py-3.5 px-4 text-right font-mono-num text-slate-600 whitespace-nowrap">{{ $bak['size_human'] }}</td>
                                         <td class="py-3.5 px-4 font-mono-num text-slate-500 whitespace-nowrap">{{ $bak['created_wita'] }}</td>

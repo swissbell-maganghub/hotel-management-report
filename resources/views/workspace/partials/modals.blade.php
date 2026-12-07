@@ -58,7 +58,7 @@
                         <label class="block text-xs font-semibold text-slate-700">
                             {{ $isEn ? 'Report Title' : 'Judul Laporan' }} <span class="text-crimson">*</span>
                         </label>
-                        <button type="button" onclick="autoFillEditorTitle(true)" class="text-[11px] font-semibold text-teal hover:text-navy transition cursor-pointer">
+                        <button type="button" onclick="autoFillEditorTitle(true)" class="text-2xs font-semibold text-teal hover:text-navy transition cursor-pointer">
                             {{ $isEn ? 'Auto-fill' : 'Isi Otomatis' }}
                         </button>
                     </div>
@@ -91,7 +91,7 @@
                         <span class="text-xs font-semibold text-navy">
                             {{ $isEn ? 'Department Data Table' : 'Tabel Data Departemen' }}
                         </span>
-                        <span id="editor-row-count" class="px-2 py-0.5 rounded-full bg-navy/8 text-navy font-mono-num text-[10px] font-bold">
+                        <span id="editor-row-count" class="px-2 py-0.5 rounded-full bg-navy/8 text-navy font-mono-num text-2xs font-bold">
                             0 {{ $isEn ? 'rows' : 'baris' }}
                         </span>
                     </div>
@@ -130,10 +130,10 @@
                                 <div id="editor-attachment-label" class="text-xs font-semibold text-navy truncate">
                                     {{ $isEn ? 'Click to choose PDF, Excel, CSV, or Image' : 'Klik untuk pilih PDF, Excel, CSV, atau Gambar' }}
                                 </div>
-                                <div class="text-[11px] text-slate-400">PDF, XLSX, XLS, CSV, PNG, JPG • Max 5 MB</div>
+                                <div class="text-2xs text-slate-400">PDF, XLSX, XLS, CSV, PNG, JPG • Max 5 MB</div>
                             </div>
                         </div>
-                        <button type="button" id="editor-attachment-clear" onclick="clearEditorAttachment(event)" class="hidden shrink-0 px-2 py-1 rounded-lg bg-rose-50 text-crimson-dark text-[11px] font-semibold hover:bg-crimson hover:text-white transition cursor-pointer">
+                        <button type="button" id="editor-attachment-clear" onclick="clearEditorAttachment(event)" class="hidden shrink-0 px-2 py-1 rounded-lg bg-rose-50 text-crimson-dark text-2xs font-semibold hover:bg-crimson hover:text-white transition cursor-pointer">
                             {{ $isEn ? 'Clear' : 'Hapus' }}
                         </button>
                     </label>
@@ -145,7 +145,7 @@
 
         <!-- Sticky Footer -->
         <div class="px-6 py-3.5 bg-slate-50/90 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div class="text-[11px] text-slate-400 hidden sm:block">
+            <div class="text-2xs text-slate-400 hidden sm:block">
                 {{ $isEn ? 'Stage 1: Draft (editable) • Stage 2: Submit (locked for HOD Review)' : 'Tahap 1: Draft (bisa diubah) • Tahap 2: Submit (masuk pemeriksaan HOD)' }}
             </div>
             <div class="flex flex-wrap items-center gap-2 ml-auto">
@@ -174,7 +174,7 @@
                     </svg>
                 </div>
                 <div class="min-w-0">
-                    <div id="detail-code-badge" class="text-[11px] font-mono-num font-semibold text-teal truncate"></div>
+                    <div id="detail-code-badge" class="text-2xs font-mono-num font-semibold text-teal truncate"></div>
                     <h3 id="detail-title" class="text-base font-heading font-bold text-navy truncate"></h3>
                 </div>
             </div>
@@ -230,7 +230,7 @@
                 <div class="w-9 h-9 rounded-xl bg-navy/10 text-navy flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
                 </div>
-                <h3 class="text-sm font-heading font-bold text-navy">{{ $isEn ? 'Change Account Password' : 'Ubah Kata Sandi Akun' }}</h3>
+                <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Change Account Password' : 'Ubah Kata Sandi Akun' }}</h3>
             </div>
             <button type="button" onclick="closeModal('modal-change-password')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -272,7 +272,7 @@
                 <div class="w-9 h-9 rounded-xl bg-teal/10 text-teal flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2"/></svg>
                 </div>
-                <h3 id="topo-modal-title" class="text-sm font-heading font-bold text-navy truncate">{{ $isEn ? 'Update Topology Component' : 'Perbarui Komponen Topologi' }}</h3>
+                <h3 id="topo-modal-title" class="text-base font-heading font-bold text-navy truncate">{{ $isEn ? 'Update Topology Component' : 'Perbarui Komponen Topologi' }}</h3>
             </div>
             <button type="button" onclick="closeModal('modal-topology-edit')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -322,7 +322,7 @@
                 <div class="w-9 h-9 rounded-xl bg-navy/10 text-navy flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
                 </div>
-                <h3 id="user-modal-title" class="text-sm font-heading font-bold text-navy truncate">{{ $isEn ? 'Manage User & Permissions' : 'Kelola Pengguna & Hak Akses' }}</h3>
+                <h3 id="user-modal-title" class="text-base font-heading font-bold text-navy truncate">{{ $isEn ? 'Manage User & Permissions' : 'Kelola Pengguna & Hak Akses' }}</h3>
             </div>
             <button type="button" onclick="closeModal('modal-user-form')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -347,7 +347,7 @@
                 <div id="user-password-wrap">
                     <div class="flex items-center justify-between mb-1.5">
                         <label class="block font-semibold text-slate-700">Password (min 8, A-Z, 0-9)</label>
-                        <button type="button" onclick="generateStrongPassword('user-password')" class="text-[11px] font-semibold text-teal hover:text-navy cursor-pointer">
+                        <button type="button" onclick="generateStrongPassword('user-password')" class="text-2xs font-semibold text-teal hover:text-navy cursor-pointer">
                             {{ $isEn ? 'Generate Strong' : 'Buat Otomatis' }}
                         </button>
                     </div>
@@ -397,15 +397,15 @@
                             <div class="font-heading font-bold text-navy">
                                 {{ $isEn ? 'Cross-Department Access Delegation' : 'Delegasi Akses Lintas Departemen Tambahan' }}
                             </div>
-                            <div class="text-[11px] text-slate-500">
+                            <div class="text-2xs text-slate-500">
                                 {{ $isEn ? 'Allow HOD/Staff to Read-Only, Input, or Review other departments.' : 'Atur izin Read-Only, Input Laporan, atau Review HOD pada departemen lain.' }}
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" onclick="presetExtraPerms('read')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-semibold text-navy transition cursor-pointer">
+                            <button type="button" onclick="presetExtraPerms('read')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-2xs font-semibold text-navy transition cursor-pointer">
                                 {{ $isEn ? 'All Read-Only' : 'Semua Read-Only' }}
                             </button>
-                            <button type="button" onclick="presetExtraPerms('')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-[11px] font-semibold text-crimson-dark transition cursor-pointer">
+                            <button type="button" onclick="presetExtraPerms('')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 text-2xs font-semibold text-crimson-dark transition cursor-pointer">
                                 {{ $isEn ? 'Clear Extra' : 'Reset' }}
                             </button>
                         </div>
@@ -414,9 +414,9 @@
                         @foreach ($departments as $dept)
                             <div class="px-4 py-2.5 flex items-center justify-between gap-3 user-extra-perm-row" data-dept-id="{{ $dept->id }}">
                                 <div class="flex items-center gap-2 min-w-0">
-                                    <span class="px-2 py-0.5 rounded bg-navy/8 text-navy font-mono-num text-[10px] font-bold shrink-0">{{ $dept->code }}</span>
+                                    <span class="px-2 py-0.5 rounded bg-navy/8 text-navy font-mono-num text-2xs font-bold shrink-0">{{ $dept->code }}</span>
                                     <span class="font-medium text-slate-700 truncate">{{ $dept->localizedName($locale) }}</span>
-                                    <span class="user-primary-pill hidden text-[10px] px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold shrink-0">{{ $isEn ? 'Primary' : 'Utama' }}</span>
+                                    <span class="user-primary-pill hidden text-2xs px-1.5 py-0.5 rounded bg-teal/10 text-teal font-semibold shrink-0">{{ $isEn ? 'Primary' : 'Utama' }}</span>
                                 </div>
                                 <select data-dept-id="{{ $dept->id }}" class="user-extra-perm-select w-48 px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal/25">
                                     <option value="">{{ $isEn ? 'No Access' : 'Tidak Ada Akses' }}</option>
@@ -429,7 +429,7 @@
                     </div>
                 </div>
 
-                <div id="user-all-scope-notice" class="hidden p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-900">
+                <div id="user-all-scope-notice" class="hidden p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-2xs text-amber-900">
                     {{ $isEn
                         ? 'Executive accounts (GM & IT Administrator) operate outside individual departments: GM gets Read-Only results across all 7 departments, while IT Administrator manages all 7 departments and system controls.'
                         : 'Akun Executive (GM & IT Administrator) berada di luar departemen operasional: GM otomatis memantau seluruh 7 departemen (Read-Only), sedangkan IT Administrator memegang kendali penuh seluruh 7 departemen & sistem.' }}
@@ -451,7 +451,7 @@
                 <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
                 </div>
-                <h3 id="arp-title" class="text-sm font-heading font-bold text-navy truncate">Reset Password</h3>
+                <h3 id="arp-title" class="text-base font-heading font-bold text-navy truncate">Reset Password</h3>
             </div>
             <button type="button" onclick="closeModal('modal-admin-reset-password')" class="w-8 h-8 rounded-xl text-slate-400 hover:text-navy hover:bg-slate-100 flex items-center justify-center transition cursor-pointer" aria-label="Close">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -464,7 +464,7 @@
                 <div>
                     <div class="flex items-center justify-between mb-1.5">
                         <label class="block font-semibold text-slate-700">{{ $isEn ? 'New Password (min 8, A-Z, 0-9)' : 'Password Baru (min 8, A-Z, 0-9)' }}</label>
-                        <button type="button" onclick="generateStrongPassword('arp-password')" class="text-[11px] font-semibold text-teal hover:text-navy cursor-pointer">
+                        <button type="button" onclick="generateStrongPassword('arp-password')" class="text-2xs font-semibold text-teal hover:text-navy cursor-pointer">
                             {{ $isEn ? 'Generate Strong' : 'Buat Otomatis' }}
                         </button>
                     </div>

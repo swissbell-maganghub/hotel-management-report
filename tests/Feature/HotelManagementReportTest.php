@@ -73,7 +73,7 @@ class HotelManagementReportTest extends TestCase
             ->assertOk()
             ->assertSee('Budi Santoso')
             ->assertSee('General Manager Executive View')
-            ->assertDontSee('System Topology');
+            ->assertSee('System Topology');
 
         $this->get('/locale/en')->assertRedirect();
         $this->assertEquals('en', auth()->user()->fresh()->locale);
@@ -182,8 +182,8 @@ class HotelManagementReportTest extends TestCase
         // Submitted report cannot be deleted
         $this->actingAs($staffEng)->deleteJson("/reports/{$reportId}")->assertStatus(403);
 
-        // GM cannot create or review reports
-        $this->actingAs($gm)
+        // Staff from another department cannot review reports
+        $this->actingAs($staffEng)
             ->postJson("/reports/{$reportId}/review", ['decision' => 'reviewed'])
             ->assertStatus(403);
 
@@ -345,7 +345,6 @@ class HotelManagementReportTest extends TestCase
         // Dashboard GM memakai data POMEC yang sama dengan halaman POMEC (dihitung di browser), bukan seri terpisah.
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $dashboard = $this->actingAs($gm)->get('/?tab=dashboard')->assertOk()->assertSee('gm-chart-pomec-trend');
-        $this->assertArrayNotHasKey('pomec', $dashboard->viewData('gmCharts'));
         // Data akun dan hash tidak ikut ke halaman (dicek di HOD, yang menerima semua data).
         $hodView = $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=dashboard')->assertOk();
         // GM melihat data yang sama dengan HOD/IT Admin walau belum disetujui (statusnya tetap tercantum).
@@ -357,7 +356,6 @@ class HotelManagementReportTest extends TestCase
         $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
         $solar = PomecImport::where('utility_type', 'solar')->firstOrFail();
         $this->actingAs($staffEng)->deleteJson("/pomec/imports/{$solar->id}")->assertForbidden();
-        $this->actingAs($gm)->deleteJson("/pomec/imports/{$solar->id}")->assertForbidden();
         Storage::disk('local')->assertExists($solar->stored_path);
 
         $this->actingAs($hodEng)->deleteJson("/pomec/imports/{$solar->id}")->assertOk();
@@ -390,25 +388,19 @@ class HotelManagementReportTest extends TestCase
         $comp = TopologyComponent::firstOrFail();
         $template = ReportTemplate::firstOrFail();
 
-        // GM focuses on business/executive view only: System Topology is hidden from GM and falls back to Executive Dashboard
-        $this->actingAs($gm)
-            ->get('/?tab=topology')
-            ->assertOk()
-            ->assertSee('General Manager Executive View')
-            ->assertDontSee('Gambaran Topologi Sistem &amp; Jaringan', false)
-            ->assertDontSee('tab-panel-topology', false);
+        // GM dan IT Admin melihat System Topology lengkap (Production Readiness Audit & LIVE PROBE)
+        foreach ([$gm, $itAdmin] as $fullAccessUser) {
+            $this->actingAs($fullAccessUser)
+                ->get('/?tab=topology')
+                ->assertOk()
+                ->assertSee('Audit Kesiapan Produksi')
+                ->assertSee('LIVE PROBE')
+                ->assertSee('APP_DEBUG')
+                ->assertSee('Jalankan Cek Status');
+        }
 
-        // IT Admin sees full Production Readiness Audit & LIVE PROBE cards on System Topology
-        $this->actingAs($itAdmin)
-            ->get('/?tab=topology')
-            ->assertOk()
-            ->assertSee('Audit Kesiapan Produksi')
-            ->assertSee('LIVE PROBE')
-            ->assertSee('APP_DEBUG')
-            ->assertSee('Jalankan Cek Status');
-
-        // GM cannot edit topology, run health checks, or manage templates
-        $this->actingAs($gm)
+        // Staff cannot edit topology, run health checks, or manage templates
+        $this->actingAs($staffEng)
             ->putJson("/topology/{$comp->id}", [
                 'status' => 'warning',
                 'gm_summary' => 'x',
@@ -417,13 +409,18 @@ class HotelManagementReportTest extends TestCase
             ])
             ->assertStatus(403);
 
-        $this->actingAs($gm)
+        $this->actingAs($staffEng)
             ->postJson('/topology/healthcheck')
             ->assertStatus(403);
 
-        $this->actingAs($gm)
+        $this->actingAs($staffEng)
             ->postJson("/admin/templates/{$template->id}/toggle")
             ->assertStatus(403);
+
+        // GM punya hak yang sama dengan IT Admin
+        $this->actingAs($gm)
+            ->postJson('/topology/healthcheck')
+            ->assertOk();
 
         // IT Admin can run live health check, reset password, and toggle template
         $this->actingAs($itAdmin)
@@ -452,17 +449,13 @@ class HotelManagementReportTest extends TestCase
             ->assertOk()
             ->assertJsonPath('meta.source', 'RBAC Guard');
 
-        // GM is also restricted from technical System Topology queries via Chatbot (IT Admin only)
-        $this->actingAs($gm)
-            ->postJson('/chatbot/ask', ['question' => 'Status System Topology'])
-            ->assertOk()
-            ->assertJsonPath('meta.source', 'RBAC Guard');
-
-        // IT Admin has full system access and can query System Topology via Chatbot
-        $this->actingAs($itAdmin)
-            ->postJson('/chatbot/ask', ['question' => 'Status System Topology'])
-            ->assertOk()
-            ->assertJsonPath('meta.source', 'topology_components');
+        // GM and IT Admin have full system access and can query System Topology via Chatbot
+        foreach ([$gm, $itAdmin] as $fullAccessUser) {
+            $this->actingAs($fullAccessUser)
+                ->postJson('/chatbot/ask', ['question' => 'Status System Topology'])
+                ->assertOk()
+                ->assertJsonPath('meta.source', 'topology_components');
+        }
     }
 
     public function test_returned_report_revision_attachment_and_cross_department_isolation(): void
@@ -610,13 +603,22 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('data-tab="wastage"', false)
             ->assertDontSee('data-tab="pomec"', false);
 
-        // Staf F&B (satu departemen) tetap bisa membuka Wastage dari submenu F&B.
+        // Staf F&B (satu departemen): menu datar, Wastage langsung jadi menu utama tanpa submenu departemen.
         $this->actingAs($staffFnb)->get('/?tab=dashboard')
             ->assertOk()
-            ->assertSee('id="sidebar-reports-submenu"', false)
-            ->assertSee('data-sidebar-module="wastage"', false)
-            ->assertDontSee('data-sidebar-module="pomec"', false)
-            ->assertDontSee('data-tab="wastage"', false);
+            ->assertSee('data-tab="wastage"', false)
+            ->assertDontSee('id="sidebar-reports-submenu"', false)
+            ->assertDontSee('data-sidebar-module', false)
+            ->assertDontSee('data-tab="reports"', false)
+            ->assertDontSee('data-tab="pomec"', false);
+
+        // Staf Finance: halaman laporan Finance dan Receiving sebagai dua menu utama.
+        $this->actingAs(User::where('email', 'staff.fin@swissbel.local')->firstOrFail())->get('/?tab=dashboard')
+            ->assertOk()
+            ->assertSee('data-tab="reports"', false)
+            ->assertSee('data-tab="receiving"', false)
+            ->assertSee('Laporan Finance')
+            ->assertDontSee('id="sidebar-reports-submenu"', false);
     }
 
     public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_all_statuses(): void
@@ -956,6 +958,72 @@ class HotelManagementReportTest extends TestCase
         $this->assertNull(User::find($newUserId));
     }
 
+    public function test_main_navigation_is_landing_page_with_role_scoped_shortcuts(): void
+    {
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+        $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
+
+        $this->actingAs($gm)
+            ->get('/')
+            ->assertOk()
+            ->assertSee('"activeTab":"home"', false)
+            ->assertSee('tab-panel-home', false)
+            ->assertSee('main-nav-dial', false)
+            ->assertSee("selectReportDepartment('FO')", false)
+            ->assertSee("selectReportDepartment('ENG')", false)
+            ->assertSee("openDeptModule('topology')", false)
+            ->assertSee("openDeptModule('pomec')", false)
+            ->assertDontSee("openDeptModule('audit')", false);
+
+        $this->actingAs($itAdmin)
+            ->get('/')
+            ->assertOk()
+            ->assertSee("openDeptModule('audit')", false);
+
+        $this->actingAs($staffFo)
+            ->get('/')
+            ->assertOk()
+            ->assertSee('"activeTab":"home"', false)
+            ->assertSee("selectReportDepartment('FO')", false)
+            ->assertDontSee("selectReportDepartment('ENG')", false)
+            ->assertDontSee("openDeptModule('topology')", false);
+    }
+
+    public function test_regional_and_revenue_modules_are_gm_and_it_admin_only(): void
+    {
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+        $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $hodFo = User::where('email', 'hod.fo@swissbel.local')->firstOrFail();
+
+        foreach ([$gm, $itAdmin] as $fullAccessUser) {
+            $this->actingAs($fullAccessUser)
+                ->get('/')
+                ->assertOk()
+                ->assertSee('Regional Report')
+                ->assertSee('WhatsApp Revenue')
+                ->assertSee('Online Revenue Sync')
+                ->assertSee('tab-panel-regional', false)
+                ->assertSee('tab-panel-whatsapp', false)
+                ->assertSee('tab-panel-online', false);
+
+            // Halaman masih kerangka, tetapi tab-nya harus bisa dibuka langsung lewat URL.
+            $this->actingAs($fullAccessUser)
+                ->get('/?tab=regional')
+                ->assertOk()
+                ->assertSee('"activeTab":"regional"', false)
+                ->assertSee('Halaman ini belum diisi');
+        }
+
+        // HOD dan staf tidak mendapat menu eksekutif ini.
+        $this->actingAs($hodFo)
+            ->get('/')
+            ->assertOk()
+            ->assertDontSee('tab-panel-regional', false)
+            ->assertDontSee('tab-panel-whatsapp', false)
+            ->assertDontSee('tab-panel-online', false);
+    }
+
     public function test_gm_executive_dashboard_and_makassar_wita_time_rendering(): void
     {
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
@@ -967,41 +1035,50 @@ class HotelManagementReportTest extends TestCase
         $this->assertNull($gm->department_id);
         $this->assertNull($itAdmin->department_id);
 
-        $this->actingAs($gm)
-            ->get('/?tab=dashboard')
-            ->assertOk()
-            ->assertSee('Executive Dashboard')
-            ->assertSee('General Manager Executive View')
-            ->assertSee('gm-wita-live-clock')
-            ->assertSee('WITA')
-            ->assertSee('FO • OCCUPANCY', false)
-            ->assertSee('F&amp;B • REVENUE', false)
-            ->assertSee('Matriks Kepatuhan Laporan 7 Departemen')
-            ->assertSee('Biaya Utilitas')
-            ->assertSee('gm-chart-pomec-trend')
-            ->assertSee('Ringkasan Hasil Bisnis &amp; SDM', false)
-            ->assertDontSee('System Topology')
-            ->assertDontSee('Admin &amp; General', false)
-            ->assertDontSee('tab-panel-admin')
-            ->assertDontSee('tab-panel-audit')
-            ->assertDontSee('Kesiapan Infrastruktur &amp; Topologi', false)
-            ->assertDontSee('LAN / VPN HTTPS')
-            ->assertSee('gm-chart-pomec-trend')
-            ->assertSee('gm-chart-report-status')
-            ->assertSee('gm-chart-hk-rooms');
+        // GM dan IT Admin: menu dan System Overview sama; Audit Trail khusus IT Admin.
+        foreach ([$gm, $itAdmin] as $fullAccessUser) {
+            $this->actingAs($fullAccessUser)
+                ->get('/?tab=dashboard')
+                ->assertOk()
+                ->assertSee('System Control Center')
+                ->assertSee('Eksekutif &amp; Operasional', false)
+                ->assertSee('Sistem &amp; Teknis IT', false)
+                ->assertSee('data-tab="executive"', false)
+                ->assertSee('data-tab="topology"', false)
+                ->assertSee('data-tab="admin"', false)
+                ->assertSee('data-tab="chatbot"', false)
+                ->assertDontSee('User &amp; Audit', false)
+                ->assertSee('LAN / VPN HTTPS');
+
+            $this->actingAs($fullAccessUser)
+                ->get('/?tab=executive')
+                ->assertOk()
+                ->assertSee('General Manager Executive View')
+                ->assertSee('gm-wita-live-clock')
+                ->assertSee('Menunggu persetujuan')
+                ->assertSee('id="exec-chart-fo"', false)
+                ->assertSee('id="exec-chart-sls"', false)
+                // Data contoh tanpa wastage/penerimaan: judulnya tetap ada dengan keterangan kosong.
+                ->assertSee('Wastage F&amp;B', false)
+                ->assertSee('Penerimaan Barang')
+                ->assertSee('Biaya Utilitas')
+                ->assertSee('gm-chart-pomec-trend')
+                ->assertSee('onclick="window.print()"', false)
+                ->assertDontSee('Admin &amp; General', false);
+
+            $this->actingAs($fullAccessUser)
+                ->get('/?tab=admin')
+                ->assertOk()
+                ->assertSee('Executive (Semua Departemen)')
+                ->assertSee('gm@swissbel.local')
+                ->assertSee('hod.eng@swissbel.local');
+        }
 
         $this->actingAs($itAdmin)
             ->get('/?tab=dashboard')
             ->assertOk()
-            ->assertSee('IT Administrator • System Control Center', false)
-            ->assertSee('Eksekutif &amp; Operasional', false)
-            ->assertSee('Sistem &amp; Teknis IT', false)
-            ->assertSee('Executive Dashboard')
-            ->assertSee('System Topology')
-            ->assertSee('User Management')
-            ->assertSee('Audit Trail')
-            ->assertDontSee('User &amp; Audit', false)
-            ->assertSee('LAN / VPN HTTPS');
+            ->assertSee('data-tab="audit"', false)
+            ->assertSee('Aktivitas Audit Terbaru');
 
         $this->actingAs($itAdmin)
             ->get('/?tab=audit')
@@ -1011,13 +1088,15 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('audit-subpanel-workflow')
             ->assertSee('Export CSV');
 
-        $this->actingAs($itAdmin)
-            ->get('/?tab=executive')
+        // GM: tanpa Audit Trail, termasuk data log di payload.
+        $this->actingAs($gm)
+            ->get('/?tab=audit')
             ->assertOk()
-            ->assertSee('Executive Dashboard • Preview IT Admin', false)
-            ->assertSee('gm-chart-pomec-trend')
-            ->assertSee('gm-chart-report-status')
-            ->assertSee('gm-chart-hk-rooms');
+            ->assertSee('"activeTab":"dashboard"', false)
+            ->assertSee('"auditLogs":[]', false)
+            ->assertDontSee('data-tab="audit"', false)
+            ->assertDontSee('tab-panel-audit')
+            ->assertDontSee('Aktivitas Audit Terbaru');
 
         $this->actingAs($itAdmin)
             ->get('/?tab=reports')
@@ -1030,11 +1109,6 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('RPT-HK-202611-004')
             ->assertDontSee('RPT-ANG-202611-008')
             ->assertDontSee('Admin &amp; General', false);
-
-        $this->actingAs($itAdmin)
-            ->get('/?tab=admin')
-            ->assertOk()
-            ->assertSee('Executive (Semua Departemen)');
 
         $this->actingAs($itAdmin)
             ->get('/?tab=reports&dept=ANG')
@@ -1054,26 +1128,44 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('Main Panel MDP-01')
             ->assertSee('PDAM Main Meter');
 
-        $this->actingAs($itAdmin)
-            ->get('/?tab=admin')
-            ->assertOk()
-            ->assertSee('gm@swissbel.local')
-            ->assertSee('hod.eng@swissbel.local');
-
-        // Staf satu departemen langsung ke halaman departemennya; Engineering punya pengalih ke POMEC.
+        // Staf satu departemen: Engineering/F&B tidak punya menu Laporan, halamannya adalah modulnya.
         $this->actingAs($staffEng)
             ->get('/?tab=reports')
             ->assertOk()
             ->assertDontSee('id="reports-overview"', false)
-            // Submenu hanya berisi Engineering → POMEC Control.
-            ->assertSee('data-sidebar-module="pomec"', false)
+            ->assertSee('data-tab="pomec"', false)
             ->assertDontSee('data-sidebar-dept="FO"', false)
             ->assertSee('"activeTab":"pomec"', false);
-        $this->actingAs($itAdmin)->get('/?tab=reports&dept=ENG')->assertOk()->assertSee('"activeTab":"pomec"', false);
-        // F&B melapor lewat Wastage dengan pola yang sama: halaman departemennya adalah halaman Wastage.
-        $this->actingAs($itAdmin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"wastage"', false);
         $this->actingAs(User::where('email', 'staff.fnb@swissbel.local')->firstOrFail())
             ->get('/?tab=reports')->assertOk()->assertSee('"activeTab":"wastage"', false);
+        // IT Admin/GM: baris departemen membuka overview laporannya; modul ada di sub-menu.
+        // Halaman departemen = overview: ringkasan modul + laporan terbaru; filter dan tabel disembunyikan sampai "Semua laporan".
+        $this->actingAs($itAdmin)->get('/?tab=reports&dept=ENG')->assertOk()
+            ->assertSee('"activeTab":"reports"', false)
+            ->assertSee('data-sidebar-module="pomec"', false)
+            ->assertSee('id="reports-dept-module"', false)
+            ->assertSee('id="dept-pomec-trend-chart"', false)
+            ->assertSee('data-dept-list-only class="hidden bg-white', false)
+            ->assertSee('id="reports-dept-recent" data-dept-overview-only class=" ', false);
+        // Ringkasan POMEC sudah di overview departemen: GM/IT Admin tidak lagi punya tab Ringkasan di POMEC, HOD tetap punya.
+        $this->actingAs($itAdmin)->get('/?tab=pomec')->assertOk()
+            ->assertSee('data-pomec-open="electricity"', false)
+            ->assertDontSee('data-pomec-open="all"', false);
+        $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=pomec')->assertOk()
+            ->assertSee('data-pomec-open="all"', false);
+        // Pola sama untuk Wastage dan Receiving.
+        $this->actingAs($itAdmin)->get('/?tab=wastage')->assertOk()
+            ->assertSee('data-wastage-open="compare"', false)
+            ->assertDontSee('data-wastage-open="all"', false);
+        $this->actingAs($itAdmin)->get('/?tab=receiving')->assertOk()
+            ->assertSee('data-receiving-tab="documents"', false)
+            ->assertDontSee('data-receiving-tab="overview"', false);
+        $this->actingAs(User::where('email', 'hod.fnb@swissbel.local')->firstOrFail())->get('/?tab=wastage')->assertOk()
+            ->assertSee('data-wastage-open="all"', false);
+        // Ringkasan semua departemen tidak memakai mode overview departemen.
+        $this->actingAs($itAdmin)->get('/?tab=reports')->assertOk()
+            ->assertDontSee('data-dept-list-only class="hidden', false);
+        $this->actingAs($itAdmin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"reports"', false);
         $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())
             ->get('/?tab=reports')
             ->assertOk()
@@ -1102,6 +1194,36 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('id="hod-queue"', false)
             ->assertSee('Antrean Verifikasi HOD')
             ->assertDontSee('System Topology');
+    }
+
+    public function test_gm_executive_summary_counts_this_month_submissions_and_dates_old_data(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-07 10:00', 'Asia/Makassar'));
+        DepartmentReport::query()->update(['period_date' => '2026-11-18', 'status' => DepartmentReport::STATUS_APPROVED]);
+        $reportOf = fn (string $code) => DepartmentReport::whereRelation('department', 'code', $code)->firstOrFail();
+        $reportOf('FO')->update(['period_date' => '2026-12-06', 'status' => DepartmentReport::STATUS_SUBMITTED]);
+        $reportOf('HK')->update(['period_date' => '2026-12-01', 'status' => DepartmentReport::STATUS_DRAFT]);
+        $reportOf('HR')->update(['period_date' => '2026-12-01', 'status' => DepartmentReport::STATUS_RETURNED]);
+
+        $response = $this->actingAs(User::where('email', 'gm@swissbel.local')->firstOrFail())
+            ->get('/?tab=executive')
+            ->assertOk()
+            // Draft, dikembalikan, dan laporan bulan lalu tidak dihitung sebagai sudah lapor.
+            ->assertSee('6 dari 7 departemen belum lapor Desember')
+            ->assertSee('Belum lapor Desember')
+            ->assertSee('Sudah lapor Desember')
+            // Data kemarin wajar; yang lebih lama diberi umurnya.
+            ->assertSee('<span>06 Des</span>', false)
+            ->assertSee('18 Nov · 19 hari lalu')
+            // Garis 6 bulan per departemen: draft dan yang dikembalikan tidak terbaca sebagai final.
+            ->assertSee('data-dept-month="FO 2026-12" data-state="waiting"', false)
+            ->assertSee('data-dept-month="HK 2026-12" data-state="draft"', false)
+            ->assertSee('data-dept-month="HR 2026-12" data-state="returned"', false)
+            ->assertSee('data-dept-month="SLS 2026-12" data-state="none"', false)
+            ->assertSee('data-dept-month="SLS 2026-11" data-state="approved"', false);
+
+        $this->assertSame(['FO'], $response->viewData('departmentMatrix')->where('reported_this_month', true)
+            ->map(fn (array $row) => $row['department']->code)->values()->all());
     }
 
     public function test_it_admin_can_delegate_cross_department_and_read_only_permissions(): void
@@ -1238,8 +1360,7 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('Histori Alur, Revisi &amp; Verifikasi Laporan', false)
             ->assertSee('RPT-FO-202611-002');
 
-        // GM and Staff cannot create or manage database backups
-        $this->actingAs($gm)->postJson('/admin/backups')->assertStatus(403);
+        // Staff cannot create or manage database backups
         $this->actingAs($staffEng)->postJson('/admin/backups')->assertStatus(403);
 
         // IT Admin sees Database Engine & Backup Center on ?tab=admin
@@ -1266,9 +1387,10 @@ class HotelManagementReportTest extends TestCase
             ->get("/admin/backups/{$filename}/download")
             ->assertOk();
 
-        // Non-IT cannot download or delete
-        $this->actingAs($gm)->get("/admin/backups/{$filename}/download")->assertStatus(403);
-        $this->actingAs($gm)->deleteJson("/admin/backups/{$filename}")->assertStatus(403);
+        // GM has the same backup access; staff cannot download or delete
+        $this->actingAs($gm)->get("/admin/backups/{$filename}/download")->assertOk();
+        $this->actingAs($staffEng)->get("/admin/backups/{$filename}/download")->assertStatus(403);
+        $this->actingAs($staffEng)->deleteJson("/admin/backups/{$filename}")->assertStatus(403);
 
         $this->actingAs($itAdmin)
             ->deleteJson("/admin/backups/{$filename}")
