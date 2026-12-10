@@ -6,6 +6,7 @@ use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\LostBreakageReportController; // [LOST-BREAKAGE]
 use App\Http\Controllers\PomecController;
+use App\Http\Controllers\PowerProImportController; // [POWERPRO-IMPORT]
 use App\Http\Controllers\ReceivingController; // [RECEIVING-ANALYSIS]
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\WastageReportController; // [WASTAGE-REPORT]
@@ -63,6 +64,17 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/receiving/{batch}/submit', [ReceivingController::class, 'submit'])->name('receiving.submit');
     Route::post('/receiving/{batch}/review', [ReceivingController::class, 'review'])->name('receiving.review');
     Route::post('/receiving/{batch}/approve', [ReceivingController::class, 'approve'])->name('receiving.approve');
+
+    // [POWERPRO-IMPORT] Import & approval Daily Revenue Report (DRR -> Finance) dan Room Statistic Report (RS -> Front Office).
+    Route::get('/powerpro/uploads', [PowerProImportController::class, 'index'])->name('powerpro.uploads.index');
+    Route::post('/powerpro/preview', [PowerProImportController::class, 'preview'])->name('powerpro.preview');
+    Route::post('/powerpro/commit', [PowerProImportController::class, 'commit'])->name('powerpro.commit');
+    Route::post('/powerpro/uploads/bulk-delete', [PowerProImportController::class, 'bulkDestroy'])->name('powerpro.uploads.bulk_destroy');
+    Route::get('/powerpro/uploads/{upload}', [PowerProImportController::class, 'show'])->name('powerpro.uploads.show');
+    Route::post('/powerpro/uploads/{upload}/submit', [PowerProImportController::class, 'submit'])->name('powerpro.uploads.submit');
+    Route::post('/powerpro/uploads/{upload}/approve', [PowerProImportController::class, 'approve'])->name('powerpro.uploads.approve');
+    Route::post('/powerpro/uploads/{upload}/request-revision', [PowerProImportController::class, 'requestRevision'])->name('powerpro.uploads.request_revision');
+    Route::delete('/powerpro/uploads/{upload}', [PowerProImportController::class, 'destroy'])->name('powerpro.uploads.destroy');
 
     // [LOST-BREAKAGE] START: Lost & Breakage Management (Excel Import + Manual Entry)
     Route::post('/lost-breakage/preview', [LostBreakageReportController::class, 'preview'])->name('lost_breakage.preview');

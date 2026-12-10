@@ -873,14 +873,14 @@ function initWorkspace() {
 
         // Staf/HOD: modul adalah menu utama sendiri. GM/IT: modul ada di bawah Laporan Departemen, jadi induknya yang menyala.
         const hasOwnNavBtn = !!document.querySelector(`.workspace-tab-btn[data-tab="${tabKey}"]`);
-        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'lost_breakage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'lost_breakage', 'receiving', 'drr', 'rs'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
             const active = btn.dataset.tab === navKey;
             btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
                 (active ? 'bg-navy text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-navy');
         });
 
-        const headerTabKey = ['pomec', 'wastage', 'lost_breakage', 'receiving'].includes(tabKey) ? 'reports' : tabKey;
+        const headerTabKey = ['pomec', 'wastage', 'lost_breakage', 'receiving', 'drr', 'rs'].includes(tabKey) ? 'reports' : tabKey;
         document.querySelectorAll('.workspace-header-tab').forEach((btn) => {
             const active = btn.dataset.headerTab === headerTabKey;
             btn.classList.toggle('is-active', active);
@@ -1494,8 +1494,10 @@ function initWorkspace() {
             wastage: !document.getElementById('tab-panel-wastage')?.classList.contains('hidden'),
             lost_breakage: !document.getElementById('tab-panel-lost_breakage')?.classList.contains('hidden'),
             receiving: !document.getElementById('tab-panel-receiving')?.classList.contains('hidden'),
+            drr: !document.getElementById('tab-panel-drr')?.classList.contains('hidden'),
+            rs: !document.getElementById('tab-panel-rs')?.classList.contains('hidden'),
         };
-        const moduleDept = { pomec: 'ENG', wastage: 'FNB', lost_breakage: 'FNB', receiving: 'FIN' };
+        const moduleDept = { pomec: 'ENG', wastage: 'FNB', lost_breakage: 'FNB', receiving: 'FIN', drr: 'FIN', rs: 'FO' };
         document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
             const on = moduleOpen[btn.dataset.sidebarModule] === true;
             [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]

@@ -34,6 +34,8 @@
         'chatbot' => $isEn ? 'AI Chatbot' : 'Chatbot AI',
         'wastage' => 'Wastage Report', // [WASTAGE-REPORT] Menu Wastage Report (English)
         'receiving' => 'Receiving Analysis', // [RECEIVING-ANALYSIS] Modul Finance
+        'drr' => 'Daily Revenue Report', // [POWERPRO-IMPORT] Sub-modul Finance (DRR)
+        'rs' => 'Room Statistic Report', // [POWERPRO-IMPORT] Sub-modul Front Office (RS)
         'lost_breakage' => 'Lost & Breakage', // [LOST-BREAKAGE] Submenu F&B Lost & Breakage
     ];
     // Staf & HOD satu departemen: menu laporan memakai nama departemennya (sidebar dan judul topbar).
@@ -76,6 +78,20 @@
         'canReviewReceiving' => $canReviewReceiving ?? false,
         'canApproveReceiving' => $canApproveReceiving ?? false,
         'receivingInputOnly' => $receivingInputOnly ?? false,
+        // [POWERPRO-IMPORT] Sub-modul Finance (DRR) & Front Office (RS)
+        'canPowerPro' => $canPowerPro ?? false,
+        'canDrr' => $canDrr ?? false,
+        'canRs' => $canRs ?? false,
+        'powerProUploads' => $powerProUploads ?? [],
+        'powerProCapabilities' => $powerProCapabilities ?? null,
+        'drrWaitingCount' => $drrWaitingCount ?? 0,
+        'rsWaitingCount' => $rsWaitingCount ?? 0,
+        'powerProRoutes' => [
+            'index' => route('powerpro.uploads.index'),
+            'preview' => route('powerpro.preview'),
+            'commit' => route('powerpro.commit'),
+            'base' => url('/powerpro/uploads'),
+        ],
         'lostBreakageReports' => $lostBreakageReports ?? [], // [LOST-BREAKAGE]
         'lostBreakageRecords' => $lostBreakageRecords ?? [], // [LOST-BREAKAGE]
         'canModifyLostBreakage' => $canModifyLostBreakage ?? false, // [LOST-BREAKAGE]
@@ -125,7 +141,8 @@
                     $deptModules = collect([
                         'ENG' => [['tab' => 'pomec', 'label' => 'POMEC Control']],
                         'FNB' => [['tab' => 'wastage', 'label' => 'Wastage Report'], ['tab' => 'lost_breakage', 'label' => 'Lost & Breakage']],
-                        'FIN' => [['tab' => 'receiving', 'label' => 'Receiving Analysis']],
+                        'FIN' => [['tab' => 'drr', 'label' => 'Daily Revenue Report'], ['tab' => 'receiving', 'label' => 'Receiving Analysis']],
+                        'FO' => [['tab' => 'rs', 'label' => 'Room Statistic Report']],
                     ])->map(fn ($items) => array_values(array_filter(
                         $items,
                         fn ($item) => in_array($item['tab'], $allowedTabs, true)
@@ -205,6 +222,13 @@
                                             </svg>
                                         @endif
                                     </span>
+                                @elseif ($tabKey === 'drr' || $tabKey === 'rs')
+                                    @php $ppModWaiting = $tabKey === 'drr' ? ($drrWaitingCount ?? 0) : ($rsWaitingCount ?? 0); @endphp
+                                    <span class="sidebar-text inline-flex items-center shrink-0">
+                                        <span data-pp-badge="{{ strtoupper($tabKey) }}" class="font-mono-num px-1.5 py-0.5 rounded-full text-2xs bg-amber-500 text-white leading-none {{ $ppModWaiting > 0 ? '' : 'hidden' }}">
+                                            {{ $ppModWaiting }}
+                                        </span>
+                                    </span>
                                 @endif
                             </button>
 
@@ -241,6 +265,10 @@
                                                 style="width: calc(100% - 0.75rem)">
                                                 <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $moduleItem['tab']])</span>
                                                 <span class="flex-1 min-w-0 truncate text-left">{{ $modDisplayLabel }}</span>
+                                                @if (in_array($moduleItem['tab'], ['drr', 'rs'], true))
+                                                    @php $subModWaiting = $moduleItem['tab'] === 'drr' ? ($drrWaitingCount ?? 0) : ($rsWaitingCount ?? 0); @endphp
+                                                    <span data-pp-badge="{{ strtoupper($moduleItem['tab']) }}" class="shrink-0 font-mono-num px-1.5 py-0.5 rounded-full text-2xs bg-amber-500 text-white leading-none {{ $subModWaiting > 0 ? '' : 'hidden' }}">{{ $subModWaiting }}</span>
+                                                @endif
                                             </button>
                                         @endforeach
                                     @endforeach
@@ -614,6 +642,23 @@
                 <section id="tab-panel-receiving" class="workspace-panel {{ $activeTab === 'receiving' ? '' : 'hidden' }}">
                     @include('workspace.partials.tab-receiving')
                 </section>
+            @endif
+
+            {{-- [POWERPRO-IMPORT] Sub-modul Daily Revenue Report (Finance) & Room Statistic Report (Front Office) --}}
+            @if ($canDrr ?? false)
+                <section id="tab-panel-drr" class="workspace-panel {{ $activeTab === 'drr' ? '' : 'hidden' }}">
+                    @include('workspace.partials.tab-powerpro-module', ['moduleType' => 'DRR'])
+                </section>
+            @endif
+
+            @if ($canRs ?? false)
+                <section id="tab-panel-rs" class="workspace-panel {{ $activeTab === 'rs' ? '' : 'hidden' }}">
+                    @include('workspace.partials.tab-powerpro-module', ['moduleType' => 'RS'])
+                </section>
+            @endif
+
+            @if ($canPowerPro ?? false)
+                @include('workspace.partials.powerpro-detail-modal')
             @endif
 
             {{-- [EXECUTIVE-MODULES] Regional Report, WhatsApp Revenue & Online Revenue Sync (GM & IT Admin) --}}

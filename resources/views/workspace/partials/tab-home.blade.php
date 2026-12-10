@@ -13,7 +13,7 @@
     $navTabs = collect($navGroups ?? [])->pluck('tabs')->flatten()->all();
     $featureCandidates = $user->canViewExecutiveDashboard()
         ? ['dashboard', 'executive', 'regional', 'whatsapp', 'online', 'topology', 'admin', 'audit', 'chatbot']
-        : ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'lost_breakage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'];
+        : ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'lost_breakage', 'drr', 'receiving', 'rs', 'topology', 'admin', 'audit', 'chatbot'];
     $featureTabs = array_values(array_intersect($featureCandidates, $navTabs));
 
     $homeDepts = $accessibleDepts ?? collect();
@@ -28,6 +28,8 @@
         'wastage' => 'Food waste',
         'lost_breakage' => $isEn ? 'Lost & broken items' : 'Barang hilang & pecah',
         'receiving' => $isEn ? 'Goods received' : 'Penerimaan barang',
+        'drr' => $isEn ? 'Daily revenue (DRR)' : 'Pendapatan harian (DRR)',
+        'rs' => $isEn ? 'Room statistics (RS)' : 'Statistik kamar (RS)',
         'topology' => $isEn ? 'Infrastructure' : 'Infrastruktur',
         'admin' => $isEn ? 'Accounts & backup' : 'Akun & backup',
         'audit' => $isEn ? 'Activity log' : 'Log aktivitas',
@@ -46,6 +48,8 @@
         'wastage' => 'Wastage',
         'lost_breakage' => 'L&B',
         'receiving' => 'Receiving',
+        'drr' => 'DRR',
+        'rs' => 'Room Stat',
         'topology' => 'Topology',
         'admin' => 'Users',
         'audit' => 'Audit',

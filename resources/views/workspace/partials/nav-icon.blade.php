@@ -18,6 +18,8 @@
         'wastage' => 'trash',
         'lost_breakage' => 'warning-circle',
         'receiving' => 'truck',
+        'drr' => 'chart-line-up',
+        'rs' => 'bed',
         'regional' => 'buildings',
         'whatsapp' => 'chats-circle',
         'online' => 'chart-line-up',

@@ -2,3 +2,6 @@
 if (document.getElementById('workspace-bootstrap')) {
     import('./workspace');
 }
+if (document.querySelector('[data-powerpro-module]')) {
+    import('./powerpro-import');
+}

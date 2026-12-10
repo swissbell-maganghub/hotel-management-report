@@ -41,6 +41,16 @@ class Department extends Model
         return $this->hasMany(DepartmentReport::class);
     }
 
+    public function reportUploadBatches(): HasMany
+    {
+        return $this->hasMany(ReportUploadBatch::class);
+    }
+
+    public function reportUploads(): HasMany
+    {
+        return $this->hasMany(ReportUpload::class);
+    }
+
     public function localizedName(string $locale = 'id'): string
     {
         return $locale === 'en' ? $this->name_en : $this->name;

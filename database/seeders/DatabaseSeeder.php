@@ -14,6 +14,7 @@ class DatabaseSeeder extends Seeder
         if (app()->environment('local', 'testing')) {
             $this->call(DemoDataSeeder::class);
             $this->call(ReceivingSampleSeeder::class); // [RECEIVING-ANALYSIS] setelah user Finance dibuat
+            $this->call(PowerProAccessSeeder::class);
         }
     }
 }

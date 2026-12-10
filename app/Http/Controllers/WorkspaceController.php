@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PowerProReportType; // [POWERPRO-IMPORT]
+use App\Enums\ReportUploadStatus; // [POWERPRO-IMPORT]
 use App\Models\AuditLog;
 use App\Models\ChatbotKnowledge;
 use App\Models\ChatbotTurn;
@@ -17,6 +19,7 @@ use App\Models\ReceivingDocument; // [RECEIVING-ANALYSIS]
 use App\Models\ReceivingItem; // [RECEIVING-ANALYSIS]
 use App\Models\ReportHistory;
 use App\Models\ReportTemplate;
+use App\Models\ReportUpload; // [POWERPRO-IMPORT]
 use App\Models\TopologyComponent;
 use App\Models\User;
 use App\Models\WastageRecord; // [WASTAGE-REPORT]
@@ -415,6 +418,38 @@ class WorkspaceController extends Controller
             : [];
         // [RECEIVING-ANALYSIS] END
 
+        // [POWERPRO-IMPORT] START: Sub-modul departemen Daily Revenue Report (FIN) & Room Statistic Report (FO).
+        $allowedPowerProTypes = $user->allowedPowerProReportTypes();
+        $canDrr = in_array(PowerProReportType::Drr, $allowedPowerProTypes, true);
+        $canRs = in_array(PowerProReportType::Rs, $allowedPowerProTypes, true);
+        $canPowerPro = $canDrr || $canRs;
+        $powerProCapabilities = $canPowerPro
+            ? PowerProImportController::buildCapabilities($user, $locale)
+            : null;
+        $powerProUploadModels = $canPowerPro
+            ? ReportUpload::visibleTo($user)
+                ->with(['department:id,code,name,name_en', 'uploader:id,name', 'reviewer:id,name'])
+                ->latest('report_date')
+                ->latest('id')
+                ->limit(150)
+                ->get()
+            : collect();
+        $powerProUploads = $powerProUploadModels
+            ->map(fn (ReportUpload $u): array => PowerProImportController::serializeUpload($u, $user, $locale))
+            ->values()
+            ->all();
+        $drrWaitingCount = $powerProUploadModels
+            ->filter(fn (ReportUpload $u): bool => $u->report_type === PowerProReportType::Drr
+                && $u->status === ReportUploadStatus::WaitingApproval
+                && $user->can('review', $u))
+            ->count();
+        $rsWaitingCount = $powerProUploadModels
+            ->filter(fn (ReportUpload $u): bool => $u->report_type === PowerProReportType::Rs
+                && $u->status === ReportUploadStatus::WaitingApproval
+                && $user->can('review', $u))
+            ->count();
+        // [POWERPRO-IMPORT] END
+
         // Available tabs based on RBAC
         // GM dan IT Admin mendapat menu yang sama; Audit Trail khusus IT Admin.
         // 'home' = Main Navigation: halaman awal berisi shortcut ke departemen & fitur.
@@ -457,6 +492,14 @@ class WorkspaceController extends Controller
         // [LOST-BREAKAGE] Submenu Lost & Breakage di bawah F&B
         if ($canLostBreakage) {
             $allowedTabs[] = 'lost_breakage';
+        }
+
+        // [POWERPRO-IMPORT] Sub-menu di bawah Finance (DRR) dan Front Office (RS).
+        if ($canDrr) {
+            $allowedTabs[] = 'drr';
+        }
+        if ($canRs) {
+            $allowedTabs[] = 'rs';
         }
 
         $activeTab = $request->query('tab', 'home');
@@ -554,6 +597,15 @@ class WorkspaceController extends Controller
             'lostBreakageReports' => $lostBreakageReportSummaries,
             'lostBreakageRecords' => $lostBreakageRecordsPayload,
             // [LOST-BREAKAGE] END
+            // [POWERPRO-IMPORT] START
+            'canPowerPro' => $canPowerPro,
+            'canDrr' => $canDrr,
+            'canRs' => $canRs,
+            'powerProUploads' => $powerProUploads,
+            'powerProCapabilities' => $powerProCapabilities,
+            'drrWaitingCount' => $drrWaitingCount,
+            'rsWaitingCount' => $rsWaitingCount,
+            // [POWERPRO-IMPORT] END
             // Chatbot knowledge base + usage insights (IT Admin): the loop that makes the assistant better over time.
             'chatbotAdmin' => $user->canManageUsers() ? [
                 'knowledge' => ChatbotKnowledge::orderBy('type')->orderByDesc('priority')->orderBy('title')->get(),

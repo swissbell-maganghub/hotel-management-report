@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PowerProReportType;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -368,6 +369,102 @@ class User extends Authenticatable
     public function canApproveReceiving(): bool
     {
         return $this->canApproveAsGm();
+    }
+
+    // [POWERPRO-IMPORT] Akses modul Daily Revenue Report (DRR -> FIN) & Room Statistic Report (RS -> FO).
+    /**
+     * @return list<PowerProReportType>
+     */
+    public function allowedPowerProReportTypes(): array
+    {
+        if ($this->hasFullAccess()) {
+            return PowerProReportType::cases();
+        }
+
+        $deptIdsByCode = $this->powerProDepartmentIdsByCode();
+
+        return array_values(array_filter(
+            PowerProReportType::cases(),
+            function (PowerProReportType $type) use ($deptIdsByCode): bool {
+                $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
+
+                return $deptId !== null && $this->canViewDepartment($deptId);
+            }
+        ));
+    }
+
+    /**
+     * @return list<PowerProReportType>
+     */
+    public function uploadablePowerProReportTypes(): array
+    {
+        if ($this->hasFullAccess()) {
+            return PowerProReportType::cases();
+        }
+
+        $deptIdsByCode = $this->powerProDepartmentIdsByCode();
+
+        return array_values(array_filter(
+            PowerProReportType::cases(),
+            function (PowerProReportType $type) use ($deptIdsByCode): bool {
+                $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
+
+                return $deptId !== null && $this->canInputDepartment($deptId);
+            }
+        ));
+    }
+
+    /**
+     * @return list<PowerProReportType>
+     */
+    public function reviewablePowerProReportTypes(): array
+    {
+        if ($this->hasFullAccess()) {
+            return PowerProReportType::cases();
+        }
+
+        $deptIdsByCode = $this->powerProDepartmentIdsByCode();
+
+        return array_values(array_filter(
+            PowerProReportType::cases(),
+            function (PowerProReportType $type) use ($deptIdsByCode): bool {
+                $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
+
+                return $deptId !== null && $this->canReviewDepartment($deptId);
+            }
+        ));
+    }
+
+    public function canAccessPowerProImport(): bool
+    {
+        return count($this->allowedPowerProReportTypes()) > 0;
+    }
+
+    public function canUploadPowerPro(PowerProReportType $type): bool
+    {
+        return in_array($type, $this->uploadablePowerProReportTypes(), true);
+    }
+
+    public function canReviewPowerPro(PowerProReportType $type): bool
+    {
+        return in_array($type, $this->reviewablePowerProReportTypes(), true);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function powerProDepartmentIdsByCode(): array
+    {
+        $codes = array_values(array_unique(array_map(
+            fn (PowerProReportType $type): string => $type->departmentCode(),
+            PowerProReportType::cases()
+        )));
+
+        return Department::query()
+            ->whereIn('code', $codes)
+            ->pluck('id', 'code')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
     }
 
     public function roleLabel(string $locale = 'id'): string
