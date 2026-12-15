@@ -88,6 +88,43 @@ class ReportUpload extends Model
             ->orderBy('id');
     }
 
+    public function receivingLines(): HasMany
+    {
+        return $this->hasMany(PowerProReceivingLine::class, 'report_upload_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    /**
+     * Upload lain untuk jenis laporan dan tanggal (harian) atau periode (bulanan) yang sama.
+     */
+    public function scopeSameSlot(
+        Builder $query,
+        PowerProReportType $type,
+        ?string $reportDate,
+        ?string $periodStart = null,
+        ?string $periodEnd = null
+    ): Builder {
+        $query->where('report_type', $type->value);
+
+        if ($reportDate !== null) {
+            return $query->whereDate('report_date', $reportDate);
+        }
+
+        return $query->whereDate('period_start', (string) $periodStart)
+            ->whereDate('period_end', (string) $periodEnd);
+    }
+
+    /** Tanggal atau periode laporan untuk ditampilkan/dicatat. */
+    public function slotLabel(): string
+    {
+        if ($this->report_date !== null) {
+            return $this->report_date->toDateString();
+        }
+
+        return $this->period_start?->toDateString().' – '.$this->period_end?->toDateString();
+    }
+
     public function scopeApproved(Builder $query): Builder
     {
         return $query->where('status', ReportUploadStatus::Approved->value);
@@ -136,16 +173,7 @@ class ReportUpload extends Model
         ?string $periodStart = null,
         ?string $periodEnd = null
     ): int {
-        $query = self::query()->where('report_type', $type->value);
-
-        if ($reportDate !== null) {
-            $query->whereDate('report_date', $reportDate);
-        } elseif ($periodStart !== null && $periodEnd !== null) {
-            $query->whereDate('period_start', $periodStart)
-                ->whereDate('period_end', $periodEnd);
-        }
-
-        return ((int) $query->max('version')) + 1;
+        return ((int) self::sameSlot($type, $reportDate, $periodStart, $periodEnd)->max('version')) + 1;
     }
 
     public function submitForApproval(): void
@@ -165,22 +193,17 @@ class ReportUpload extends Model
     public function approveBy(User $reviewer, ?string $note = null): void
     {
         DB::transaction(function () use ($reviewer, $note): void {
-            $supersedeQuery = self::query()
-                ->where('report_type', $this->report_type->value)
+            self::sameSlot(
+                $this->report_type,
+                $this->report_date?->toDateString(),
+                $this->period_start?->toDateString(),
+                $this->period_end?->toDateString()
+            )
                 ->where('status', ReportUploadStatus::Approved->value)
-                ->whereKeyNot($this->getKey());
-
-            if ($this->report_date !== null) {
-                $supersedeQuery->whereDate('report_date', $this->report_date->toDateString());
-            } elseif ($this->period_start !== null && $this->period_end !== null) {
-                $supersedeQuery
-                    ->whereDate('period_start', $this->period_start->toDateString())
-                    ->whereDate('period_end', $this->period_end->toDateString());
-            }
-
-            $supersedeQuery->update([
-                'status' => ReportUploadStatus::Superseded->value,
-            ]);
+                ->whereKeyNot($this->getKey())
+                ->update([
+                    'status' => ReportUploadStatus::Superseded->value,
+                ]);
 
             $trimmedNote = $note !== null ? trim($note) : null;
 

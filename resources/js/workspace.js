@@ -17,8 +17,6 @@ import {
     Tooltip,
 } from 'chart.js';
 import chart3d, { depthSize } from './chart3d';
-import { initMainNav, playMainNavIntro } from './main-nav';
-import { playExecutiveIntro } from './exec-motion';
 
 // Hanya bagian Chart.js yang dipakai (batang, garis/area, pie/donut) — bukan chart.js/auto yang membawa semuanya.
 Chart.register(BarController, LineController, DoughnutController, PieController, BarElement, LineElement, PointElement, ArcElement, CategoryScale, LinearScale, Filler, Legend, Tooltip, Title, Colors);
@@ -279,6 +277,13 @@ function initWorkspace() {
     const T = I18N[IS_EN ? 'en' : 'id'];
     const CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]')?.content || '';
     const CURRENT_USER = boot.user;
+
+    // Tiap halaman hanya membawa datanya sendiri, jadi pindah menu = memuat halaman tab itu.
+    // `intent`: keadaan yang harus dipulihkan di halaman tujuan (detail laporan, bulan kalender, filter status).
+    const goToTab = (tab, intent = null) => {
+        if (intent) sessionStorage.setItem('sbwm_intent', JSON.stringify(intent));
+        window.location.assign(`${window.location.pathname.replace(/pms-report\/.*$/, '')}?tab=${tab}`);
+    };
     const TEMPLATES_DATA = boot.templates || [];
     let REPORTS_DATA = boot.reports || [];
     let REPORT_HISTORIES = boot.reportHistories || [];
@@ -328,10 +333,7 @@ function initWorkspace() {
     let auditDateFrom = '';
     let auditWorkflowSearch = '';
     let auditWorkflowActionFilter = '';
-    // Tanpa tab Ringkasan (GM/IT Admin), POMEC dibuka di tab utilitas pertama.
-    let pomecType = (document.querySelector('[data-pomec-open="all"]') || !document.querySelector('[data-pomec-open]'))
-        ? 'all'
-        : document.querySelector('[data-pomec-open]').dataset.pomecOpen;
+    let pomecType = 'all'; // 'all' (Dashboard) | utilitas | 'compare' | 'control'
     let pomecReportStatus = 'all';
     let pomecReplace = null; // laporan POMEC yang dikembalikan HOD dan sedang diunggah ulang
     let pomecView = 'day'; // 'day' | 'week' ('month' hanya dipakai sementara oleh tren bulanan di tab Perbandingan)
@@ -638,19 +640,14 @@ function initWorkspace() {
         if (elTotal) elTotal.textContent = total;
         if (elPending) elPending.textContent = pending;
         if (elReturned) elReturned.textContent = returned;
+        const actionCount = REPORTS_DATA.filter(needsMyAction).length;
         if (elBadge) {
-            const actionCount = REPORTS_DATA.filter(needsMyAction).length;
             elBadge.textContent = actionCount;
             elBadge.classList.toggle('hidden', actionCount === 0);
-            const elHeaderBadge = document.getElementById('header-reports-tab-badge');
-            if (elHeaderBadge) {
-                elHeaderBadge.textContent = actionCount;
-                elHeaderBadge.classList.toggle('hidden', actionCount === 0);
-            }
-            document.getElementById('notif-dot')?.classList.toggle('hidden', actionCount === 0);
-            const pill = document.getElementById('notif-count-pill');
-            if (pill) pill.textContent = actionCount;
         }
+        document.getElementById('notif-dot')?.classList.toggle('hidden', actionCount === 0);
+        const pill = document.getElementById('notif-count-pill');
+        if (pill) pill.textContent = actionCount;
 
         const pct = total > 0 ? Math.round((reviewed / total) * 100) : 0;
         const pctEl = document.getElementById('kpi-reviewed-pct');
@@ -702,6 +699,26 @@ function initWorkspace() {
     const sidebarBackdrop = document.getElementById('sidebar-backdrop');
     const sidebarMobileOpen = document.getElementById('sidebar-mobile-open');
     const sidebarMobileClose = document.getElementById('sidebar-mobile-close');
+    // [DATA-HUB] Sub menu PMS Report bisa dilipat; pilihannya diingat, kecuali sedang di salah satu halamannya.
+    const pmsToggle = document.getElementById('pms-subnav-toggle');
+    const pmsSubnav = document.getElementById('pms-subnav');
+    if (pmsToggle && pmsSubnav) {
+        const setPmsOpen = (open) => {
+            pmsSubnav.classList.toggle('is-closed', !open);
+            pmsToggle.setAttribute('aria-expanded', String(open));
+        };
+        let remembered = null;
+        try { remembered = localStorage.getItem('sbwm_pms_menu'); } catch {}
+        setPmsOpen(remembered !== '0' || pmsSubnav.querySelector('[aria-current]') !== null);
+        // Animasi baru aktif setelah keadaan awal terpasang, supaya tidak "menutup sendiri" saat halaman dimuat.
+        requestAnimationFrame(() => requestAnimationFrame(() => pmsSubnav.classList.add('is-ready')));
+        pmsToggle.addEventListener('click', () => {
+            const open = pmsToggle.getAttribute('aria-expanded') !== 'true';
+            setPmsOpen(open);
+            try { localStorage.setItem('sbwm_pms_menu', open ? '1' : '0'); } catch {}
+        });
+    }
+
     const sidebarCollapseBtn = document.getElementById('sidebar-collapse-btn');
     const SIDEBAR_KEY = 'sbwm_sidebar_collapsed';
 
@@ -758,18 +775,6 @@ function initWorkspace() {
         if (notifContainer && !notifContainer.contains(e.target)) {
             notifDropdown?.classList.add('hidden');
         }
-    });
-
-    // Topbar Quick Search -> jumps directly to Reports tab & filters
-    document.getElementById('topbar-quick-search')?.addEventListener('input', (e) => {
-        const val = e.target.value;
-        const reportSearch = document.getElementById('report-search');
-        if (reportSearch) reportSearch.value = val;
-        reportFilterState.search = val;
-        if (val.trim() !== '') {
-            window.switchWorkspaceTab('reports');
-        }
-        renderReportsTable();
     });
 
     // Live WITA Operational Clock (Makassar Asia/Makassar UTC+8)
@@ -860,97 +865,10 @@ function initWorkspace() {
 
     const renderedTabs = new Set();
 
-    window.switchWorkspaceTab = function (tabKey, { toggleSubmenu = false } = {}) {
-        if (tabKey === 'reports' && onlyModuleTab()) tabKey = onlyModuleTab();
-        const currentVisiblePanel = document.querySelector('.workspace-panel:not(.hidden)');
-        const alreadyOnTab = currentVisiblePanel?.id === `tab-panel-${tabKey}`;
-
-        document.querySelectorAll('.workspace-panel').forEach((p) => p.classList.add('hidden'));
-        document.getElementById(`tab-panel-${tabKey}`)?.classList.remove('hidden');
-        if (typeof ensureTabRendered === 'function') ensureTabRendered(tabKey);
-        flushPendingCharts();
-        updateKpiRow();
-
-        // Staf/HOD: modul adalah menu utama sendiri. GM/IT: modul ada di bawah Laporan Departemen, jadi induknya yang menyala.
-        const hasOwnNavBtn = !!document.querySelector(`.workspace-tab-btn[data-tab="${tabKey}"]`);
-        const navKey = !hasOwnNavBtn && ['pomec', 'wastage', 'lost_breakage', 'receiving', 'drr', 'rs'].includes(tabKey) ? 'reports' : tabKey;
-        document.querySelectorAll('.workspace-tab-btn').forEach((btn) => {
-            const active = btn.dataset.tab === navKey;
-            btn.className = 'workspace-tab-btn w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ' +
-                (active ? 'bg-navy text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100/80 hover:text-navy');
-        });
-
-        const headerTabKey = ['pomec', 'wastage', 'lost_breakage', 'receiving', 'drr', 'rs'].includes(tabKey) ? 'reports' : tabKey;
-        document.querySelectorAll('.workspace-header-tab').forEach((btn) => {
-            const active = btn.dataset.headerTab === headerTabKey;
-            btn.classList.toggle('is-active', active);
-            btn.setAttribute('aria-current', active ? 'page' : 'false');
-        });
-
-        const submenuEl = document.getElementById('sidebar-reports-submenu');
-        const chevronEl = document.getElementById('sidebar-reports-chevron');
-        const reportsNavBtn = document.querySelector('.workspace-tab-btn[data-tab="reports"]');
-        if (submenuEl) {
-            const isCurrentlyOpen = !submenuEl.classList.contains('hidden');
-            const openSubmenu = navKey === 'reports'
-                ? ((toggleSubmenu && alreadyOnTab) ? !isCurrentlyOpen : true)
-                : false;
-            submenuEl.classList.toggle('hidden', !openSubmenu);
-            chevronEl?.classList.toggle('rotate-180', openSubmenu);
-            reportsNavBtn?.setAttribute('aria-expanded', openSubmenu ? 'true' : 'false');
-        }
-
-        const titleEl = document.getElementById('topbar-page-title');
-        if (boot.tabLabels?.[tabKey]) {
-            if (titleEl) titleEl.textContent = boot.tabLabels[tabKey];
-            document.title = `${boot.tabLabels[tabKey]} — Swiss-Belhotel Waterfront Makassar`;
-        }
-
-        if (!(alreadyOnTab && toggleSubmenu && tabKey === 'reports' && submenuEl)) {
-            closeMobileSidebar();
-        }
-
-        const url = new URL(window.location);
-        url.searchParams.set('tab', tabKey);
-        if (tabKey === 'reports' && reportFilterState.dept) {
-            url.searchParams.set('dept', reportFilterState.dept);
-        } else {
-            url.searchParams.delete('dept');
-        }
-        window.history.replaceState({}, '', url);
-
-        if (typeof syncReportDepartmentSubmenus === 'function') {
-            syncReportDepartmentSubmenus();
-        }
-
-        if (tabKey === 'home' && !alreadyOnTab) playMainNavIntro();
-        if (tabKey === 'executive' && !alreadyOnTab) playExecutiveIntro();
-
-        // Receiving digambar ulang saat dibuka supaya komposisi ikut Pengaturan grafik terbaru.
-        if (tabKey === 'receiving' && typeof renderReceiving === 'function') renderReceiving();
-
-        if (tabKey === 'dashboard' || tabKey === 'executive' || tabKey === 'reports' || tabKey === 'pomec' || tabKey === 'wastage' || tabKey === 'lost_breakage' || tabKey === 'receiving') {
-            // Executive tidak memutar ulang grafik: kartu masuknya sudah dianimasikan exec-motion.js.
-            const shouldAnimateReveal = tabKey !== 'executive' && !revealedChartTabs.has(tabKey);
-            revealedChartTabs.add(tabKey);
-            window.requestAnimationFrame(() => {
-                ['gm-chart-pomec-trend', 'dash-pomec-trend-chart', 'reports-chart-status', 'reports-chart-trend', 'reports-chart-dept', 'pomec-chart-trend', 'pomec-chart-cost', 'pomec-mini-electricity', 'pomec-mini-water', 'pomec-mini-gas', 'pomec-mini-solar', 'pomec-cmp-chart', 'pomec-cmp-monthly', 'pomec-cmp-daily', 'pomec-share-cost-chart', 'pomec-share-meter-chart', 'pomec-share-detail-chart', 'pomec-share-extra-chart', 'wastage-chart-trend', 'wastage-share-group-chart', 'wastage-share-item-chart', 'wastage-cmp-chart', 'wastage-cmp-monthly', 'wastage-cmp-daily', 'lb-chart-trend', 'lb-share-category-chart', 'lb-share-dept-chart', 'lb-cmp-chart', 'lb-cmp-monthly', 'lb-cmp-daily', 'receiving-chart-trend', 'receiving-chart-supplier', 'receiving-chart-item', 'receiving-chart-allocation', 'receiving-share-chart', ...[...document.querySelectorAll('canvas[data-exec-chart]')].map((c) => c.id)].forEach((id) => {
-                    const c = document.getElementById(id);
-                    // Grafik di tab tersembunyi dilewati: menggambar ulang semuanya membekukan perpindahan tab.
-                    const chart = c?.offsetParent ? Chart.getChart(c) : null;
-                    if (!chart) return;
-                    if (shouldAnimateReveal) {
-                        chart.reset();
-                        chart.resize();
-                        chart.update();
-                    } else {
-                        chart.resize();
-                        // Executive: resize sudah menggambar; update ulang 10 grafik hanya menahan animasi masuk.
-                        if (tabKey !== 'executive') chart.update('none');
-                    }
-                });
-            });
-        }
+    window.switchWorkspaceTab = function (tabKey) {
+        if (!(tabKey in (boot.tabLabels || {}))) return;
+        closeMobileSidebar();
+        if (tabKey !== boot.activeTab) goToTab(tabKey);
     };
 
     // -------------------------------------------------------------------------
@@ -1284,8 +1202,6 @@ function initWorkspace() {
         { key: 'draft', label: 'Draft', color: '#CBD5E1' },
     ];
 
-    const REDUCED_CHART_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    const revealedChartTabs = new Set([boot.activeTab || 'dashboard']);
     const isDarkTheme = () => document.documentElement.classList.contains('dark');
     const chartTextColor = () => (isDarkTheme() ? '#8D96A8' : '#64748B');
     const chartStrongLabelColor = () => (isDarkTheme() ? '#E8ECF4' : '#0F2942');
@@ -1312,9 +1228,8 @@ function initWorkspace() {
         Chart.defaults.font.family = "'Inter', ui-sans-serif, system-ui, sans-serif";
         // Batasi DPR kanvas ke 1.5 agar grafik 3D tetap tajam namun hemat beban GPU/CPU di layar HiDPI.
         Chart.defaults.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
-        // Preserve existing keys on Chart.defaults.animation (type/fn/from/to/delay/loop) so Chart.js keeps color/number interpolators.
-        Chart.defaults.animation.duration = REDUCED_CHART_MOTION ? 0 : 320;
-        Chart.defaults.animation.easing = 'easeOutQuart';
+        // Grafik langsung tergambar, tanpa tumbuh pelan.
+        Chart.defaults.animation = false;
         // Hover & tooltip tanpa animasi berulang agar tidak memicu gambar ulang 3D beruntun saat kursor bergerak.
         Chart.defaults.transitions.active.animation.duration = 0;
         Chart.defaults.transitions.resize.animation.duration = 0;
@@ -1340,24 +1255,6 @@ function initWorkspace() {
         applyChartThemeDefaults();
     }
     configureExecutiveCharts();
-
-    function chartStagger(stepMs = 20, maxMs = 220) {
-        if (REDUCED_CHART_MOTION) return { duration: 0 };
-        return {
-            duration: 540,
-            easing: 'easeOutQuart',
-            delay(ctx) {
-                if (ctx.type !== 'data' || ctx.mode !== 'default') return 0;
-                return Math.min(maxMs, ctx.dataIndex * stepMs + ctx.datasetIndex * 30);
-            },
-        };
-    }
-
-    function doughnutAnimation() {
-        return REDUCED_CHART_MOTION
-            ? { duration: 0 }
-            : { animateRotate: true, animateScale: false, duration: 640, easing: 'easeOutQuart' };
-    }
 
     function makeChartAreaGradient(topColor, bottomColor) {
         return ({ chart }) => {
@@ -1397,11 +1294,6 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: REDUCED_CHART_MOTION
-                        ? { duration: 0 }
-                        : (disc
-                            ? { animateRotate: true, animateScale: true, duration: 680, easing: 'easeOutQuart' }
-                            : { duration: 540, easing: 'easeOutQuart' }),
                     ...(disc ? (donut ? { cutout: '62%' } : { layout: { padding: { top: 4, bottom: 8, left: 8, right: 8 } } }) : {
                         layout: { padding: { top: 8, right: 14 } },
                         scales: {
@@ -1413,8 +1305,13 @@ function initWorkspace() {
                         legend: { display: false },
                         tooltip: { enabled: !empty, callbacks: { label: (item) => ` ${spec.tips[item.dataIndex]}` } },
                     },
-                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length || spec.urls ? 'pointer' : 'default'; },
                     onClick: (e, els) => {
+                        // Grafik Kinerja Hotel: batang → laporan tanggal itu, area kosong → laporan terbaru.
+                        if (spec.urls) {
+                            window.location.assign(els.length ? spec.urls[els[0].index] : spec.href);
+                            return;
+                        }
                         if (!els.length) return;
                         if (spec.report) window.openReportDetail(spec.report);
                         else window.switchWorkspaceTab(spec.tab);
@@ -1480,58 +1377,6 @@ function initWorkspace() {
             }
         }
 
-        const countsByDept = {};
-        REPORTS_DATA.forEach((rpt) => {
-            const code = rpt.department?.code;
-            if (!code) return;
-            countsByDept[code] = (countsByDept[code] || 0) + 1;
-        });
-
-        // Submenu modul (POMEC, Wastage, Lost & Breakage, Receiving) menyala saat halamannya dibuka.
-        // Satu peta saja supaya menambah modul baru tidak perlu menulis ulang dua tempat.
-        const moduleOpen = {
-            pomec: !document.getElementById('tab-panel-pomec')?.classList.contains('hidden'),
-            wastage: !document.getElementById('tab-panel-wastage')?.classList.contains('hidden'),
-            lost_breakage: !document.getElementById('tab-panel-lost_breakage')?.classList.contains('hidden'),
-            receiving: !document.getElementById('tab-panel-receiving')?.classList.contains('hidden'),
-            drr: !document.getElementById('tab-panel-drr')?.classList.contains('hidden'),
-            rs: !document.getElementById('tab-panel-rs')?.classList.contains('hidden'),
-        };
-        const moduleDept = { pomec: 'ENG', wastage: 'FNB', lost_breakage: 'FNB', receiving: 'FIN', drr: 'FIN', rs: 'FO' };
-        document.querySelectorAll('.sidebar-module-btn').forEach((btn) => {
-            const on = moduleOpen[btn.dataset.sidebarModule] === true;
-            [['text-navy', on], ['font-semibold', on], ['bg-navy/5', on], ['text-slate-500', !on], ['font-medium', !on]]
-                .forEach(([cls, v]) => btn.classList.toggle(cls, v));
-        });
-        document.querySelectorAll('.sidebar-dept-btn').forEach((btn) => {
-            const code = btn.dataset.sidebarDept || '';
-            // Di halaman modul, baris departemen pemiliknya ikut menyala.
-            const active = (onReportsTab && code === activeDept)
-                || Object.entries(moduleOpen).some(([tab, open]) => open && moduleDept[tab] === code);
-
-            // Toggle only state classes so the structural layout from Blade is preserved.
-            [
-                ['bg-navy/10', active],
-                ['text-navy', active],
-                ['font-semibold', active],
-                ['text-slate-500', !active],
-                ['font-medium', !active],
-                ['hover:bg-slate-100/80', !active],
-                ['hover:text-navy', !active],
-            ].forEach(([cls, on]) => btn.classList.toggle(cls, on));
-
-            const cEl = btn.querySelector('[data-sidebar-dept-count]');
-            if (cEl) {
-                cEl.textContent = code === '' ? String(REPORTS_DATA.length) : String(countsByDept[code] || 0);
-                cEl.classList.toggle('bg-navy', active);
-                cEl.classList.toggle('text-white', active);
-                cEl.classList.toggle('bg-white', !active);
-                cEl.classList.toggle('border', !active);
-                cEl.classList.toggle('border-slate-200', !active);
-                cEl.classList.toggle('text-slate-600', !active);
-            }
-        });
-
         const deptObj = activeDept ? depts.find((d) => d.code === activeDept) : (depts.length === 1 ? depts[0] : null);
         const multiDept = depts.length > 1;
 
@@ -1596,27 +1441,7 @@ function initWorkspace() {
         }
     }
 
-    // Klik menu induk: buka ringkasan semua departemen; kalau sudah di sana, lipat/buka submenu.
-    window.openReportsMenu = function () {
-        const onReports = !document.getElementById('tab-panel-reports')?.classList.contains('hidden');
-        if (onReports && !reportFilterState.dept && !reportFilterState.list) {
-            window.switchWorkspaceTab('reports', { toggleSubmenu: true });
-            return;
-        }
-        const hasSubmenu = !!document.getElementById('sidebar-reports-submenu');
-        if (!hasSubmenu) {
-            window.switchWorkspaceTab('reports');
-            return;
-        }
-        window.selectReportDepartment('');
-        window.switchWorkspaceTab('reports');
-        window.scrollTo({ top: 0 });
-    };
-
-    // Main Navigation: dial remote (hover, penunjuk, layar) dan animasi masuk, lewat GSAP.
-    initMainNav();
-
-    // Submenu modul departemen (POMEC Control, Wastage Report).
+    // Menu Laporan: pengguna lintas departemen selalu kembali ke ringkasan semua departemen.
     window.openDeptModule = function (tabKey) {
         closeMobileSidebar();
         window.switchWorkspaceTab(tabKey);
@@ -1758,7 +1583,6 @@ function initWorkspace() {
                     maintainAspectRatio: false,
                     cutout: '76%',
                     rotation: -90,
-                    animation: doughnutAnimation(),
                     plugins: { legend: { display: false }, tooltip: { enabled: hasAny } },
                     onHover: (evt, els) => { evt.native.target.style.cursor = (hasAny && els.length) ? 'pointer' : 'default'; },
                     onClick: (evt, els) => {
@@ -1840,7 +1664,6 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(days.length + 2, 200),
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
                         legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } } },
@@ -1913,7 +1736,6 @@ function initWorkspace() {
                     indexAxis: 'y',
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(22, 180),
                     interaction: { mode: 'nearest', intersect: true },
                     plugins: {
                         legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', font: { size: 11, weight: '600' } } },
@@ -2065,27 +1887,6 @@ function initWorkspace() {
         });
     });
 
-    window.jumpToReportsPreset = function ({ status = null, period = null, scrollToHistory = false } = {}) {
-        reportFilterState.list = true;
-        window.switchWorkspaceTab('reports');
-        if (status !== null) {
-            reportFilterState.status = status;
-            applyReportStatusPills();
-        }
-        if (period !== null) {
-            reportFilterState.period = period;
-            const p = document.getElementById('report-period-filter');
-            if (p) p.value = period;
-        }
-        renderReportsTable();
-        renderReportHistories();
-        if (scrollToHistory) {
-            setTimeout(() => {
-                document.getElementById('reports-history-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 60);
-        }
-    };
-
     window.resetReportFilters = function () {
         clearReportFilters();
         // Reset di daftar lengkap tetap di daftar, bukan melompat ke ringkasan.
@@ -2098,14 +1899,12 @@ function initWorkspace() {
         reportFilterState = { search: '', dept: '', template: '', period: '', date: '', status: 'all', list: false };
         historyActionFilter = '';
         const s = document.getElementById('report-search');
-        const ts = document.getElementById('topbar-quick-search');
         const d = document.getElementById('report-dept-filter');
         const tpl = document.getElementById('report-template-filter');
         const p = document.getElementById('report-period-filter');
         const dt = document.getElementById('report-date-filter');
         const ha = document.getElementById('history-action-filter');
         if (s) s.value = '';
-        if (ts) ts.value = '';
         if (d) d.value = '';
         if (tpl) tpl.value = '';
         if (p) p.value = '';
@@ -2395,9 +2194,6 @@ function initWorkspace() {
             window.showToast(data.message, 'success');
             if (data.report) upsertReportInState(data.report);
             window.closeModal('modal-report-editor');
-            window.switchWorkspaceTab('reports');
-            // Dari ringkasan, langsung buka departemen laporan yang baru disimpan.
-            if (isReportsOverview() && data.report?.department?.code) window.selectReportDepartment(data.report.department.code);
         } catch {
             showInlineError('editor-form-error', T.networkError);
         } finally {
@@ -2474,9 +2270,15 @@ function initWorkspace() {
 
     // Laporan berisi banyak tanggal (POMEC, Wastage, Receiving): ringkasan per meter/sumber + filter tab + toggle per tanggal vs tabel penuh.
     // focusDate (YYYY-MM-DD) dari klik grafik/filter tanggal; default hari terakhir. Persetujuan tetap untuk seluruh laporan.
+    // Detail laporan modul butuh data modulnya (dan tombol aksinya bekerja di sana): buka di halaman itu.
+    const moduleTabOfReport = (rpt) => (rpt.pomec_import_id && 'pomec') || (rpt.wastage_report_id && 'wastage')
+        || (rpt.receiving_batch_id && 'receiving') || (rpt.lost_breakage_report_id && 'lost_breakage') || null;
+
     window.openReportDetail = function (reportId, focusDate = null) {
         const rpt = REPORTS_DATA.find((r) => r.id === reportId);
         if (!rpt) return;
+        const moduleTab = moduleTabOfReport(rpt);
+        if (moduleTab && moduleTab !== boot.activeTab && moduleTab in (boot.tabLabels || {})) return goToTab(moduleTab, { report: reportId, focusDate });
 
         document.getElementById('detail-code-badge').textContent = `${rpt.report_code} • ${rpt.template?.code || ''}`;
         document.getElementById('detail-title').textContent = rpt.title;
@@ -3214,7 +3016,7 @@ function initWorkspace() {
         ? new Intl.DateTimeFormat(IS_EN ? 'en-GB' : 'id-ID', { timeZone: 'Asia/Makassar', month: 'long', year: 'numeric' }).format(new Date(`${month}-15T12:00:00+08:00`))
         : '-');
     // Pemilih periode Tahun + Bulan (POMEC, Wastage, Receiving): dropdown bulan maksimal 12 opsi berapa pun tahun datanya.
-    // Dropdown tahun dibuat sekali di depan select bulan; ganti tahun memilih bulan terbaru di tahun itu
+    // Dropdown tahun (dari Blade, atau dibuat di sini) ada di depan select bulan; ganti tahun memilih bulan terbaru di tahun itu
     // lalu memicu 'change' pada select bulan, jadi handler tiap modul tetap satu-satunya sumber state.
     function renderMonthPicker(monthSelect, months, current) {
         let yearSelect = monthSelect.previousElementSibling;
@@ -3222,9 +3024,12 @@ function initWorkspace() {
             yearSelect = document.createElement('select');
             yearSelect.className = monthSelect.className;
             yearSelect.setAttribute('data-year-select', '');
+            monthSelect.before(yearSelect);
+        }
+        if (!yearSelect._wired) {
+            yearSelect._wired = true;
             yearSelect.setAttribute('aria-label', IS_EN ? 'Year' : 'Tahun');
             monthSelect.setAttribute('aria-label', IS_EN ? 'Month' : 'Bulan');
-            monthSelect.before(yearSelect);
             yearSelect.addEventListener('change', () => {
                 monthSelect.innerHTML = `<option value="${yearSelect._months.find((m) => m.startsWith(yearSelect.value))}"></option>`;
                 monthSelect.dispatchEvent(new Event('change'));
@@ -3649,33 +3454,39 @@ function initWorkspace() {
                     : `<p class="inline-flex items-center gap-2 font-semibold text-emerald-700"><span class="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true"></span>${IS_EN ? `Everything is filled up to ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.` : `Semua data sudah terisi sampai ${dayLabel(today < dateOf(days) ? today : dateOf(days))}.`}</p>`);
         }
         grid.querySelectorAll('[data-cal-type]:not([disabled])').forEach((btn) => btn.addEventListener('click', () => {
-            if (btn.dataset.calType === 'wastage') {
-                wstMonth = dashCalMonth;
-                window.switchWorkspaceTab('wastage');
-                renderWastage();
-                window.scrollTo({ top: 0 });
-                return;
-            }
-            pomecType = btn.dataset.calType;
-            pomecMonth = dashCalMonth;
-            window.switchWorkspaceTab('pomec');
-            renderPomec();
-            window.scrollTo({ top: 0 });
+            const type = btn.dataset.calType;
+            goToTab(type === 'wastage' ? 'wastage' : 'pomec', { calendar: { type, month: dashCalMonth } });
         }));
     }
 
-    // Tahap di Alur Laporan: Engineering melapor lewat POMEC, departemen lain lewat daftar laporan.
+    // Tahap di Alur Laporan membuka tab Kontrol modul departemen (hanya bisa diklik bila punya modul).
     window.openStatusList = function (status) {
+        let target = null;
+        if (boot.accessibleDepts?.length === 1 && boot.accessibleDepts[0].code === 'FIN') target = 'receiving';
+        else if (onlyModuleTab() === 'wastage') target = 'wastage';
+        else if (engOnly()) target = 'pomec';
+        if (target && target !== boot.activeTab) return goToTab(target, { statusList: status });
+        if (boot.accessibleDepts?.length === 1 && boot.accessibleDepts[0].code === 'FIN') {
+            rcvStatus = status;
+            rcvTab = 'control';
+            window.switchWorkspaceTab('receiving');
+            renderReceiving();
+            setTimeout(() => document.getElementById('receiving-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+            return;
+        }
         if (onlyModuleTab() === 'wastage') {
             wstStatus = status;
+            wstTab = 'control';
             window.switchWorkspaceTab('wastage');
-            renderWastageReports();
+            renderWastage();
             setTimeout(() => document.getElementById('wastage-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
             return;
         }
-        if (!engOnly()) return window.jumpToReportsPreset({ status });
+        if (!engOnly()) return;
         pomecReportStatus = status;
+        pomecType = 'control';
         window.switchWorkspaceTab('pomec');
+        renderPomec();
         renderPomecImports();
         setTimeout(() => document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
     };
@@ -3805,7 +3616,6 @@ function initWorkspace() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: chartStagger(10, 200),
                 layout: { padding: { top: 6, right: 10 } },
                 plugins: {
                     legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
@@ -3966,7 +3776,6 @@ function initWorkspace() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: chartStagger(10, 200),
                 interaction: { mode: 'index', intersect: false },
                 layout: { padding: { top: 6, right: 10 } },
                 plugins: {
@@ -4000,6 +3809,12 @@ function initWorkspace() {
                 },
             },
         });
+    }
+
+    // Tab Kontrol menampilkan input data dan daftar laporan; tab lain menampilkan filter dan grafik.
+    function showModuleControl(root, isControl) {
+        root.querySelectorAll('[data-module-control]').forEach((el) => el.classList.toggle('hidden', !isControl));
+        root.querySelectorAll('[data-module-data]').forEach((el) => el.classList.toggle('hidden', isControl));
     }
 
     function renderPomec() {
@@ -4060,6 +3875,8 @@ function initWorkspace() {
         document.getElementById('pomec-compare-view').classList.toggle('hidden', !isCompare);
         document.getElementById('pomec-overview').classList.toggle('hidden', !showAll);
         document.getElementById('pomec-detail').classList.toggle('hidden', !POMEC_TYPES[pomecType]);
+        showModuleControl(pomecRoot, pomecType === 'control');
+        if (pomecType === 'control') return;
         if (isCompare) {
             renderPomecCompare(months);
             return;
@@ -4148,7 +3965,6 @@ function initWorkspace() {
         return {
             responsive: true,
             maintainAspectRatio: false,
-            animation: chartStagger(10, 200),
             interaction: { mode: 'index', intersect: false },
             plugins: {
                 legend: {
@@ -4451,7 +4267,6 @@ function initWorkspace() {
                 responsive: true,
                 maintainAspectRatio: false,
                 cutout: type === 'doughnut' ? '60%' : 0,
-                animation: doughnutAnimation(),
                 layout: { padding: 8 },
                 ...(onSeriesPick ? {
                     onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
@@ -4513,7 +4328,6 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(40, 200),
                     layout: { padding: { top: 10, right: 14, bottom: 4 } },
                     ...clickOpts,
                     // Nama dan nilai sudah ada di legenda samping: sumbu disembunyikan supaya ringkas.
@@ -4531,7 +4345,6 @@ function initWorkspace() {
                     responsive: true,
                     maintainAspectRatio: false,
                     cutout: type === 'doughnut' ? '64%' : 0,
-                    animation: doughnutAnimation(),
                     ...clickOpts,
                     plugins: { legend: { display: false }, tooltip },
                 },
@@ -4851,17 +4664,17 @@ function initWorkspace() {
     }));
     // Ringkasan antrean di atas halaman langsung membuka daftar laporan dengan status itu.
     // Kartu "Perlu Tindakan" membuka daftar laporan yang menunggu HOD (GM: yang menunggu persetujuannya).
-    document.getElementById('pomec-kpi-action-card')?.addEventListener('click', () => {
-        pomecReportStatus = CURRENT_USER.role === 'gm' ? 'reviewed' : 'submitted';
+    function openPomecReports(status) {
+        pomecReportStatus = status;
+        pomecType = 'control';
+        renderPomec();
         renderPomecImports();
         document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    }
+    document.getElementById('pomec-kpi-action-card')?.addEventListener('click', () => openPomecReports(CURRENT_USER.role === 'gm' ? 'reviewed' : 'submitted'));
     document.getElementById('pomec-freshness')?.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-pomec-queue]');
-        if (!btn) return;
-        pomecReportStatus = btn.dataset.pomecQueue;
-        renderPomecImports();
-        document.getElementById('pomec-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (btn) openPomecReports(btn.dataset.pomecQueue);
     });
 
     document.getElementById('pomec-imports-tbody')?.addEventListener('click', async (e) => {
@@ -5210,8 +5023,8 @@ function initWorkspace() {
         if (data.import) {
             POMEC_RECORDS = [...(data.import.records || []), ...POMEC_RECORDS];
             POMEC_IMPORTS.unshift(data.import);
-            // Langsung tampilkan data yang baru disimpan.
-            pomecType = data.import.utility_type;
+            // Dari Kontrol tetap di daftar laporan; dari tab lain langsung tampilkan data yang baru disimpan.
+            if (pomecType !== 'control') pomecType = data.import.utility_type;
             pomecMonth = data.import.period_month;
         }
         if (data.report) upsertReportInState(data.report);
@@ -7129,11 +6942,7 @@ function initWorkspace() {
     };
     const wstKg = (v) => `${pomecQty(v)} KG`;
     const wstGram = (kg, covers) => (covers > 0 ? `${pomecQty(Math.round((kg / covers) * 10000) / 10)} g/cover` : '-');
-    // Tanpa tab Ringkasan (GM/IT Admin), Wastage dibuka di kategori pertama.
-    const wstDefaultTab = (document.querySelector('[data-wastage-open="all"]') || !document.querySelector('[data-wastage-open]'))
-        ? 'all'
-        : document.querySelector('[data-wastage-open]').dataset.wastageOpen;
-    let wstTab = wstDefaultTab; // 'all' | kelompok kategori | 'compare'
+    let wstTab = 'all'; // 'all' (Dashboard) | kelompok kategori | 'compare' | 'control'
     let wstYear = '';
     let wstMonth = '';
     let wstMonthInitialized = false;
@@ -7253,11 +7062,14 @@ function initWorkspace() {
         warningBox.classList.toggle('hidden', !warnings.length);
 
         const isCompare = wstTab === 'compare';
+        const isControl = wstTab === 'control';
+        showModuleControl(wastageRoot, isControl);
         document.querySelectorAll('[data-wastage-period]').forEach((el) => el.classList.toggle('hidden', isCompare));
         document.querySelectorAll('[data-wastage-compare]').forEach((el) => el.classList.toggle('hidden', !isCompare));
-        document.getElementById('wastage-main').classList.toggle('hidden', isCompare);
+        document.getElementById('wastage-main').classList.toggle('hidden', isCompare || isControl);
         document.getElementById('wastage-compare-view').classList.toggle('hidden', !isCompare);
-        document.getElementById('wastage-kpis').classList.toggle('hidden', isCompare);
+        document.getElementById('wastage-kpis').classList.toggle('hidden', isCompare || isControl);
+        if (isControl) return;
 
         if (isCompare) {
             renderWastageCompare(months);
@@ -7689,7 +7501,6 @@ function initWorkspace() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: chartStagger(10, 200),
                 layout: { padding: { top: 6, right: 10 } },
                 plugins: {
                     legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
@@ -7798,7 +7609,6 @@ function initWorkspace() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: chartStagger(10, 200),
                 interaction: { mode: 'index', intersect: false },
                 layout: { padding: { top: 6, right: 10 } },
                 plugins: {
@@ -7863,7 +7673,7 @@ function initWorkspace() {
                 wstMonth = pomecMonthOf(rec);
                 wstMonthInitialized = true;
             }
-            if (wstTab === 'compare') wstTab = wstDefaultTab;
+            if (['compare', 'control'].includes(wstTab)) wstTab = 'all';
             renderWastage();
             window.scrollTo({ top: 0 });
             if (action === 'reupload') window.openWastageUpload?.(rpt);
@@ -7980,7 +7790,8 @@ function initWorkspace() {
             const queue = e.target.closest('[data-wastage-queue]');
             if (queue) {
                 wstStatus = queue.dataset.wastageQueue;
-                renderWastageReports();
+                wstTab = 'control';
+                renderWastage();
                 document.getElementById('wastage-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 return;
             }
@@ -8112,8 +7923,9 @@ function initWorkspace() {
     };
 
     // Tanpa tab Ringkasan (GM/IT Admin), Receiving dibuka di tab Dokumen.
-    const rcvDefaultTab = document.querySelector('[data-receiving-tab="overview"]') || !document.querySelector('[data-receiving-tab]') ? 'overview' : 'documents';
-    let rcvTab = rcvDefaultTab;
+    // Impor memuat ulang halaman; kembali ke tab Kontrol tempat impor dilakukan.
+    let rcvTab = sessionStorage.getItem('rcv_reopen_control') ? 'control' : 'overview';
+    sessionStorage.removeItem('rcv_reopen_control');
     let rcvTrend = 'month';
     let rcvMonth = '';
     let rcvStore = '';
@@ -8237,7 +8049,6 @@ function initWorkspace() {
                 indexAxis: horizontal ? 'y' : 'x',
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: chartStagger(10, 200),
                 layout: { padding: { top: 6, right: 12 } },
                 plugins: {
                     legend: { display: false },
@@ -8419,7 +8230,7 @@ function initWorkspace() {
             window.switchWorkspaceTab('receiving');
             const batch = RECEIVING_BATCHES.find((b) => b.id === rpt.receiving_batch_id);
             if (batch) rcvMonth = batch.period_month;
-            rcvTab = rcvDefaultTab;
+            rcvTab = 'overview';
             renderReceiving();
             return;
         }
@@ -8886,6 +8697,7 @@ function initWorkspace() {
         renderReceivingReports();
         if (inputOnly) return;
 
+        showModuleControl(receivingRoot, rcvTab === 'control');
         renderReceivingFilters();
         const docs = rcvDocs();
         renderReceivingKpis(docs);
@@ -9019,6 +8831,7 @@ function initWorkspace() {
             }
             window.showToast(data.message, 'success');
             // ponytail: data Receiving dikirim saat halaman dimuat, jadi muat ulang adalah cara paling sederhana.
+            if (rcvTab === 'control') sessionStorage.setItem('rcv_reopen_control', '1');
             window.setTimeout(() => window.location.reload(), 600);
         } catch {
             rcvImportBanner('error', T.networkError);
@@ -9096,7 +8909,8 @@ function initWorkspace() {
         // Antrean (baris status & kartu) dan filter status menyaring daftar laporan; View membuka detail laporan bersama.
         const openQueue = (status) => {
             rcvStatus = status;
-            renderReceivingReports();
+            rcvTab = 'control';
+            renderReceiving();
             document.getElementById('receiving-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         };
         receivingRoot.addEventListener('click', (e) => {
@@ -9315,14 +9129,14 @@ function initWorkspace() {
     function openDeptModuleAt(code, month, kind = '', value = '') {
         if (code === 'ENG') {
             const firstTab = document.querySelector('[data-pomec-open]')?.dataset.pomecOpen || 'all';
-            const keepTab = pomecType !== 'compare' && document.querySelector(`[data-pomec-open="${pomecType}"]`);
+            const keepTab = !['compare', 'control'].includes(pomecType) && document.querySelector(`[data-pomec-open="${pomecType}"]`);
             pomecType = kind === 'type' ? value : (keepTab ? pomecType : firstTab);
             pomecMeter = '';
             pomecMonth = month;
             window.openDeptModule('pomec');
             renderPomec();
         } else if (code === 'FNB') {
-            wstTab = kind === 'group' ? value : wstDefaultTab;
+            wstTab = kind === 'group' ? value : 'all';
             wstMonth = month;
             window.openDeptModule('wastage');
             renderWastage();
@@ -9330,7 +9144,7 @@ function initWorkspace() {
             rcvMonth = month;
             rcvSupplier = kind === 'supplier' ? value : '';
             // Supplier yang diklik: tab Supplier; lainnya tab bawaan.
-            rcvTab = kind === 'supplier' && document.querySelector('[data-receiving-tab="suppliers"]') ? 'suppliers' : rcvDefaultTab;
+            rcvTab = kind === 'supplier' && document.querySelector('[data-receiving-tab="suppliers"]') ? 'suppliers' : 'overview';
             window.openDeptModule('receiving');
             renderReceiving();
         }
@@ -9408,7 +9222,8 @@ function initWorkspace() {
     };
     const LB_PALETTE = ['#0D9488', '#2563EB', '#D97706', '#7C3AED', '#E11D48', '#059669', '#0891B2', '#4F46E5', '#CA8A04', '#64748B'];
     const lbCompact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
-    let lbCategory = 'all';
+    // Staf input langsung ke Kontrol; yang lain mulai dari Dashboard.
+    let lbCategory = lbRoot?.dataset.inputOnly === '1' ? 'control' : 'all';
     let lbYear = '';
     let lbMonth = '';
     let lbDept = '';
@@ -10407,7 +10222,6 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(10, 200),
                     layout: { padding: { top: 6, right: 10 } },
                     onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
                     onClick: (e, els) => {
@@ -10572,7 +10386,6 @@ function initWorkspace() {
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    animation: chartStagger(10, 200),
                     interaction: { mode: 'index', intersect: false },
                     layout: { padding: { top: 6, right: 10 } },
                     onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
@@ -10646,14 +10459,16 @@ function initWorkspace() {
         }
 
         const isCompare = lbCategory === 'compare';
+        const isControl = lbCategory === 'control';
         document.querySelectorAll('[data-lb-category]').forEach((btn) => {
             btn.setAttribute('aria-pressed', btn.dataset.lbCategory === lbCategory ? 'true' : 'false');
         });
+        showModuleControl(lbRoot, isControl);
 
         document.querySelectorAll('[data-lb-period]').forEach((el) => el.classList.toggle('hidden', isCompare));
         document.querySelectorAll('[data-lb-compare]').forEach((el) => el.classList.toggle('hidden', !isCompare));
-        document.getElementById('lb-kpis')?.classList.toggle('hidden', isCompare);
-        document.getElementById('lb-main')?.classList.toggle('hidden', isCompare);
+        document.getElementById('lb-kpis')?.classList.toggle('hidden', isCompare || isControl);
+        document.getElementById('lb-main')?.classList.toggle('hidden', isCompare || isControl);
         document.getElementById('lb-compare-view')?.classList.toggle('hidden', !isCompare);
 
         const effectiveView = !lbMonth ? 'month' : lbView;
@@ -10693,6 +10508,7 @@ function initWorkspace() {
 
         renderLostBreakageFreshness();
         renderLostBreakageReports();
+        if (isControl) return;
         setLostBreakageExport();
         if (isCompare) {
             renderLostBreakageCompare(months);
@@ -10752,7 +10568,7 @@ function initWorkspace() {
                 lbMonth = rec.reading_date.slice(0, 7);
                 lbMonthInitialized = true;
             }
-            if (lbCategory === 'compare') lbCategory = 'all';
+            if (['compare', 'control'].includes(lbCategory)) lbCategory = 'all';
             renderLostBreakage();
             window.scrollTo({ top: 0 });
             if (action === 'reupload') window.openLostBreakageUpload?.(rpt);
@@ -10912,7 +10728,8 @@ function initWorkspace() {
                 nextStatus = 'in_review';
             }
             lbStatus = nextStatus;
-            renderLostBreakageReports();
+            lbCategory = 'control';
+            renderLostBreakage();
             document.getElementById('lb-reports-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         };
         lbRoot.addEventListener('click', (e) => {
@@ -11307,8 +11124,25 @@ function initWorkspace() {
     }
 
     const initialTab = boot.activeTab || 'home';
+    // Gerak dial (dan pustaka GSAP) hanya dimuat di Main Navigation.
+    if (initialTab === 'home') import('./main-nav').then((m) => m.initMainNav());
     ensureTabRendered(initialTab);
     flushPendingCharts();
+
+    // Keadaan yang dititipkan halaman sebelumnya (lihat goToTab).
+    const intent = JSON.parse(sessionStorage.getItem('sbwm_intent') || 'null');
+    sessionStorage.removeItem('sbwm_intent');
+    if (intent?.report) window.openReportDetail(intent.report, intent.focusDate);
+    else if (intent?.statusList) window.openStatusList(intent.statusList);
+    else if (intent?.calendar?.type === 'wastage') {
+        wstYear = intent.calendar.month.slice(0, 4);
+        wstMonth = intent.calendar.month;
+        renderWastage();
+    } else if (intent?.calendar) {
+        pomecType = intent.calendar.type;
+        pomecMonth = intent.calendar.month;
+        renderPomec();
+    }
 
     // Cetak selalu terang: latar gelap tidak ikut tercetak, teks terangnya jadi tidak terbaca.
     let printingFromDark = false;
@@ -11319,8 +11153,6 @@ function initWorkspace() {
     window.addEventListener('afterprint', () => {
         if (printingFromDark) document.documentElement.classList.add('dark');
     });
-
-    playExecutiveIntro();
 
     window.addEventListener('sbwm-theme-change', () => {
         applyChartThemeDefaults();

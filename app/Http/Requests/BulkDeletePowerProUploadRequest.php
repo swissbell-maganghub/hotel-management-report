@@ -8,7 +8,7 @@ class BulkDeletePowerProUploadRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return (bool) $this->user()?->canAccessPowerProImport();
+        return (bool) $this->user()?->canAccessDataHub();
     }
 
     /**

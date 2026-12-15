@@ -16,7 +16,7 @@ enum ReportUploadStatus: string
             return match ($this) {
                 self::Draft => 'Draft',
                 self::WaitingApproval => 'Waiting Approval',
-                self::Approved => 'Approved',
+                self::Approved => 'Published',
                 self::RevisionNeeded => 'Revision Needed',
                 self::Superseded => 'Superseded',
             };
@@ -24,8 +24,8 @@ enum ReportUploadStatus: string
 
         return match ($this) {
             self::Draft => 'Draft',
-            self::WaitingApproval => 'Menunggu Approval',
-            self::Approved => 'Disetujui',
+            self::WaitingApproval => 'Menunggu Persetujuan',
+            self::Approved => 'Terbit',
             self::RevisionNeeded => 'Perlu Revisi',
             self::Superseded => 'Digantikan Versi Baru',
         };

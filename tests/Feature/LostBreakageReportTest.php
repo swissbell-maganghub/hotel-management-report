@@ -25,7 +25,7 @@ class LostBreakageReportTest extends TestCase
         $this->seed(DatabaseSeeder::class);
     }
 
-    public function test_authorized_users_see_lost_and_breakage_submenu_under_fnb_and_input_controls(): void
+    public function test_authorized_users_see_lost_and_breakage_menu_and_input_controls(): void
     {
         foreach (['it.admin@swissbel.local', 'gm@swissbel.local', 'staff.fnb@swissbel.local'] as $email) {
             $user = User::where('email', $email)->firstOrFail();
@@ -33,14 +33,8 @@ class LostBreakageReportTest extends TestCase
             $res = $this->actingAs($user)->get('/?tab=lost_breakage');
             $res->assertOk();
             $res->assertSee('"activeTab":"lost_breakage"', false);
-            if ($user->hasFullAccess()) {
-                $res->assertSee('data-sidebar-dept="FNB"', false);
-                $res->assertSee('data-sidebar-module="wastage"', false);
-                $res->assertSee('data-sidebar-module="lost_breakage"', false);
-            } else {
-                $res->assertSee('data-tab="wastage"', false);
-                $res->assertSee('data-tab="lost_breakage"', false);
-            }
+            $res->assertSee('data-tab="wastage"', false);
+            $res->assertSee('data-tab="lost_breakage"', false);
             $res->assertSee('Lost &amp; Breakage', false);
             $res->assertSee('id="tab-panel-lost_breakage" class="workspace-panel "', false);
             $res->assertSee('id="lost_breakage-root"', false);
@@ -52,6 +46,7 @@ class LostBreakageReportTest extends TestCase
             $res->assertSee('data-lb-chart="bar"', false);
             $res->assertSee('data-lb-metric="value"', false);
             $res->assertSee('data-lb-category="compare"', false);
+            $res->assertSee('data-lb-category="control"', false);
             $res->assertSee('id="lb-compare-view"', false);
             $res->assertSee('id="lb-cmp-chart"', false);
             $res->assertSee('id="lb-cmp-monthly"', false);
@@ -65,7 +60,6 @@ class LostBreakageReportTest extends TestCase
             $res->assertSee('id="lb-pdf-preview-modal"', false);
             $res->assertDontSee('id="lb-search-input"', false);
             $res->assertDontSee('id="lb-export-pdf-btn"', false);
-            $res->assertSee('id="report-kpi-row" class="grid grid-cols-2 lg:grid-cols-4 gap-4 hidden"', false);
 
             if ($user->canModifyLostBreakage()) {
                 $res->assertSee('id="lb-chart-status-filter"', false);
@@ -82,17 +76,15 @@ class LostBreakageReportTest extends TestCase
         }
     }
 
-    public function test_lost_and_breakage_enforces_rbac_on_routes_and_keeps_fnb_default_route_intact(): void
+    public function test_lost_and_breakage_enforces_rbac_on_routes(): void
     {
-        $admin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
-        $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $staffFo = User::where('email', 'staff.fo@swissbel.local')->firstOrFail();
 
         $foRes = $this->actingAs($staffFo)->get('/?tab=lost_breakage');
         $foRes->assertOk();
         $foRes->assertSee('"activeTab":"dashboard"', false);
-        $foRes->assertDontSee('data-sidebar-module="lost_breakage"', false);
+        $foRes->assertDontSee('data-tab="lost_breakage"', false);
         $this->actingAs($staffFo)->get('/lost-breakage/template')->assertForbidden();
         $this->actingAs($staffFo)->postJson('/lost-breakage/preview', [])->assertForbidden();
         $this->actingAs($staffFo)->postJson('/lost-breakage/commit', ['preview_token' => 'x'])->assertForbidden();
@@ -102,9 +94,6 @@ class LostBreakageReportTest extends TestCase
         $this->actingAs($gm)->postJson('/lost-breakage/daily', [])->assertForbidden();
         $this->actingAs($gm)->postJson('/lost-breakage/preview', [])->assertForbidden();
         $this->actingAs($gm)->postJson('/lost-breakage/commit', ['preview_token' => 'x'])->assertForbidden();
-
-        $this->actingAs($admin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"reports"', false);
-        $this->actingAs($staffFnb)->get('/?tab=reports')->assertOk()->assertSee('"activeTab":"wastage"', false);
     }
 
     public function test_can_download_sixteen_column_lost_and_breakage_excel_template(): void

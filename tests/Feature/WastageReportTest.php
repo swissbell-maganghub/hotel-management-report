@@ -35,12 +35,10 @@ class WastageReportTest extends TestCase
         $res = $this->actingAs($admin)->get('/?tab=wastage');
         $res->assertOk();
         // Struktur sama dengan POMEC: tab per kategori / Perbandingan, tabel harian, pengaturan grafik, Export.
-        // Ringkasan bulanan IT Admin ada di overview departemen F&B, jadi tab Ringkasan tidak ditampilkan di sini.
         $res->assertSee('id="wastage-root"', false);
-        foreach (['Buffet', 'Preparation', 'Plate', 'Breakfast', 'compare'] as $tab) {
+        foreach (['all', 'Buffet', 'Preparation', 'Plate', 'Breakfast', 'compare', 'control'] as $tab) {
             $res->assertSee("data-wastage-open=\"{$tab}\"", false);
         }
-        $res->assertDontSee('data-wastage-open="all"', false);
         $res->assertSee('id="wastage-records-table"', false);
         $res->assertSee('data-wst-chart="bar"', false);
         $res->assertSee('id="wastage-export-excel"', false);

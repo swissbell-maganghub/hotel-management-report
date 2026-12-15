@@ -22,6 +22,9 @@ class DepartmentReport extends Model
     /** Disetujui GM: laporan final. */
     public const STATUS_APPROVED = 'approved';
 
+    /** Relasi yang dikirim ke browser. Akun hanya nama (dan peran di riwayat): email dan IP login tidak ikut. */
+    public const PAGE_RELATIONS = ['department', 'template', 'creator:id,name', 'reviewer:id,name', 'approver:id,name', 'histories.user:id,name,role'];
+
     protected $fillable = [
         'report_code',
         'department_id',

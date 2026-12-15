@@ -13,18 +13,12 @@
 <div id="pomec-root" class="space-y-5" data-types='@json($pomecTypes)' data-can-delete="{{ $canDeletePomec ? '1' : '0' }}" data-input-only="{{ $pomecInputOnly ? '1' : '0' }}">
     {{-- Tiga lapis yang jelas: (1) judul + aksi input, (2) tab navigasi, (3) filter + ekspor di atas isi. --}}
     <div class="{{ $pomecCard }}">
-        {{-- Pola kepala halaman sama dengan halaman departemen lain: breadcrumb (posisi + jalan kembali), judul, keterangan. --}}
+        {{-- Pola kepala halaman sama dengan halaman departemen lain: breadcrumb (posisi), judul, keterangan. --}}
         <div class="p-4 space-y-3.5">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-1 min-w-0 max-w-3xl">
                     <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
-                            <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
-                            <span aria-hidden="true">&rsaquo;</span>
-                            <button type="button" onclick="selectReportDepartment('ENG')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $engName }}</button>
-                        @else
-                            <span>{{ $engName }}</span>
-                        @endif
+                        <span>{{ $engName }}</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">POMEC Control</span>
                     </nav>
@@ -44,7 +38,7 @@
                 </div>
                 {{-- Aksi input data: hanya untuk yang boleh menginput; satu aksi utama (Tambah Data). --}}
                 @if ($canImportPomec)
-                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <div data-module-control class="flex flex-wrap items-center gap-2 shrink-0">
                         <button type="button" id="pomec-upload-toggle" aria-haspopup="dialog" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy text-xs font-semibold whitespace-nowrap transition cursor-pointer">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 20V8m0 0l-4 4m4-4l4 4M4 4h16"/></svg>
                             Import Excel
@@ -56,7 +50,7 @@
                     </div>
                 @endif
             </div>
-            <div id="pomec-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
+            <div id="pomec-freshness" class="min-h-[106px] sm:min-h-[61px] flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
         </div>
 
         @unless ($pomecInputOnly)
@@ -68,13 +62,14 @@
                     'gas' => 'gas',
                     'solar' => 'solar',
                     'compare' => 'executive',
+                    'control' => 'clipboard-text',
                 ];
             @endphp
             {{-- Tab navigasi bergaris bawah: berbeda bentuk dari filter supaya tidak tertukar. --}}
             <nav aria-label="{{ $isEn ? 'POMEC sections' : 'Bagian POMEC' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-                {{-- GM/IT Admin: ringkasan POMEC sudah ada di overview departemen Engineering, jadi tab Ringkasan tidak diulang. --}}
-                @foreach (($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1 ? [] : ['all' => $isEn ? 'Overview' : 'Ringkasan']) + array_map(fn ($type) => $type[$isEn ? 'en' : 'id'], $pomecTypes) + ['compare' => $isEn ? 'Comparison' : 'Perbandingan'] as $key => $label)
-                    <button type="button" data-pomec-open="{{ $key }}" aria-pressed="false" class="pomec-tab inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                {{-- Dashboard dulu, lalu rincian; Kontrol (input data + persetujuan laporan) terpisah di kanan. --}}
+                @foreach (['all' => 'Dashboard'] + array_map(fn ($type) => $type[$isEn ? 'en' : 'id'], $pomecTypes) + ['compare' => $isEn ? 'Comparison' : 'Perbandingan', 'control' => $isEn ? 'Control' : 'Kontrol'] as $key => $label)
+                    <button type="button" data-pomec-open="{{ $key }}" aria-pressed="false" class="pomec-tab {{ $key === 'control' ? 'ml-auto' : '' }} inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                         <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $pomecTabIcons[$key] ?? 'pomec', 'threeD' => true])</span>
                         <span>{{ $label }}</span>
                     </button>
@@ -85,10 +80,11 @@
 
     @unless ($pomecInputOnly)
         {{-- Filter periode di kiri (disembunyikan di tab Perbandingan, yang punya pemilih bulan sendiri), ekspor di kanan. --}}
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <div data-module-data class="flex flex-wrap items-center gap-x-5 gap-y-3">
             <label data-pomec-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
-                <select id="pomec-month-filter" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                <select data-year-select class="{{ $field }} !w-24 font-semibold text-navy"></select>
+                <select id="pomec-month-filter" class="{{ $field }} !w-36 font-semibold text-navy"></select>
             </label>
             <div data-pomec-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <span id="pomec-view-label">{{ $isEn ? 'Chart by' : 'Grafik per' }}</span>
@@ -510,7 +506,7 @@
     @endunless
 
     {{-- Satu unggahan = satu laporan Engineering: Draft → Submitted → Review → Returned / Reviewed. --}}
-    <section class="{{ $pomecCard }} overflow-hidden" aria-labelledby="pomec-reports-title">
+    <section data-module-control class="{{ $pomecCard }} overflow-hidden" aria-labelledby="pomec-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
                 <h3 id="pomec-reports-title" class="text-base font-heading font-bold text-navy">

@@ -4,6 +4,7 @@
 // File contoh dari mesin kasir/POS (docs/Contoh Report Receiving.XLS) memakai BIFF4,
 // yang tidak bisa dibuka PhpSpreadsheet karena bukan file OLE. Pembaca ini hanya
 // mengambil sel LABEL/NUMBER/RK/FORMULA yang dibutuhkan laporan penerimaan.
+
 namespace App\Services;
 
 use RuntimeException;
@@ -127,15 +128,11 @@ class LegacyBiffReader
         $rk = unpack('V', substr($body, 6, 4))[1];
 
         if ($rk & 0x02) {
-            // Bilangan bulat 30-bit bertanda.
-            $int = $rk >> 2;
-            if ($rk & 0x80000000) {
-                $int |= 0xC0000000;
-            }
-            $value = (float) $int;
+            // Bilangan bulat 30-bit bertanda (PHP 64-bit: tanda dikurangi manual).
+            $value = (float) (($rk >> 2) - ($rk & 0x80000000 ? 0x40000000 : 0));
         } else {
-            // Empat byte atas dari double little-endian.
-            $value = unpack('e', pack('V', $rk & 0xFFFFFFFC).pack('V', 0))[1];
+            // Empat byte atas dari double little-endian, jadi ditaruh di belakang.
+            $value = unpack('e', pack('V', 0).pack('V', $rk & 0xFFFFFFFC))[1];
         }
 
         if ($rk & 0x01) {

@@ -18,6 +18,7 @@
 
 <div id="lost_breakage-root" class="space-y-5"
     data-categories='@json($lbCategories)'
+    data-input-only="{{ $lbInputOnly ? '1' : '0' }}"
     data-can-delete="{{ $lbCanDelete ? '1' : '0' }}"
     data-export-excel="{{ route('lost_breakage.export.excel') }}"
     data-export-pdf="{{ route('lost_breakage.export.pdf') }}">
@@ -28,10 +29,6 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-1 min-w-0 max-w-3xl">
                     <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
-                            <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
-                            <span aria-hidden="true">&rsaquo;</span>
-                        @endif
                         <span>{{ $fnbName }}</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Lost &amp; Breakage</span>
@@ -57,7 +54,7 @@
                 </div>
 
                 @if ($lbModify)
-                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <div data-module-control class="flex flex-wrap items-center gap-2 shrink-0">
                         <a href="{{ route('lost_breakage.template') }}" title="{{ $isEn ? 'Download the 16-column Lost & Breakage Excel template' : 'Unduh template Excel 16 kolom Lost & Breakage' }}"
                             class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-slate-500 hover:text-navy hover:bg-slate-100 text-xs font-semibold whitespace-nowrap transition">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -78,14 +75,14 @@
             </div>
 
             {{-- Status pembaruan & antrean laporan (diisi workspace.js) --}}
-            <div id="lb-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
+            <div id="lb-freshness" class="min-h-[29px] flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-500"></div>
         </div>
 
         {{-- Navigasi tab kategori (seragam dengan Wastage & POMEC) --}}
         <nav aria-label="{{ $isEn ? 'Lost & Breakage categories' : 'Kategori Lost & Breakage' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
             <button type="button" data-lb-category="all" aria-pressed="true"
                 class="px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
-                {{ $isEn ? 'Overview' : 'Ringkasan' }}
+                Dashboard
             </button>
             @foreach ($lbCategories as $catKey => $catMeta)
                 <button type="button" data-lb-category="{{ $catKey }}" aria-pressed="false"
@@ -97,20 +94,24 @@
                 class="px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                 {{ $isEn ? 'Comparison' : 'Perbandingan' }}
             </button>
+            <button type="button" data-lb-category="control" aria-pressed="false"
+                class="ml-auto px-3 py-3 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                {{ $isEn ? 'Control' : 'Kontrol' }}
+            </button>
         </nav>
     </div>
 
     {{-- Bar Filter & Pengaturan Grafik 3D (selaras dengan Wastage & POMEC) --}}
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+    <div data-module-data class="flex flex-wrap items-center gap-x-5 gap-y-3">
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Year' : 'Tahun' }}</span>
             <select id="lb-year-filter" aria-label="{{ $isEn ? 'Filter year' : 'Filter tahun' }}"
-                class="{{ $field }} !w-auto font-semibold font-mono-num text-navy"></select>
+                class="{{ $field }} !w-24 font-semibold font-mono-num text-navy"></select>
         </label>
         <label data-lb-period class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
             <select id="lb-month-filter" aria-label="{{ $isEn ? 'Filter month' : 'Filter bulan' }}"
-                class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                class="{{ $field }} !w-36 font-semibold text-navy"></select>
         </label>
         <div data-lb-compare class="hidden flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Compare' : 'Bandingkan' }}</span>
@@ -121,7 +122,7 @@
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Department' : 'Departemen' }}</span>
             <select id="lb-dept-filter" aria-label="{{ $isEn ? 'Filter department' : 'Filter departemen' }}"
-                class="{{ $field }} !w-auto font-semibold text-navy"></select>
+                class="{{ $field }} !w-44 font-semibold text-navy"></select>
         </label>
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Type' : 'Jenis' }}</span>
@@ -195,7 +196,7 @@
     </div>
 
     {{-- Kartu ringkasan berwarna seperti Wastage & POMEC (diisi workspace.js mengikuti tab dan periode) --}}
-    <dl id="lb-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></dl>
+    <dl id="lb-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3">@for ($i = 0; $i < 4; $i++)<div class="h-[97px] rounded-xl border border-slate-200/80 bg-white"></div>@endfor</dl>
 
     <div id="lb-main" class="space-y-4">
         {{-- Bagian Grafik 3D (utama + 2 komposisi donat/kolom 3D tepat di atas Rincian Data) --}}
@@ -344,7 +345,7 @@
     </div>
 
     {{-- Daftar Batch Laporan Lost & Breakage: Draft → Menunggu HOD → Diperiksa → Menunggu GM → Final --}}
-    <section class="{{ $lbCard }} overflow-hidden" aria-labelledby="lb-reports-title">
+    <section data-module-control class="{{ $lbCard }} overflow-hidden" aria-labelledby="lb-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
                 <h3 id="lb-reports-title" class="text-sm font-heading font-bold text-navy">

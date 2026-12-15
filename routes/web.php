@@ -5,9 +5,11 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\DepartmentReportController;
 use App\Http\Controllers\LostBreakageReportController; // [LOST-BREAKAGE]
+use App\Http\Controllers\PmsReportController; // [DATA-HUB]
 use App\Http\Controllers\PomecController;
 use App\Http\Controllers\PowerProImportController; // [POWERPRO-IMPORT]
 use App\Http\Controllers\ReceivingController; // [RECEIVING-ANALYSIS]
+use App\Http\Controllers\ReportDataController; // [DATA-HUB]
 use App\Http\Controllers\TopologyController;
 use App\Http\Controllers\WastageReportController; // [WASTAGE-REPORT]
 use App\Http\Controllers\WorkspaceController;
@@ -65,12 +67,19 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::post('/receiving/{batch}/review', [ReceivingController::class, 'review'])->name('receiving.review');
     Route::post('/receiving/{batch}/approve', [ReceivingController::class, 'approve'])->name('receiving.approve');
 
-    // [POWERPRO-IMPORT] Import & approval Daily Revenue Report (DRR -> Finance) dan Room Statistic Report (RS -> Front Office).
+    // [DATA-HUB] Import terpusat laporan Power Pro; siapa yang mengimpor tiap laporan diatur di Import Access.
+    Route::put('/data-hub/import-access/{reportType}', [PowerProImportController::class, 'updateImportAccess'])->name('data-hub.import-access.update');
+    Route::get('/report-data/metrics', [ReportDataController::class, 'metrics'])->name('report-data.metrics');
+    Route::get('/report-data/explore', [ReportDataController::class, 'explore'])->name('report-data.explore');
+    Route::get('/data-explorer', [ReportDataController::class, 'page'])->name('data-explorer');
+    Route::put('/report-data/executive-figures', [ReportDataController::class, 'updateExecutiveFigures'])->name('report-data.executive-figures');
     Route::get('/powerpro/uploads', [PowerProImportController::class, 'index'])->name('powerpro.uploads.index');
     Route::post('/powerpro/preview', [PowerProImportController::class, 'preview'])->name('powerpro.preview');
     Route::post('/powerpro/commit', [PowerProImportController::class, 'commit'])->name('powerpro.commit');
     Route::post('/powerpro/uploads/bulk-delete', [PowerProImportController::class, 'bulkDestroy'])->name('powerpro.uploads.bulk_destroy');
-    Route::get('/powerpro/uploads/{upload}', [PowerProImportController::class, 'show'])->name('powerpro.uploads.show');
+    Route::get('/pms-report/latest/{reportType}', [PmsReportController::class, 'latest'])->name('pms-report.latest');
+    Route::get('/pms-report/{upload}', [PmsReportController::class, 'show'])->name('pms-report.show');
+    Route::get('/pms-report/{upload}/excel', [PmsReportController::class, 'excel'])->name('pms-report.excel');
     Route::post('/powerpro/uploads/{upload}/submit', [PowerProImportController::class, 'submit'])->name('powerpro.uploads.submit');
     Route::post('/powerpro/uploads/{upload}/approve', [PowerProImportController::class, 'approve'])->name('powerpro.uploads.approve');
     Route::post('/powerpro/uploads/{upload}/request-revision', [PowerProImportController::class, 'requestRevision'])->name('powerpro.uploads.request_revision');

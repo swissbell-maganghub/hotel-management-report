@@ -2,8 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\PowerProReportType; // [POWERPRO-IMPORT]
-use App\Enums\ReportUploadStatus; // [POWERPRO-IMPORT]
+use App\Enums\PowerProReportType;
 use App\Models\AuditLog;
 use App\Models\ChatbotKnowledge;
 use App\Models\ChatbotTurn;
@@ -19,13 +18,15 @@ use App\Models\ReceivingDocument; // [RECEIVING-ANALYSIS]
 use App\Models\ReceivingItem; // [RECEIVING-ANALYSIS]
 use App\Models\ReportHistory;
 use App\Models\ReportTemplate;
-use App\Models\ReportUpload; // [POWERPRO-IMPORT]
+use App\Models\ReportTypeSetting; // [DATA-HUB]
+use App\Models\ReportUpload; // [DATA-HUB]
 use App\Models\TopologyComponent;
 use App\Models\User;
 use App\Models\WastageRecord; // [WASTAGE-REPORT]
 use App\Models\WastageReport; // [WASTAGE-REPORT]
 use App\Services\ChatbotService;
 use App\Services\DatabaseBackupService;
+use App\Services\ReportData\MetricCatalog; // [DATA-HUB]
 use App\Services\SystemDiagnosticsService;
 use App\Services\WastageChartService; // [WASTAGE-REPORT]
 use Illuminate\Http\Request;
@@ -41,6 +42,66 @@ class WorkspaceController extends Controller
         $user = $request->user()->load(['department', 'extraPermissions.department']);
         $locale = session('locale', $user->locale ?: 'id');
 
+        // Modul yang boleh dibuka pengguna ini.
+        $canPomec = $user->canAccessPomec();
+        $canWastage = $user->canAccessWastage();
+        $canLostBreakage = $user->canAccessLostBreakage();
+        $canReceiving = $user->canAccessReceiving();
+        $canDataHub = $user->canAccessDataHub();
+
+        // Available tabs based on RBAC
+        // GM dan IT Admin mendapat menu yang sama; Audit Trail khusus IT Admin.
+        // 'home' = Main Navigation: halaman awal berisi shortcut ke departemen & fitur.
+        // [DATA-HUB] PMS Report paling atas: IT Admin, plus yang diberi hak unggah/persetujuan.
+        $allowedTabs = $canDataHub ? ['home', 'data_hub', 'dashboard'] : ['home', 'dashboard'];
+        if ($user->canViewExecutiveDashboard()) {
+            $allowedTabs[] = 'executive';
+            // Modul eksekutif baru: Regional Report, WhatsApp Revenue, dan Online Revenue Sync.
+            // Halamannya masih kerangka (placeholder), jadi hanya GM & IT Admin yang melihat menunya.
+            $allowedTabs[] = 'regional';
+            $allowedTabs[] = 'whatsapp';
+            $allowedTabs[] = 'online';
+        }
+        if ($canPomec) {
+            $allowedTabs[] = 'pomec';
+        }
+        if ($user->canViewTopology()) {
+            $allowedTabs[] = 'topology';
+        }
+        if ($user->canManageUsers()) {
+            $allowedTabs[] = 'admin';
+        }
+        if ($user->canViewAuditTrail()) {
+            $allowedTabs[] = 'audit';
+        }
+        if ($user->canManageUsers()) {
+            $allowedTabs[] = 'chatbot';
+        }
+
+        // [WASTAGE-REPORT] Menu Wastage Report dibawah Chatbot AI
+        if ($canWastage) {
+            $allowedTabs[] = 'wastage';
+        }
+
+        // [RECEIVING-ANALYSIS] Modul Finance: hanya muncul untuk Finance, GM, dan IT Admin.
+        if ($canReceiving) {
+            $allowedTabs[] = 'receiving';
+        }
+
+        // [LOST-BREAKAGE] Submenu Lost & Breakage di bawah F&B
+        if ($canLostBreakage) {
+            $allowedTabs[] = 'lost_breakage';
+        }
+
+        $viewedUpload = $request->route('upload');
+        // /pms-report/{upload} tampil di dalam halaman PMS Report (lihat PmsReportController::show).
+        $activeTab = $viewedUpload instanceof ReportUpload ? 'data_hub' : $request->query('tab', 'home');
+        if (! in_array($activeTab, $allowedTabs, true)) {
+            $activeTab = 'dashboard';
+        }
+        // Tiap halaman hanya mengambil data yang ditampilkannya; pindah menu memuat halaman baru.
+        $needs = fn (string ...$tabs): bool => in_array($activeTab, $tabs, true);
+
         $departments = Department::where('is_active', true)->orderBy('id')->get();
         $accessibleDeptIds = $user->accessibleDepartmentIds();
         $inputtableDeptIds = $user->inputtableDepartmentIds();
@@ -51,7 +112,7 @@ class WorkspaceController extends Controller
             ->orderBy('department_id')
             ->get();
 
-        $reportsQuery = DepartmentReport::with(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user'])
+        $reportsQuery = DepartmentReport::with(DepartmentReport::PAGE_RELATIONS)
             ->latest('period_date')
             ->latest('id');
 
@@ -72,12 +133,12 @@ class WorkspaceController extends Controller
         $awaitingGmCount = $reports->where('status', DepartmentReport::STATUS_REVIEWED)->count();
 
         // POMEC Data (scoped)
-        $canPomec = $user->canAccessPomec();
         // Alur POMEC: staf menginput, HOD menyetujui. GM melihat data yang sama dengan IT Admin (semua status),
         // hanya tanpa kontrol input/hapus.
         $pomecReadOnly = $canPomec && ! $user->canModifyPomec();
         $pomecInputOnly = $user->canModifyPomec() && ! $user->canDeletePomec();
-        $pomecImports = $canPomec
+        $needsPomec = $canPomec && $needs('pomec', 'dashboard', 'executive');
+        $pomecImports = $needsPomec
             // Hanya nama pengunggah: data akun lain (email, IP login) tidak boleh ikut ke halaman.
             ? PomecImport::with('uploader:id,name')
                 ->latest('committed_at')->get()
@@ -85,7 +146,7 @@ class WorkspaceController extends Controller
         // Bulan harus utuh karena total per bulan dihitung di browser.
         // ponytail: 13 bulan terakhir (~3.000 baris); ringkas di server kalau datanya membengkak.
         $pomecQuery = fn () => PomecRecord::query();
-        $latestPomecDate = $canPomec ? $pomecQuery()->max('reading_date') : null;
+        $latestPomecDate = $needsPomec ? $pomecQuery()->max('reading_date') : null;
         $pomecRecords = $latestPomecDate
             ? $pomecQuery()->where('reading_date', '>=', Carbon::parse($latestPomecDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString())
                 ->latest('reading_date')
@@ -94,60 +155,37 @@ class WorkspaceController extends Controller
             : collect();
 
         // [WASTAGE-REPORT] START: Ambil data Wastage Reports & filter periode bulan Masehi asli
-        $canWastage = $user->canAccessWastage();
         $canModifyWastage = $user->canModifyWastage();
         $canReviewWastage = $user->canReviewWastage();
         // Sama seperti POMEC: GM (read-only) melihat semua status tanpa kontrol input; staf input tanpa hak hapus melihat halaman input saja.
         $wastageReadOnly = $canWastage && ! $canModifyWastage;
         $wastageInputOnly = $canModifyWastage && ! $user->canDeleteWastage();
-        $wastageReports = $canWastage
+        $wastageReports = $canWastage && $needs('wastage', 'dashboard', 'executive')
             ? WastageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,wastage_report_id', 'records'])
                 ->latest('period_month')->latest('id')->get()
             : collect();
         $wastageReportSummaries = $wastageReports->map(fn (WastageReport $rep): array => $rep->toSummaryArray())->values()->all();
         // Baris harian untuk grafik dan tabel di browser (seperti pomecRecords); kecil, ~1 baris per hari.
-        $wastageRecordsPayload = $wastageReports->flatMap(fn (WastageReport $rep) => $rep->records->map(fn (WastageRecord $rec) => [
-            'id' => $rec->id,
-            'wastage_report_id' => $rep->id,
-            'record_code' => $rec->record_code,
-            'reading_date' => $rec->record_date?->format('Y-m-d'),
-            ...collect(WastageRecord::WASTE_FIELDS)->keys()->mapWithKeys(fn ($k) => [$k => (float) $rec->{$k}])->all(),
-            'total_kg' => (float) $rec->total_kg,
-            'covers' => (int) $rec->covers,
-            'kg_per_cover' => (float) $rec->kg_per_cover,
-            'ytd_kg' => (float) $rec->ytd_kg,
-            'ytd_cover' => (int) $rec->ytd_cover,
-            'notes' => $rec->notes,
-        ]))->sortBy('reading_date')->values()->all();
+        // Nilai mentah database: cast per baris (tanggal, desimal) memakan ratusan milidetik.
+        $wastageRecordsPayload = $wastageReports->flatMap(fn (WastageReport $rep) => $rep->records->map(function (WastageRecord $rec) use ($rep): array {
+            $row = $rec->getAttributes();
 
-        $allWastageDailyRecords = $wastageReports
-            ->flatMap(function (WastageReport $rep) {
-                return $rep->records->map(function (WastageRecord $rec) use ($rep) {
-                    $rec->setRelation('report', $rep);
+            return [
+                'id' => $row['id'],
+                'wastage_report_id' => $rep->id,
+                'record_code' => $row['record_code'],
+                'reading_date' => isset($row['record_date']) ? substr((string) $row['record_date'], 0, 10) : null,
+                ...collect(WastageRecord::WASTE_FIELDS)->keys()->mapWithKeys(fn ($k) => [$k => (float) ($row[$k] ?? 0)])->all(),
+                'total_kg' => (float) ($row['total_kg'] ?? 0),
+                'covers' => (int) ($row['covers'] ?? 0),
+                'kg_per_cover' => (float) ($row['kg_per_cover'] ?? 0),
+                'ytd_kg' => (float) ($row['ytd_kg'] ?? 0),
+                'ytd_cover' => (int) ($row['ytd_cover'] ?? 0),
+                'notes' => $row['notes'] ?? null,
+            ];
+        }))->sortBy('reading_date')->values()->all();
 
-                    return $rec;
-                });
-            })
-            ->sortBy(fn (WastageRecord $rec) => [$rec->record_date?->format('Y-m-d') ?? '', $rec->id])
-            ->values();
-
-        // Hitung daftar periode bulan Masehi (YYYY-MM) dari tanggal record asli + fallback period_month
-        $periodCounts = [];
-        foreach ($allWastageDailyRecords as $rec) {
-            if ($rec->record_date) {
-                $pKey = $rec->record_date->format('Y-m');
-                $periodCounts[$pKey] = ($periodCounts[$pKey] ?? 0) + 1;
-            }
-        }
-        foreach ($wastageReports as $rep) {
-            if (! array_key_exists($rep->period_month, $periodCounts) && preg_match('/^\d{4}-\d{2}$/', (string) $rep->period_month)) {
-                $periodCounts[$rep->period_month] = 0;
-            }
-        }
-        krsort($periodCounts);
-        $wastagePeriodsWithData = collect($periodCounts);
-
-        // Tentukan pencarian tanggal spesifik, periode bulan Masehi terpilih & laporan aktif
+        // Tanggal atau bulan yang diminta; grafik mengikuti pilihan ini.
         $requestedSearchDate = trim((string) $request->query('search_date', ''));
         $wastageSearchDate = null;
         if (preg_match('/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/', $requestedSearchDate)) {
@@ -177,83 +215,23 @@ class WorkspaceController extends Controller
         }
         $selectedWastageId = $request->query('report_id');
 
-        $findReportForPeriod = function (string $period) use ($wastageReports): ?WastageReport {
-            return $wastageReports->first(function (WastageReport $r) use ($period): bool {
-                return $r->records->contains(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $period)
-                    || $r->period_month === $period;
-            });
-        };
-
         if ($wastageSearchDate !== null) {
             $wastageSelectedPeriod = substr($wastageSearchDate, 0, 7);
-            $matchedSearchRecord = $allWastageDailyRecords
-                ->first(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d') === $wastageSearchDate);
-            $activeWastageReport = $matchedSearchRecord?->report;
         } elseif ($hasValidPeriod) {
             $wastageSelectedPeriod = $requestedPeriod;
-            $candidate = $selectedWastageId ? $wastageReports->firstWhere('id', (int) $selectedWastageId) : null;
-            $candidateMatchesPeriod = $candidate && (
-                $candidate->records->contains(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $wastageSelectedPeriod)
-                || $candidate->period_month === $wastageSelectedPeriod
-            );
-            $activeWastageReport = $candidateMatchesPeriod ? $candidate : $findReportForPeriod($wastageSelectedPeriod);
         } elseif ($wastageChartMonth !== null) {
             $wastageSelectedPeriod = $wastageChartMonth;
-            $activeWastageReport = $findReportForPeriod($wastageSelectedPeriod);
         } elseif ($selectedWastageId && ($foundReport = $wastageReports->firstWhere('id', (int) $selectedWastageId))) {
-            $activeWastageReport = $foundReport;
-            $wastageSelectedPeriod = $foundReport->records->first()?->record_date?->format('Y-m')
-                ?? $foundReport->period_month
-                ?? date('Y-m');
+            $firstDate = (string) $foundReport->records->first()?->getRawOriginal('record_date');
+            $wastageSelectedPeriod = $firstDate !== '' ? substr($firstDate, 0, 7) : ($foundReport->period_month ?? date('Y-m'));
         } else {
-            $wastageSelectedPeriod = $wastagePeriodsWithData->keys()->first() ?? date('Y-m');
-            $activeWastageReport = $findReportForPeriod($wastageSelectedPeriod) ?? $wastageReports->first();
+            // Bulan terbaru yang punya data.
+            $wastageSelectedPeriod = collect($wastageRecordsPayload)
+                ->map(fn (array $row): string => substr((string) $row['reading_date'], 0, 7))
+                ->concat($wastageReports->pluck('period_month'))
+                ->filter(fn ($period): bool => (bool) preg_match('/^\d{4}-\d{2}$/', (string) $period))
+                ->max() ?? date('Y-m');
         }
-
-        $wastageSelectedYear = substr($wastageSelectedPeriod, 0, 4);
-
-        // Saring baris tabel agar selalu konsisten dengan filter tanggal/rentang/bulan di grafik
-        if ($wastageSearchDate !== null) {
-            $wastageDailyRecords = $allWastageDailyRecords
-                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d') === $wastageSearchDate)
-                ->values();
-        } elseif ($wastageRange === 'all') {
-            $wastageDailyRecords = $allWastageDailyRecords
-                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y') === $wastageSelectedYear)
-                ->values();
-        } else {
-            $monthRecords = $allWastageDailyRecords
-                ->filter(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m') === $wastageSelectedPeriod)
-                ->values();
-            if ($wastageRange === 'last7' || $wastageRange === 'last30') {
-                $limitDays = $wastageRange === 'last7' ? 7 : 30;
-                $allowedDates = $monthRecords
-                    ->map(fn (WastageRecord $rec) => $rec->record_date?->format('Y-m-d'))
-                    ->filter()
-                    ->unique()
-                    ->values()
-                    ->slice(-$limitDays)
-                    ->flip();
-                $wastageDailyRecords = $monthRecords
-                    ->filter(fn (WastageRecord $rec) => $allowedDates->has($rec->record_date?->format('Y-m-d')))
-                    ->values();
-            } else {
-                $wastageDailyRecords = $monthRecords;
-            }
-        }
-
-        $wastageAvailableYears = $wastagePeriodsWithData->keys()
-            ->map(fn (string $p) => (int) substr($p, 0, 4))
-            ->push((int) $wastageSelectedYear)
-            ->push((int) date('Y'))
-            ->unique()
-            ->sortDesc()
-            ->values();
-
-        // Data KPI Keseluruhan Wastage atau sesuai filter
-        $totalAllWastageKg = (float) $wastageReports->sum('total_wastage_kg');
-        $totalAllWastageCover = (int) $wastageReports->sum('total_cover');
-        $overallKgPerCover = $totalAllWastageCover > 0 ? round($totalAllWastageKg / $totalAllWastageCover, 4) : 0;
 
         // Data Grafik Wastage (harian dengan penanda weekend/event, bulanan + MoM, dan tahunan + YTD)
         $wastageCharts = $canWastage
@@ -269,14 +247,13 @@ class WorkspaceController extends Controller
         // [WASTAGE-REPORT] END
 
         // [LOST-BREAKAGE] START: Data batch & catatan Lost & Breakage F&B (GM/Read-only hanya lihat yang Final)
-        $canLostBreakage = $user->canAccessLostBreakage();
         $canModifyLostBreakage = $user->canModifyLostBreakage();
         $canReviewLostBreakage = $user->canReviewLostBreakage();
         $lostBreakageReadOnly = $canLostBreakage && ! $canModifyLostBreakage;
         $lostBreakageInputOnly = $canModifyLostBreakage && ! $user->canDeleteLostBreakage();
         $canDeleteLostBreakage = $user->canDeleteLostBreakage();
 
-        $lostBreakageReports = $canLostBreakage
+        $lostBreakageReports = $canLostBreakage && $needs('lost_breakage')
             ? LostBreakageReport::with(['importer:id,name', 'reviewer:id,name', 'approver:id,name', 'departmentReport:id,lost_breakage_report_id,report_code', 'records'])
                 ->when($lostBreakageReadOnly, fn ($q) => $q->where('status', DepartmentReport::STATUS_APPROVED))
                 ->latest('period_month')
@@ -324,15 +301,15 @@ class WorkspaceController extends Controller
         // [LOST-BREAKAGE] END
 
         // Topology (IT Admin full control & GM Read-Only)
-        $topologyComponents = $user->canViewTopology()
+        $topologyComponents = $user->canViewTopology() && $needs('topology', 'dashboard')
             ? TopologyComponent::orderBy('sort_order')->get()
             : collect();
 
-        $departmentMatrix = $user->canAccessAllDepartments()
+        $departmentMatrix = $user->canAccessAllDepartments() && $needs('executive')
             ? $this->buildDepartmentMatrix($departments, $reports)
             : collect();
 
-        $hotelPulse = $user->canAccessAllDepartments()
+        $hotelPulse = $user->canAccessAllDepartments() && $needs('executive')
             ? $this->buildHotelPulse($reports)
             : [];
 
@@ -342,7 +319,7 @@ class WorkspaceController extends Controller
 
         // Admin User, Template & Audit Data (IT Admin only)
         $managedUsers = collect();
-        if ($user->canManageUsers()) {
+        if ($user->canManageUsers() && $needs('admin', 'dashboard', 'chatbot')) {
             $sessionCounts = [];
             try {
                 $sessionCounts = DB::table('sessions')
@@ -359,43 +336,44 @@ class WorkspaceController extends Controller
                 $u->setAttribute('active_sessions_count', (int) ($sessionCounts[$u->id] ?? 0));
             });
         }
-        $allTemplates = $user->canManageUsers()
+        $allTemplates = $user->canManageUsers() && $needs('admin', 'dashboard')
             ? ReportTemplate::with('department')->orderBy('department_id')->get()
             : collect();
-        $auditLogs = $user->canViewAuditTrail()
+        $auditLogs = $user->canViewAuditTrail() && $needs('audit', 'dashboard')
             ? AuditLog::with('user')->latest('created_at')->limit(250)->get()
             : collect();
-        $reportHistories = $reports->isNotEmpty()
-            ? ReportHistory::with(['report.department', 'user'])
+        $reportHistories = $needs('audit') && $reports->isNotEmpty()
+            // Riwayat hanya butuh identitas laporannya, bukan seluruh isinya (rows_data).
+            ? ReportHistory::with(['report:id,report_code,title,department_id,period_type,period_date,status', 'report.department', 'user:id,name,role'])
                 ->whereIn('department_report_id', $reports->pluck('id'))
                 ->latest('created_at')
                 ->latest('id')
                 ->limit(50)
                 ->get()
             : collect();
-        $databaseStats = $user->canManageUsers()
+        $databaseStats = $user->canManageUsers() && $needs('admin', 'dashboard')
             ? $backupService->inspectDatabase()
             : null;
-        $backupFiles = $user->canManageUsers()
+        $backupFiles = $user->canManageUsers() && $needs('admin', 'dashboard')
             ? $backupService->listBackups()
             : [];
-        $systemDiagnostics = $user->canEditTopology()
+        $systemDiagnostics = $user->canEditTopology() && $needs('topology', 'chatbot')
             ? $diagnosticsService->collect($locale === 'en')
             : null;
 
         // [RECEIVING-ANALYSIS] START: Finance saja (plus GM read-only & IT Admin).
         // Hanya 13 bulan terakhir yang dikirim ke browser; tren jangka panjang diagregasi di service.
-        $canReceiving = $user->canAccessReceiving();
         $canModifyReceiving = $user->canModifyReceiving();
         $canReviewReceiving = $user->canReviewReceiving();
         $canApproveReceiving = $user->canApproveReceiving();
         $receivingReadOnly = $canReceiving && ! $canModifyReceiving;
         $receivingInputOnly = $canModifyReceiving && ! $canReviewReceiving;
-        $latestReceivingDate = $canReceiving ? ReceivingDocument::max('doc_date') : null;
+        $needsReceiving = $canReceiving && $needs('receiving', 'executive');
+        $latestReceivingDate = $needsReceiving ? ReceivingDocument::max('doc_date') : null;
         $receivingCutoff = $latestReceivingDate
             ? Carbon::parse($latestReceivingDate)->subMonthsNoOverflow(12)->startOfMonth()->toDateString()
             : null;
-        $receivingBatches = $canReceiving
+        $receivingBatches = $needsReceiving
             ? ReceivingBatch::with(['reviewer:id,name', 'approver:id,name'])
                 ->when($receivingCutoff, fn ($q) => $q->where('period_month', '>=', substr($receivingCutoff, 0, 7)))
                 ->latest('period_month')->latest('id')->get()
@@ -403,7 +381,7 @@ class WorkspaceController extends Controller
         $receivingBatchSummaries = $receivingBatches
             ->map(fn (ReceivingBatch $batch): array => $batch->toSummaryArray())
             ->values()->all();
-        $receivingDocumentsPayload = $canReceiving
+        $receivingDocumentsPayload = $needsReceiving
             ? ReceivingDocument::with(['items', 'allocations'])
                 ->whereIn('receiving_batch_id', $receivingBatches->pluck('id'))
                 ->when($receivingCutoff, fn ($q) => $q->where('doc_date', '>=', $receivingCutoff))
@@ -418,93 +396,53 @@ class WorkspaceController extends Controller
             : [];
         // [RECEIVING-ANALYSIS] END
 
-        // [POWERPRO-IMPORT] START: Sub-modul departemen Daily Revenue Report (FIN) & Room Statistic Report (FO).
-        $allowedPowerProTypes = $user->allowedPowerProReportTypes();
-        $canDrr = in_array(PowerProReportType::Drr, $allowedPowerProTypes, true);
-        $canRs = in_array(PowerProReportType::Rs, $allowedPowerProTypes, true);
-        $canPowerPro = $canDrr || $canRs;
-        $powerProCapabilities = $canPowerPro
+        // [DATA-HUB] START: import terpusat laporan Power Pro + lapisan baca untuk Executive Dashboard.
+        $powerProCapabilities = $canDataHub
             ? PowerProImportController::buildCapabilities($user, $locale)
             : null;
-        $powerProUploadModels = $canPowerPro
-            ? ReportUpload::visibleTo($user)
-                ->with(['department:id,code,name,name_en', 'uploader:id,name', 'reviewer:id,name'])
-                ->latest('report_date')
-                ->latest('id')
-                ->limit(150)
-                ->get()
+        $dataHubWaiting = $canDataHub
+            ? ReportUpload::visibleTo($user)->waitingApproval()->get()->filter(fn (ReportUpload $u): bool => $user->can('review', $u))
             : collect();
-        $powerProUploads = $powerProUploadModels
-            ->map(fn (ReportUpload $u): array => PowerProImportController::serializeUpload($u, $user, $locale))
-            ->values()
-            ->all();
-        $drrWaitingCount = $powerProUploadModels
-            ->filter(fn (ReportUpload $u): bool => $u->report_type === PowerProReportType::Drr
-                && $u->status === ReportUploadStatus::WaitingApproval
-                && $user->can('review', $u))
-            ->count();
-        $rsWaitingCount = $powerProUploadModels
-            ->filter(fn (ReportUpload $u): bool => $u->report_type === PowerProReportType::Rs
-                && $u->status === ReportUploadStatus::WaitingApproval
-                && $user->can('review', $u))
-            ->count();
-        // [POWERPRO-IMPORT] END
+        $dataHubWaitingCount = $dataHubWaiting->count();
+        $dataHubWaitingByType = $dataHubWaiting->countBy(fn (ReportUpload $u): string => $u->report_type->value)->all();
+        // PMS Report: tanpa jenis laporan = dashboard semua laporan; dengan jenis = halaman khusus laporan itu.
+        $pmsType = $viewedUpload instanceof ReportUpload
+            ? $viewedUpload->report_type
+            : PowerProReportType::tryFrom((string) $request->query('report', ''));
+        $metricCatalog = app(MetricCatalog::class);
+        $requestedMonth = (string) $request->query('month', '');
+        // Bulan yang dipilih di PMS Report juga menentukan angka yang ditampilkan; tanpa pilihan berarti data terbaru.
+        $pickedMonth = preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requestedMonth) ? $requestedMonth : '';
+        if ($requestedMonth === '' && $viewedUpload instanceof ReportUpload) {
+            // Kalender mengikuti bulan laporan yang sedang dibuka.
+            $requestedMonth = ($viewedUpload->report_date ?? $viewedUpload->period_end)->format('Y-m');
+        }
+        $dataCompleteness = $canDataHub && $needs('data_hub')
+            ? $metricCatalog->completeness($user, preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $requestedMonth) ? $requestedMonth : null, $locale)
+            : null;
+        $dataLibrary = $dataCompleteness ? $metricCatalog->library($user, $dataCompleteness, $locale) : [];
+        $importAccess = $user->canManageImportAccess() && $needs('data_hub')
+            ? array_values(array_map(
+                fn (ReportTypeSetting $setting): array => PowerProImportController::serializeImportAccess($setting, $locale),
+                ReportTypeSetting::allByType()
+            ))
+            : [];
+        $executiveFigures = $user->canViewExecutiveDashboard() && $needs('executive')
+            ? $metricCatalog->executiveFigures(ReportTypeSetting::executiveMetricIds(), $locale)
+            : [];
+        // [DATA-HUB] END
 
-        // Available tabs based on RBAC
-        // GM dan IT Admin mendapat menu yang sama; Audit Trail khusus IT Admin.
-        // 'home' = Main Navigation: halaman awal berisi shortcut ke departemen & fitur.
-        $allowedTabs = ['home', 'dashboard'];
-        if ($user->canViewExecutiveDashboard()) {
-            $allowedTabs[] = 'executive';
-            // Modul eksekutif baru: Regional Report, WhatsApp Revenue, dan Online Revenue Sync.
-            // Halamannya masih kerangka (placeholder), jadi hanya GM & IT Admin yang melihat menunya.
-            $allowedTabs[] = 'regional';
-            $allowedTabs[] = 'whatsapp';
-            $allowedTabs[] = 'online';
-        }
-        $allowedTabs[] = 'reports';
-        if ($canPomec) {
-            $allowedTabs[] = 'pomec';
-        }
-        if ($user->canViewTopology()) {
-            $allowedTabs[] = 'topology';
-        }
-        if ($user->canManageUsers()) {
-            $allowedTabs[] = 'admin';
-        }
-        if ($user->canViewAuditTrail()) {
-            $allowedTabs[] = 'audit';
-        }
-        if ($user->canManageUsers()) {
-            $allowedTabs[] = 'chatbot';
-        }
-
-        // [WASTAGE-REPORT] Menu Wastage Report dibawah Chatbot AI
-        if ($canWastage) {
-            $allowedTabs[] = 'wastage';
-        }
-
-        // [RECEIVING-ANALYSIS] Modul Finance: hanya muncul untuk Finance, GM, dan IT Admin.
-        if ($canReceiving) {
-            $allowedTabs[] = 'receiving';
-        }
-
-        // [LOST-BREAKAGE] Submenu Lost & Breakage di bawah F&B
-        if ($canLostBreakage) {
-            $allowedTabs[] = 'lost_breakage';
-        }
-
-        // [POWERPRO-IMPORT] Sub-menu di bawah Finance (DRR) dan Front Office (RS).
-        if ($canDrr) {
-            $allowedTabs[] = 'drr';
-        }
-        if ($canRs) {
-            $allowedTabs[] = 'rs';
-        }
-
-        $activeTab = $request->query('tab', 'home');
-        if (! in_array($activeTab, $allowedTabs, true)) {
-            $activeTab = 'dashboard';
+        // Angka terbaru tiap laporan dan isi tab Data hanya dihitung saat halaman PMS Report yang dibuka.
+        $pmsLatest = [];
+        $pmsReport = null;
+        if ($canDataHub && $needs('data_hub')) {
+            foreach (PowerProReportType::cases() as $type) {
+                $pmsLatest[$type->value] = PmsReportController::latestPublished($user, $type, $pickedMonth);
+            }
+            // Halaman /pms-report/{upload} membawa datanya sendiri (PmsReportController::show).
+            if ($pmsType && ! $viewedUpload instanceof ReportUpload && $pmsLatest[$pmsType->value]) {
+                $pmsReport = app(PmsReportController::class)->data($request, $pmsLatest[$pmsType->value]);
+            }
         }
 
         $operationalDepartments = $departments->reject(fn ($d) => $d->code === 'ANG')->values();
@@ -512,29 +450,26 @@ class WorkspaceController extends Controller
             ? $operationalDepartments
             : $operationalDepartments->whereIn('id', $accessibleDeptIds)
         )->values();
-        $requestedDept = strtoupper(trim((string) $request->query('dept', '')));
-        // Staf/HOD Engineering & F&B tidak punya menu Laporan: halaman laporannya adalah modulnya.
-        // GM/IT Admin tetap ke overview departemen; modul dibuka lewat sub-menu.
-        $moduleTabs = array_filter(['ENG' => $canPomec ? 'pomec' : null, 'FNB' => $canWastage ? 'wastage' : null]);
-        $onlyDept = $accessibleDepts->count() === 1 ? $accessibleDepts->first()->code : null;
-        if ($activeTab === 'reports' && isset($moduleTabs[$onlyDept])) {
-            $activeTab = $moduleTabs[$onlyDept];
-        }
-        $activeReportDept = ($activeTab === 'reports' && $accessibleDepts->contains(fn ($d) => $d->code === $requestedDept))
-            ? $requestedDept
-            : '';
+
+        // Daftar laporan untuk browser. System Overview dan Executive membawa semuanya; halaman lain cukup yang belum
+        // selesai (lonceng notifikasi), ditambah semua laporan modulnya sendiri di halaman modul.
+        $moduleReportKey = ['pomec' => 'pomec_import_id', 'wastage' => 'wastage_report_id', 'receiving' => 'receiving_batch_id', 'lost_breakage' => 'lost_breakage_report_id'][$activeTab] ?? null;
+        $pageReports = $needs('dashboard', 'executive')
+            ? $reports
+            : $reports->filter(fn (DepartmentReport $report): bool => ! in_array($report->status, [DepartmentReport::STATUS_DRAFT, DepartmentReport::STATUS_APPROVED], true)
+                || ($moduleReportKey && $report->{$moduleReportKey}))->values();
 
         return view('workspace.index', [
             'user' => $user,
             'locale' => $locale,
             'activeTab' => $activeTab,
-            'activeReportDept' => $activeReportDept,
             'allowedTabs' => $allowedTabs,
             'departments' => $departments,
             'accessibleDepts' => $accessibleDepts,
             'templates' => $templates,
             'allTemplates' => $allTemplates,
             'reports' => $reports,
+            'pageReports' => $pageReports,
             'pendingReviewCount' => $pendingReviewCount,
             'returnedCount' => $returnedCount,
             'reviewedCount' => $reviewedCount,
@@ -564,17 +499,7 @@ class WorkspaceController extends Controller
             'canDeleteWastage' => $user->canDeleteWastage(),
             'wastageReports' => $wastageReports,
             'wastageReportSummaries' => $wastageReportSummaries,
-            'activeWastageReport' => $activeWastageReport,
-            'wastageDailyRecords' => $wastageDailyRecords,
             'wastageSelectedPeriod' => $wastageSelectedPeriod,
-            'wastageSearchDate' => $wastageSearchDate,
-            'wastageRange' => $wastageRange,
-            'wastageView' => $wastageView,
-            'wastagePeriodsWithData' => $wastagePeriodsWithData,
-            'wastageAvailableYears' => $wastageAvailableYears,
-            'totalAllWastageKg' => $totalAllWastageKg,
-            'totalAllWastageCover' => $totalAllWastageCover,
-            'overallKgPerCover' => $overallKgPerCover,
             'wastageCharts' => $wastageCharts,
             // [WASTAGE-REPORT] END
             // [RECEIVING-ANALYSIS] START
@@ -597,17 +522,22 @@ class WorkspaceController extends Controller
             'lostBreakageReports' => $lostBreakageReportSummaries,
             'lostBreakageRecords' => $lostBreakageRecordsPayload,
             // [LOST-BREAKAGE] END
-            // [POWERPRO-IMPORT] START
-            'canPowerPro' => $canPowerPro,
-            'canDrr' => $canDrr,
-            'canRs' => $canRs,
-            'powerProUploads' => $powerProUploads,
+            // [DATA-HUB] START
+            'canDataHub' => $canDataHub,
             'powerProCapabilities' => $powerProCapabilities,
-            'drrWaitingCount' => $drrWaitingCount,
-            'rsWaitingCount' => $rsWaitingCount,
-            // [POWERPRO-IMPORT] END
+            'dataHubWaitingCount' => $dataHubWaitingCount,
+            'dataLibrary' => $dataLibrary,
+            'dataHubWaitingByType' => $dataHubWaitingByType,
+            'pmsType' => $pmsType,
+            'pickedMonth' => $pickedMonth,
+            'pmsLatest' => $pmsLatest,
+            'pmsReport' => $pmsReport,
+            'dataCompleteness' => $dataCompleteness,
+            'importAccess' => $importAccess,
+            'executiveFigures' => $executiveFigures,
+            // [DATA-HUB] END
             // Chatbot knowledge base + usage insights (IT Admin): the loop that makes the assistant better over time.
-            'chatbotAdmin' => $user->canManageUsers() ? [
+            'chatbotAdmin' => $user->canManageUsers() && $needs('chatbot') ? [
                 'knowledge' => ChatbotKnowledge::orderBy('type')->orderByDesc('priority')->orderBy('title')->get(),
                 'insights' => ChatbotTurn::insights(30),
                 'disabled' => ChatbotService::disabledInfo(),

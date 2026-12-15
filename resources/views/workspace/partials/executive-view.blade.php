@@ -101,14 +101,17 @@
     ];
 
     // Data pie 3D untuk workspace.js (grafik 3D); warna null = bagian kosong, ikut tema.
-    $donutSpec = fn (array $parts, ?int $reportId) => json_encode([
+    // Modul departemen yang bisa dibuka dari kartu; departemen lain tidak punya halaman sendiri.
+    $deptModule = array_intersect(['ENG' => 'pomec', 'FNB' => 'wastage', 'FIN' => 'receiving'], $allowedTabs);
+
+    $donutSpec = fn (array $parts, ?int $reportId, ?string $tab) => json_encode([
         'type' => 'pie',
         'labels' => array_column($parts, 0),
         'values' => array_column($parts, 1),
         'colors' => array_column($parts, 2),
         'tips' => array_column($parts, 3),
         'report' => $reportId,
-        'tab' => 'reports',
+        'tab' => $tab,
     ]);
 
     // Laporan 6 bulan terakhir per departemen; warna = status yang paling perlu perhatian di bulan itu.
@@ -163,7 +166,7 @@
                 <span aria-hidden="true">·</span>
                 <span>Swiss-Belhotel Waterfront Makassar</span>
                 <span aria-hidden="true">·</span>
-                <span id="gm-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                <span id="gm-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->locale($locale)->translatedFormat('D, d M Y • H:i:s') }} WITA</span>
             </p>
             <h2 class="text-2xl font-heading font-extrabold text-navy tracking-tight">{{ $greeting }}, {{ $user->name }}</h2>
             <div class="flex flex-wrap items-center gap-2 pt-0.5">
@@ -188,7 +191,6 @@
         </div>
         <div class="flex flex-wrap items-center gap-2.5">
             <button type="button" onclick="window.print()" class="{{ $btn }} border border-slate-200 bg-white hover:bg-slate-50 text-navy">{!! $ico('printer', 'w-4 h-4') !!}{{ $isEn ? 'Print' : 'Cetak' }}</button>
-            <button type="button" onclick="switchWorkspaceTab('reports')" class="{{ $btn }} exec-brand-btn hover:brightness-105">{!! $ico('reports', 'w-4 h-4') !!}{{ $isEn ? 'All Reports' : 'Semua Laporan' }}</button>
         </div>
     </section>
 
@@ -224,6 +226,106 @@
         @endif
     </article>
 
+    <!-- [DATA-HUB] Kinerja hotel: hanya angka yang dipasang IT Admin dari Jelajah Data; GM tinggal melihat. -->
+    @php
+        $figures = $executiveFigures ?? [];
+        $canPin = $user->canManageExecutiveFigures();
+        // Batang grafik bisa diklik: membuka laporan terbit pada tanggalnya.
+        $reportUrl = fn (string $type, array $query = []) => route('pms-report.latest', ['reportType' => $type] + $query);
+        $trendSpec = fn (string $type, array $trend, string $color, callable $tip) => json_encode([
+            'type' => 'bar',
+            'labels' => collect($trend)->pluck('date')->map($shortDate)->values(),
+            'values' => collect($trend)->pluck('value')->values(),
+            'colors' => [$color],
+            'tips' => collect($trend)->pluck('value')->map($tip)->values(),
+            'href' => $reportUrl($type),
+            'urls' => collect($trend)->map(fn (array $point) => $reportUrl($type, ['date' => $point['date']]))->values(),
+        ]);
+        // Angka persis seperti di file: uang yang bersen dua desimal, selain itu apa adanya.
+        $figureText = function (?float $value, string $unit) use ($num, $isEn): string {
+            if ($value === null) {
+                return '–';
+            }
+            if ($unit === 'money') {
+                return 'Rp '.$num($value, floor($value) === $value ? 0 : 2);
+            }
+            $text = rtrim(rtrim($num($value, 2), '0'), $isEn ? '.' : ',');
+
+            return $unit === 'percent' ? $text.'%' : $text;
+        };
+        // Judul total yang ditulis kapital semua di file ditampilkan wajar, sama seperti Jelajah Data.
+        $tidy = fn (string $label) => preg_match('/^(TOTAL|NET|TODAY|YESTERDAY) /', $label) && $label === mb_strtoupper($label)
+            ? \Illuminate\Support\Str::title($label)
+            : $label;
+        $figureStyle = ['DRR' => ['FIN', $teal], 'RS' => ['FO', $orange], 'RECEIVING' => ['receiving', $slate]];
+    @endphp
+    @if ($figures || $canPin)
+        <section class="space-y-4">
+            <div class="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                    <h3 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Hotel Performance' : 'Kinerja Hotel' }}</h3>
+                    <p class="text-xs text-slate-500">{{ $isEn ? 'Latest published data. Tap a card to see its daily history.' : 'Data terbit terbaru. Klik kartu untuk melihat riwayat hariannya.' }}</p>
+                </div>
+                @if ($canPin)
+                    <a href="{{ route('data-explorer', ['pick' => 1]) }}" class="{{ $btn }} border border-slate-200 bg-white hover:bg-slate-50 text-navy">{!! $ico('chart-bar', 'w-4 h-4') !!}{{ $isEn ? 'Set figures' : 'Atur angka' }}</a>
+                @endif
+            </div>
+
+            @if (! $figures)
+                <div class="exec-no-print rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center">
+                    <p class="text-xs text-slate-500">{{ $isEn ? 'No figures selected yet. Press "Set figures" to choose what the GM sees here.' : 'Belum ada angka dipasang. Klik "Atur angka" untuk memilih yang dilihat GM di sini.' }}</p>
+                </div>
+            @else
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 print:grid-cols-3 gap-5">
+                    @foreach ($figures as $figure)
+                        @php
+                            [$figureIcon, $figureColor] = $figureStyle[$figure['report_type']];
+                            $figureLabel = $tidy($figure['label']);
+                            $isReceiving = $figure['report_type'] === 'RECEIVING';
+                            $source = $figure['report_label'].(! $isReceiving && $figure['section'] !== '' ? ' · '.$figure['section'] : '');
+                            $budget = $figure['values']['mtd_budget'] ?? null;
+                        @endphp
+                        <article class="{{ $card }} relative p-5 flex flex-col" data-figure="{{ $figure['id'] }}">
+                            <div class="flex items-start justify-between gap-2.5">
+                                <h4 class="flex items-center gap-2.5 min-w-0">
+                                    {!! $ico3d($figureIcon) !!}
+                                    <span class="min-w-0">
+                                        {{-- Judul membentang ke seluruh kartu: klik membuka angka ini di Jelajah Data. --}}
+                                        <a href="{{ route('data-explorer', ['m' => $figure['id']]) }}" title="{{ $figureLabel }}" class="block text-sm leading-snug font-heading font-bold text-navy truncate after:absolute after:inset-0 hover:underline">{{ $figureLabel }}</a>
+                                        <span class="block text-xs text-slate-500 truncate" title="{{ $source }}">{{ $source }}</span>
+                                    </span>
+                                </h4>
+                                @if ($figure['date'])
+                                    <span class="{{ $cardChip }} border-slate-200 bg-slate-50 text-slate-600 font-mono-num">{!! $ico('clock', 'w-3 h-3') !!}<span>{{ $shortDate($figure['date']) }}</span></span>
+                                @endif
+                            </div>
+
+                            @if ($figure['date'])
+                                <div class="mt-3 text-2xl font-heading font-extrabold font-mono-num text-navy leading-none truncate">{{ $figureText($figure['values']['today_val'] ?? null, $figure['unit']) }}</div>
+                                <p class="mt-1.5 text-xs text-slate-500">
+                                    @if ($isReceiving)
+                                        {{ $isEn ? 'Received on this date' : 'Diterima pada tanggal ini' }}
+                                    @else
+                                        {{ $isEn ? 'Month to date' : 'Bulan berjalan' }}
+                                        <span class="font-semibold font-mono-num text-navy">{{ $figureText($figure['values']['mtd_val'] ?? null, $figure['unit']) }}</span>
+                                        · {{ $budget > 0 ? 'budget '.$figureText($budget, $figure['unit']) : ($isEn ? 'no budget' : 'tanpa budget') }}
+                                    @endif
+                                </p>
+                                <div class="relative z-10 h-36 mt-3">
+                                    <canvas role="img" aria-label="{{ $figureLabel }}" data-exec-chart="{{ $trendSpec($figure['report_type'], $figure['trend'], $figureColor, fn ($v) => $figureText((float) $v, $figure['unit'])) }}"></canvas>
+                                </div>
+                            @else
+                                <div class="mt-4 flex-1 min-h-36 flex items-center justify-center text-center rounded-xl border border-dashed border-slate-200 px-4">
+                                    <p class="text-xs text-slate-500">{{ $isEn ? 'No published data yet.' : 'Belum ada data terbit.' }}</p>
+                                </div>
+                            @endif
+                        </article>
+                    @endforeach
+                </div>
+            @endif
+        </section>
+    @endif
+
     <!-- Ringkasan Departemen (3 kolom lega di desktop, 4 kolom saat cetak) -->
     <section class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
@@ -253,7 +355,11 @@
                         <h4 class="flex items-center gap-2.5 min-w-0">
                             {!! $ico3d($code) !!}
                             <span class="min-w-0">
-                                <a href="{{ route('workspace.index', ['tab' => 'reports', 'dept' => $code]) }}" class="block text-sm leading-snug font-heading font-bold text-navy hover:underline truncate">{{ $dept->name_en }}</a>
+                                @if (isset($deptModule[$code]))
+                                    <a href="{{ route('workspace.index', ['tab' => $deptModule[$code]]) }}" class="block text-sm leading-snug font-heading font-bold text-navy hover:underline truncate">{{ $dept->name_en }}</a>
+                                @else
+                                    <span class="block text-sm leading-snug font-heading font-bold text-navy truncate">{{ $dept->name_en }}</span>
+                                @endif
                                 <span class="block text-xs text-slate-500 truncate">{{ $meaning }}</span>
                             </span>
                         </h4>
@@ -269,7 +375,7 @@
                         <span class="text-2xs font-medium text-slate-400 truncate">{{ $meaning }}</span>
                     </div>
                     <div class="relative h-44 mt-2">
-                        <canvas id="exec-chart-{{ strtolower($code) }}" data-exec-chart="{{ $donutSpec($parts, $source['id']) }}" role="img" aria-label="{{ $dept->name_en }}: {{ $meaning }} {{ $center }}"></canvas>
+                        <canvas id="exec-chart-{{ strtolower($code) }}" data-exec-chart="{{ $donutSpec($parts, $source['id'], $deptModule[$code] ?? null) }}" role="img" aria-label="{{ $dept->name_en }}: {{ $meaning }} {{ $center }}"></canvas>
                     </div>
                     <ul class="mt-3 mb-4 flex flex-wrap justify-center content-start gap-x-3.5 gap-y-1 min-h-6">
                         @foreach ($parts as [$label, , $color, $tip])
@@ -294,11 +400,11 @@
                                     $state = $stateOf($byDeptMonth->get($dept->id.'|'.$month->format('Y-m'), collect()));
                                     $monthLabel = $month->translatedFormat('F').': '.($state ? $states[$state][1] : ($isEn ? 'no report' : 'belum ada laporan'));
                                 @endphp
-                                <a href="{{ route('workspace.index', ['tab' => 'reports', 'dept' => $code]) }}" title="{{ $monthLabel }}" aria-label="{{ $dept->name_en }}, {{ $monthLabel }}"
-                                    data-dept-month="{{ $code }} {{ $month->format('Y-m') }}" data-state="{{ $state ?? 'none' }}" class="block text-center group">
-                                    <span class="block h-2.5 rounded-full transition-transform group-hover:scale-y-125 {{ $state ? '' : 'exec-empty' }}" @if ($state) style="background: {{ $states[$state][0] }}" @endif></span>
+                                <div role="img" title="{{ $monthLabel }}" aria-label="{{ $dept->name_en }}, {{ $monthLabel }}"
+                                    data-dept-month="{{ $code }} {{ $month->format('Y-m') }}" data-state="{{ $state ?? 'none' }}" class="text-center">
+                                    <span class="block h-2.5 rounded-full {{ $state ? '' : 'exec-empty' }}" @if ($state) style="background: {{ $states[$state][0] }}" @endif></span>
                                     <span class="block mt-1 text-2xs text-slate-500">{{ $month->translatedFormat('M') }}</span>
-                                </a>
+                                </div>
                             @endforeach
                         </div>
                     </div>

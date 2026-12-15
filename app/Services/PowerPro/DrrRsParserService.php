@@ -5,6 +5,7 @@ namespace App\Services\PowerPro;
 use App\Enums\MetricRowType;
 use App\Enums\PowerProReportType;
 use App\Exceptions\PowerProImportException;
+use App\Services\ReceivingExcelService;
 
 class DrrRsParserService
 {
@@ -117,50 +118,149 @@ class DrrRsParserService
 
     public function __construct(
         private readonly FileDetectorService $detector,
+        private readonly ReceivingExcelService $receiving,
     ) {}
 
     /**
-     * Parse file DRR atau RS dari path absolut.
+     * Parse file laporan Power Pro dari path absolut.
+     * Laporan harian (Daily Revenue, Room Statistic) menghasilkan `metrics` (Today/MTD/YTD);
+     * Receiving Report menghasilkan `lines` (satu baris per item dokumen).
+     *
+     * ponytail: satu match per jenis laporan; pecah jadi parser per kelas saat jenis laporan ~5.
      *
      * @return array{
      *     report_type: PowerProReportType,
-     *     report_date: string,
+     *     report_date: ?string,
+     *     period_start: ?string,
+     *     period_end: ?string,
      *     file_hash: string,
      *     file_size: int,
      *     detected_format: string,
      *     metrics: list<array<string, mixed>>,
+     *     lines: list<array<string, mixed>>,
      *     summary: array<string, float|int|string|null>
      * }
      */
     public function parse(string $absolutePath, ?string $originalFilename = null): array
     {
         $detected = $this->detector->detect($absolutePath, $originalFilename);
+        $type = $detected['report_type'];
 
-        $metrics = match ($detected['report_type']) {
-            PowerProReportType::Drr => $this->parseDrrRows($detected['rows'], $detected['report_date']),
-            PowerProReportType::Rs => $this->parseRsRows($detected['rows'], $detected['report_date']),
+        $metrics = match ($type) {
+            PowerProReportType::Drr => $this->parseDrrRows($detected['rows'], (string) $detected['report_date']),
+            PowerProReportType::Rs => $this->parseRsRows($detected['rows'], (string) $detected['report_date']),
+            PowerProReportType::Receiving => [],
         };
 
-        if ($metrics === []) {
+        $lines = $type === PowerProReportType::Receiving
+            ? $this->parseReceivingRows($detected['rows'])
+            : [];
+
+        if ($metrics === [] && $lines === []) {
             throw new PowerProImportException(
-                'Tidak ada baris metrik yang berhasil diekstrak dari file '.$detected['report_type']->value.'.',
+                'Tidak ada baris data yang berhasil diekstrak dari file '.$type->label().'.',
                 'no_metrics_extracted'
             );
         }
 
-        $summary = match ($detected['report_type']) {
+        $summary = match ($type) {
             PowerProReportType::Drr => $this->buildDrrSummary($metrics),
             PowerProReportType::Rs => $this->buildRsSummary($metrics),
+            PowerProReportType::Receiving => $this->buildReceivingSummary($lines),
         };
 
         return [
-            'report_type' => $detected['report_type'],
+            'report_type' => $type,
             'report_date' => $detected['report_date'],
+            'period_start' => $detected['period_start'],
+            'period_end' => $detected['period_end'],
             'file_hash' => $detected['file_hash'],
             'file_size' => $detected['file_size'],
             'detected_format' => $detected['detected_format'],
             'metrics' => $metrics,
+            'lines' => $lines,
             'summary' => $summary,
+        ];
+    }
+
+    /**
+     * Ratakan dokumen Receiving (hasil parser modul Receiving) menjadi satu baris per item.
+     *
+     * @param  array<int, array<int, string|float>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function parseReceivingRows(array $rows): array
+    {
+        $lines = [];
+        $sortOrder = 0;
+
+        foreach ($this->receiving->parseRows($rows)['documents'] as $doc) {
+            // Gudang data memakai kolom Amount dari file apa adanya (harga satuan di file sudah dibulatkan,
+            // jadi qty × harga bisa selisih beberapa rupiah). Fallback hitung bila kolom Amount kosong.
+            $amounts = array_map(
+                fn (array $item): float => (float) ($item['file_amount'] != 0.0 ? $item['file_amount'] : $item['amount']),
+                $doc['items']
+            );
+            $hasIssue = $doc['file_subtotal'] !== null && abs($doc['file_subtotal'] - array_sum($amounts)) > 0.5;
+
+            foreach ($doc['items'] as $index => $item) {
+                $lines[] = [
+                    'document_serial' => (string) $doc['doc_serial'],
+                    'document_number' => (string) $doc['doc_number'],
+                    'document_date' => $doc['doc_date'],
+                    'store_code' => $doc['store_code'] ?: null,
+                    'cost_center' => $doc['cost_center'] ?: null,
+                    'supplier_code' => $doc['supplier_code'] ?: null,
+                    'supplier_name' => (string) $doc['supplier_name'],
+                    'part_number' => (string) $item['part_number'],
+                    'item_name' => (string) $item['item_name'],
+                    'po_number' => $item['po_number'] !== '' && $item['po_number'] !== '0' ? $item['po_number'] : null,
+                    'cost_group' => $item['cost_group'] ?: null,
+                    'qty_f' => (float) $item['qty_f'],
+                    'unit_f' => $item['unit_f'] ?: null,
+                    'qty_l' => (float) $item['qty_l'],
+                    'unit_l' => $item['unit_l'] ?: null,
+                    'quantity' => (float) $item['quantity'],
+                    'price' => (float) $item['price'],
+                    'amount' => $amounts[$index],
+                    'has_issue' => $hasIssue,
+                    'sort_order' => ++$sortOrder,
+                ];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Ringkasan angka kunci Receiving Report untuk preview UI.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return array<string, float|int|string|null>
+     */
+    private function buildReceivingSummary(array $lines): array
+    {
+        $documents = [];
+        $suppliers = [];
+        $issueDocuments = [];
+        $total = 0.0;
+
+        foreach ($lines as $line) {
+            $docKey = $line['document_serial'].'|'.$line['document_number'];
+            $documents[$docKey] = true;
+            $suppliers[$line['supplier_code'] ?? $line['supplier_name']] = true;
+            $total += (float) $line['amount'];
+            if ($line['has_issue']) {
+                $issueDocuments[$docKey] = true;
+            }
+        }
+
+        return [
+            'document_count' => count($documents),
+            'item_count' => count($lines),
+            'supplier_count' => count($suppliers),
+            'total_amount' => round($total, 2),
+            'issue_document_count' => count($issueDocuments),
         ];
     }
 

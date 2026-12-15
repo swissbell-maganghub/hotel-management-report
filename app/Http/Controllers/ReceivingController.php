@@ -2,6 +2,7 @@
 
 // [RECEIVING-ANALYSIS] Alur persetujuan batch penerimaan Finance:
 // staf Finance mengajukan -> HOD Finance memeriksa -> GM menyetujui atau mengembalikan.
+
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
@@ -269,7 +270,7 @@ class ReceivingController extends Controller
             'message' => $message,
             'batch' => $batch->fresh(['reviewer:id,name', 'approver:id,name'])->toSummaryArray(),
             // Bentuk sama dengan respons /reports/*, supaya detail laporan bersama bisa diperbarui langsung.
-            'report' => $batch->report?->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+            'report' => $batch->report?->fresh(DepartmentReport::PAGE_RELATIONS),
         ]);
     }
 

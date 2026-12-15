@@ -10,7 +10,7 @@ class ReportUploadPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->canAccessPowerProImport();
+        return $user->canAccessDataHub();
     }
 
     public function view(User $user, ReportUpload $upload): bool
@@ -38,7 +38,7 @@ class ReportUploadPolicy
             return false;
         }
 
-        if ($user->hasFullAccess()) {
+        if ($user->isItAdmin()) {
             return true;
         }
 
@@ -61,12 +61,12 @@ class ReportUploadPolicy
     }
 
     /**
-     * Draft / Perlu Revisi: boleh dihapus pengunggah, HOD departemen, atau akses penuh.
-     * Menunggu Approval / Disetujui / Digantikan: hanya HOD departemen atau akses penuh.
+     * IT Admin: semua upload. HOD (laporan yang perlu approval di departemennya): semua status.
+     * Pengunggah: hanya Draft / Perlu Revisi miliknya sendiri.
      */
     public function delete(User $user, ReportUpload $upload): bool
     {
-        if ($user->hasFullAccess()) {
+        if ($user->isItAdmin()) {
             return true;
         }
 

@@ -1,10 +1,8 @@
 import { gsap } from 'gsap';
 
-// Main Navigation (tab-home): animasi dial remote dengan GSAP.
+// Main Navigation (tab-home): gerak dial saat disentuh kursor (GSAP). Isi halaman tampil langsung tanpa animasi masuk.
 // Hanya transform/opacity yang dianimasikan; semua gerak dilewati bila pengguna memilih reduced motion.
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-let introTimeline = null;
 
 function setupDial(dial) {
     const readout = dial.querySelector('[data-dial-readout]');
@@ -70,73 +68,6 @@ function setupDial(dial) {
     });
 }
 
-/**
- * Animasi masuk dial: irisan berputar searah jarum jam dipimpin penunjuk oranye + angka counter naik halus,
- * dengan durasi ringkas (~0.6s) dan GPU layer sementara agar tetap keren namun tetap ringan.
- */
-export function playMainNavIntro() {
-    const root = document.querySelector('[data-main-nav]');
-    if (!root || !root.offsetParent) return;
-
-    introTimeline?.progress(1).kill();
-    if (prefersReducedMotion()) {
-        root.classList.remove('main-nav-intro');
-        return;
-    }
-
-    const q = gsap.utils.selector(root);
-    const introLayers = [...q('[data-mn-card]'), ...q('.main-nav-dial__base'), ...q('.main-nav-dial__wrap'), ...q('.main-nav-dial__center')];
-    gsap.set(introLayers, { willChange: 'transform, opacity' });
-
-    introTimeline = gsap.timeline({
-        paused: true,
-        defaults: { ease: 'power3.out' },
-        onComplete: () => gsap.set(introLayers, { clearProps: 'willChange,transform,opacity,visibility' }),
-    })
-        .from(q('[data-mn-card]'), { y: 12, autoAlpha: 0, duration: 0.34, stagger: 0.04, clearProps: 'transform' })
-        .from(q('[data-mn-line]'), { y: 6, autoAlpha: 0, duration: 0.28, stagger: 0.03 }, 0.06)
-        .from(q('[data-mn-stat]'), { y: 6, autoAlpha: 0, duration: 0.28, stagger: 0.03 }, 0.08)
-        .from(q('.main-nav-dial__base'), { scale: 0.93, autoAlpha: 0, duration: 0.4 }, 0.06)
-        .from(q('.main-nav-dial__center'), { scale: 0.86, autoAlpha: 0, duration: 0.45 }, 0.12);
-
-    q('.main-nav-dial').forEach((dial, dialIndex) => {
-        const start = 0.16 + dialIndex * 0.08;
-        const dialWraps = dial.querySelectorAll('.main-nav-dial__wrap');
-        const step = 0.035;
-        const sweep = dialWraps.length * step;
-        introTimeline
-            .fromTo(dialWraps, { rotation: -32, scale: 0.94 }, { rotation: 0, scale: 1, duration: 0.48, ease: 'power3.out', stagger: step }, start)
-            .fromTo(dialWraps, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.3, ease: 'power1.out', stagger: step }, start);
-
-        const pointer = dial.querySelector('[data-dial-pointer]');
-        if (pointer) {
-            introTimeline
-                .fromTo(pointer, { rotation: 0, autoAlpha: 0 }, { rotation: 360, duration: Math.max(0.32, sweep), ease: 'none' }, start)
-                .to(pointer, { autoAlpha: 1, duration: 0.14 }, start)
-                .to(pointer, { autoAlpha: 0, duration: 0.2 }, start + Math.max(0.32, sweep) - 0.08);
-        }
-    });
-
-    introTimeline
-        .from(q('.main-nav-dial__badge'), { scale: 0.6, autoAlpha: 0, duration: 0.24, stagger: 0.02 }, '>-0.15');
-
-    q('[data-mn-count]').forEach((el) => {
-        const counter = { value: 0 };
-        el.textContent = '0';
-        introTimeline.to(counter, {
-            value: Number(el.dataset.mnCount),
-            duration: 0.52,
-            ease: 'power2.out',
-            onUpdate: () => { el.textContent = Math.round(counter.value); },
-        }, 0.12);
-    });
-
-    introTimeline.progress(0);
-    root.classList.remove('main-nav-intro');
-    requestAnimationFrame(() => requestAnimationFrame(() => introTimeline.play()));
-}
-
 export function initMainNav() {
     document.querySelectorAll('[data-dial]').forEach(setupDial);
-    playMainNavIntro();
 }

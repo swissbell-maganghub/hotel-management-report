@@ -3,7 +3,6 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class CommitPowerProUploadRequest extends FormRequest
 {
@@ -19,7 +18,6 @@ class CommitPowerProUploadRequest extends FormRequest
     {
         return [
             'preview_token' => ['required', 'string', 'max:80'],
-            'intent' => ['required', Rule::in(['draft', 'submit'])],
             'selected_indices' => ['nullable', 'array'],
             'selected_indices.*' => ['integer', 'min:0'],
         ];

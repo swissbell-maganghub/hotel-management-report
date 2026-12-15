@@ -9,18 +9,17 @@
 
     // Ikon Phosphor duotone (MIT) di public/images/nav, disisipkan inline supaya warna kedua lapisannya diatur CSS.
 
-    // Fitur = alat & modul sistem di luar laporan departemen (Reports/POMEC/Wastage/Receiving ada di area Departemen).
+    // Fitur = alat & modul sistem; modul departemen (POMEC/Wastage/Receiving) milik GM & IT ada di area Departemen.
     $navTabs = collect($navGroups ?? [])->pluck('tabs')->flatten()->all();
     $featureCandidates = $user->canViewExecutiveDashboard()
-        ? ['dashboard', 'executive', 'regional', 'whatsapp', 'online', 'topology', 'admin', 'audit', 'chatbot']
-        : ['dashboard', 'executive', 'reports', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'lost_breakage', 'drr', 'receiving', 'rs', 'topology', 'admin', 'audit', 'chatbot'];
+        ? ['data_hub', 'dashboard', 'executive', 'regional', 'whatsapp', 'online', 'topology', 'admin', 'audit', 'chatbot']
+        : ['data_hub', 'dashboard', 'executive', 'regional', 'whatsapp', 'online', 'pomec', 'wastage', 'lost_breakage', 'receiving', 'topology', 'admin', 'audit', 'chatbot'];
     $featureTabs = array_values(array_intersect($featureCandidates, $navTabs));
 
     $homeDepts = $accessibleDepts ?? collect();
     $featureHints = [
         'dashboard' => $user->canViewExecutiveDashboard() ? ($isEn ? 'System health' : 'Kesehatan sistem') : ($isEn ? 'My tasks' : 'Tugas saya'),
         'executive' => $isEn ? 'Hotel KPIs' : 'KPI hotel',
-        'reports' => $isEn ? 'All departments' : 'Semua departemen',
         'regional' => $isEn ? 'Regional summary' : 'Rekap regional',
         'whatsapp' => $isEn ? 'WhatsApp channel' : 'Channel WhatsApp',
         'online' => $isEn ? 'OTA sync' : 'Sinkron OTA',
@@ -28,8 +27,7 @@
         'wastage' => 'Food waste',
         'lost_breakage' => $isEn ? 'Lost & broken items' : 'Barang hilang & pecah',
         'receiving' => $isEn ? 'Goods received' : 'Penerimaan barang',
-        'drr' => $isEn ? 'Daily revenue (DRR)' : 'Pendapatan harian (DRR)',
-        'rs' => $isEn ? 'Room statistics (RS)' : 'Statistik kamar (RS)',
+        'data_hub' => $isEn ? 'Upload report data' : 'Unggah data laporan',
         'topology' => $isEn ? 'Infrastructure' : 'Infrastruktur',
         'admin' => $isEn ? 'Accounts & backup' : 'Akun & backup',
         'audit' => $isEn ? 'Activity log' : 'Log aktivitas',
@@ -40,7 +38,6 @@
     $featureCaptions = [
         'dashboard' => $user->canViewExecutiveDashboard() ? 'Overview' : ($isEn ? 'Tasks' : 'Tugas'),
         'executive' => 'Executive',
-        'reports' => $isEn ? 'Reports' : 'Laporan',
         'regional' => $isEn ? 'Regional' : 'Regional',
         'whatsapp' => 'WhatsApp',
         'online' => $isEn ? 'Online' : 'Online',
@@ -48,8 +45,7 @@
         'wastage' => 'Wastage',
         'lost_breakage' => 'L&B',
         'receiving' => 'Receiving',
-        'drr' => 'DRR',
-        'rs' => 'Room Stat',
+        'data_hub' => 'PMS Report',
         'topology' => 'Topology',
         'admin' => 'Users',
         'audit' => 'Audit',
@@ -61,7 +57,7 @@
         'label' => $tabLabels[$tabKey] ?? $tabKey,
         'hint' => $featureHints[$tabKey] ?? '',
         'badge' => 0,
-        'onclick' => $tabKey === 'reports' ? "selectReportDepartment('')" : "openDeptModule('{$tabKey}')",
+        'onclick' => "openDeptModule('{$tabKey}')",
     ];
 
     $deptModuleMap = [
@@ -69,29 +65,26 @@
         'FNB' => 'wastage',
         'FIN' => 'receiving',
     ];
-    $deptItems = $homeDepts->map(function ($dept) use ($reports, $needsMyAction, $locale, $isEn, $deptModuleMap, $allowedTabs, $featureItem, $user) {
-        $deptReports = $reports->where('department_id', $dept->id);
-        $reportCount = $deptReports->count().' '.($isEn ? \Illuminate\Support\Str::plural('report', $deptReports->count()) : 'laporan');
-        $actionCount = $deptReports->filter($needsMyAction)->count();
-        // Nama ID di data departemen berupa singkatan (FO, HK, F&B); dial selalu memakai nama lengkap.
-        $fullName = $dept->name_en ?: $dept->localizedName($locale);
-        $modKey = $deptModuleMap[$dept->code] ?? null;
-        $sub = ($user->canViewExecutiveDashboard() && $modKey && in_array($modKey, $allowedTabs ?? [], true))
-            ? $featureItem($modKey)
-            : null;
-        // Saat irisan dibagi 2 (luar = departemen, dalam = sub-modul), caption departemen dibuat ringkas 1 baris agar tidak terpotong.
-        $caption = $sub && $dept->code === 'FNB' ? 'F&B' : $fullName;
+    // Dial departemen: yang punya halaman modul; pengguna satu departemen tanpa modul diarahkan ke dashboard-nya.
+    $deptTab = fn ($dept) => in_array($deptModuleMap[$dept->code] ?? null, $allowedTabs, true) ? $deptModuleMap[$dept->code] : 'dashboard';
+    $deptItems = $homeDepts
+        ->filter(fn ($dept) => $homeDepts->count() === 1 || $deptTab($dept) !== 'dashboard')
+        ->map(function ($dept) use ($reports, $needsMyAction, $isEn, $locale, $deptTab) {
+            $deptReports = $reports->where('department_id', $dept->id);
+            $reportCount = $deptReports->count().' '.($isEn ? \Illuminate\Support\Str::plural('report', $deptReports->count()) : 'laporan');
+            $actionCount = $deptReports->filter($needsMyAction)->count();
+            // Nama ID di data departemen berupa singkatan (FO, HK, F&B); dial selalu memakai nama lengkap.
+            $fullName = $dept->name_en ?: $dept->localizedName($locale);
 
-        return [
-            'key' => $dept->code,
-            'caption' => $caption,
-            'label' => $fullName,
-            'hint' => $reportCount.($actionCount > 0 ? ' · '.$actionCount.' '.($isEn ? ($actionCount === 1 ? 'needs your action' : 'need your action') : 'perlu tindakan Anda') : ''),
-            'badge' => $actionCount,
-            'onclick' => "selectReportDepartment('".e($dept->code)."')",
-            'sub' => $sub,
-        ];
-    })->values()->all();
+            return [
+                'key' => $dept->code,
+                'caption' => $fullName,
+                'label' => $fullName,
+                'hint' => $reportCount.($actionCount > 0 ? ' · '.$actionCount.' '.($isEn ? ($actionCount === 1 ? 'needs your action' : 'need your action') : 'perlu tindakan Anda') : ''),
+                'badge' => $actionCount,
+                'onclick' => "openDeptModule('{$deptTab($dept)}')",
+            ];
+        })->values()->all();
 
     // Ringkasan operasional di header (zona waktu hotel, WITA).
     $submittedToday = $reports->filter(fn ($r) => $r->submitted_at?->timezone('Asia/Makassar')->isSameDay($witaNow))->count();
@@ -99,7 +92,7 @@
     $headerStats = [
         ['label' => $isEn ? 'Submitted today' : 'Masuk hari ini', 'count' => $submittedToday],
         ['label' => $isEn ? 'Awaiting approval' : 'Menunggu persetujuan', 'count' => $pendingReviewCount + $awaitingGmCount],
-        ['label' => $isEn ? 'Need your action' : 'Perlu tindakan Anda', 'count' => $actionBadgeCount, 'onclick' => "switchWorkspaceTab('reports')"],
+        ['label' => $isEn ? 'Need your action' : 'Perlu tindakan Anda', 'count' => $actionBadgeCount, 'onclick' => "event.stopPropagation(); document.getElementById('notif-btn').click()"],
         ['label' => $isEn ? 'Last submission' : 'Kiriman terakhir', 'text' => $lastSubmittedAt ? $lastSubmittedAt->locale($locale)->diffForHumans(['parts' => 1]) : '—'],
     ];
 
@@ -116,8 +109,8 @@
 
         return null;
     };
-    $deptCenter = $takeCenter(['executive', 'dashboard']);
-    $featureCenter = $takeCenter(['dashboard', 'reports']);
+    $deptCenter = $deptItems !== [] ? $takeCenter(['executive', 'dashboard']) : null;
+    $featureCenter = $takeCenter(['dashboard']);
 
     $dials = array_values(array_filter([
         [
@@ -173,8 +166,7 @@
     $fullLabel = fn (array $item) => $item['label'].($item['hint'] ? ' · '.$item['hint'] : '');
 @endphp
 
-{{-- main-nav-intro: kartu disembunyikan CSS sampai GSAP mengambil alih, supaya UI tidak tampil penuh dulu. --}}
-<div class="space-y-5 main-nav-intro" data-main-nav>
+<div class="space-y-5" data-main-nav>
     <!-- Header ringkas: sapaan + ringkasan angka operasional -->
     <section class="{{ $card }} px-6 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5" data-mn-card>
         <div class="space-y-1">
@@ -184,7 +176,7 @@
                 @unless ($user->hasFullAccess())
                     {{ $user->scopeLabel($locale) }} ·
                 @endunless
-                <span class="font-mono-num" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                <span class="font-mono-num" data-wita-clock>{{ $witaNow->locale($locale)->translatedFormat('D, d M Y • H:i:s') }} WITA</span>
             </p>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
@@ -220,11 +212,6 @@
                             <span class="inline-flex items-center gap-1.5 text-2xs font-medium text-slate-500">
                                 <span class="w-2 h-2 rounded-full bg-[#E0452A]"></span>{{ $isEn ? 'Needs your action' : 'Perlu tindakan Anda' }}
                             </span>
-                        @endif
-                        @if (($dial['id'] ?? '') === 'departments' && in_array('reports', $allowedTabs, true))
-                            <button type="button" onclick="openReportsMenu()" class="text-xs font-semibold text-teal hover:underline cursor-pointer">
-                                {{ $isEn ? 'All Reports' : 'Semua Laporan' }} &rarr;
-                            </button>
                         @endif
                     </div>
                 </div>

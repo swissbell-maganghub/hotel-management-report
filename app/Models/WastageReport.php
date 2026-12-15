@@ -203,8 +203,8 @@ class WastageReport extends Model
     public function toSummaryArray(): array
     {
         $records = $this->relationLoaded('records') ? $this->records : $this->records()->get();
-        $firstDate = $records->min('record_date');
-        $lastDate = $records->max('record_date');
+        // Nilai mentah: cast tanggal per baris memperlambat halaman yang memuat ratusan baris.
+        $dates = $records->map(fn (WastageRecord $rec): string => substr((string) ($rec->getAttributes()['record_date'] ?? ''), 0, 10))->filter();
 
         return [
             'id' => $this->id,
@@ -223,8 +223,8 @@ class WastageReport extends Model
             'reviewed_at' => $this->reviewed_at?->toIso8601String(),
             'review_note' => $this->review_note,
             'days_count' => $records->count(),
-            'first_date' => $firstDate ? $firstDate->format('Y-m-d') : null,
-            'last_date' => $lastDate ? $lastDate->format('Y-m-d') : null,
+            'first_date' => $dates->min(),
+            'last_date' => $dates->max(),
             'importer_name' => $this->importer?->name ?? 'Manual System',
             'reviewer_name' => $this->reviewer?->name,
             'approver_name' => $this->approver?->name,

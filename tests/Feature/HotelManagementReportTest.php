@@ -72,7 +72,7 @@ class HotelManagementReportTest extends TestCase
         $this->get('/')
             ->assertOk()
             ->assertSee('Budi Santoso')
-            ->assertSee('General Manager Executive View')
+            ->assertSee('data-tab="executive"', false)
             ->assertSee('System Topology');
 
         $this->get('/locale/en')->assertRedirect();
@@ -344,13 +344,20 @@ class HotelManagementReportTest extends TestCase
 
         // Dashboard GM memakai data POMEC yang sama dengan halaman POMEC (dihitung di browser), bukan seri terpisah.
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
-        $dashboard = $this->actingAs($gm)->get('/?tab=dashboard')->assertOk()->assertSee('gm-chart-pomec-trend');
+        $dashboard = $this->actingAs($gm)->get('/?tab=executive')->assertOk()->assertSee('gm-chart-pomec-trend');
+        // Halaman di luar modul tidak ikut memuat datanya.
+        $this->assertNotCount(0, $dashboard->viewData('pomecRecords'));
+        $this->assertCount(0, $this->actingAs($gm)->get('/')->assertOk()->viewData('pomecRecords'));
         // Data akun dan hash tidak ikut ke halaman (dicek di HOD, yang menerima semua data).
         $hodView = $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=dashboard')->assertOk();
         // GM melihat data yang sama dengan HOD/IT Admin walau belum disetujui (statusnya tetap tercantum).
         $this->assertCount($hodView->viewData('pomecRecords')->count(), $dashboard->viewData('pomecRecords'));
         $this->assertSame(['id', 'name'], array_keys($hodView->viewData('pomecImports')->first()->uploader->toArray()));
         $this->assertArrayNotHasKey('transaction_hash', $hodView->viewData('pomecRecords')->first()->toArray());
+        $report = $hodView->viewData('reports')->first();
+        $this->assertSame(['id', 'name'], array_keys($report->creator->toArray()));
+        $auditView = $this->actingAs(User::where('email', 'it.admin@swissbel.local')->firstOrFail())->get('/?tab=audit')->assertOk();
+        $this->assertArrayNotHasKey('rows_data', $auditView->viewData('reportHistories')->first()->report->toArray());
 
         // Hapus batch: hanya HOD Engineering / IT Admin. $upload masih menunjuk file solar.
         $hodEng = User::where('email', 'hod.eng@swissbel.local')->firstOrFail();
@@ -590,35 +597,33 @@ class HotelManagementReportTest extends TestCase
         $this->actingAs($staffFo)->postJson('/pomec/manual', ['reading_date' => '2026-10-08'] + $entry)->assertForbidden();
     }
 
-    public function test_department_modules_live_under_their_department_in_the_sidebar(): void
+    public function test_sidebar_lists_modules_as_one_operations_group_without_a_reports_menu(): void
     {
         $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
-        // POMEC di bawah Engineering, Wastage di bawah F&B; tidak lagi menjadi menu utama sendiri.
+        // GM/IT Admin: semua modul sejajar di kelompok Operasional.
         $this->actingAs($itAdmin)->get('/?tab=wastage')
             ->assertOk()
-            ->assertSee('data-sidebar-module="pomec"', false)
-            ->assertSee('data-sidebar-module="wastage"', false)
-            ->assertDontSee('data-tab="wastage"', false)
-            ->assertDontSee('data-tab="pomec"', false);
+            ->assertSeeInOrder([
+                'Operasional', 'data-tab="pomec"', 'data-tab="wastage"',
+                'data-tab="lost_breakage"', 'data-tab="receiving"', 'data-tab="regional"',
+                'data-tab="whatsapp"', 'data-tab="online"', 'data-nav-group="2"',
+            ], false)
+            ->assertDontSee('data-tab="reports"', false);
 
         // Staf F&B (satu departemen): menu datar, Wastage langsung jadi menu utama tanpa submenu departemen.
         $this->actingAs($staffFnb)->get('/?tab=dashboard')
             ->assertOk()
             ->assertSee('data-tab="wastage"', false)
-            ->assertDontSee('id="sidebar-reports-submenu"', false)
-            ->assertDontSee('data-sidebar-module', false)
             ->assertDontSee('data-tab="reports"', false)
             ->assertDontSee('data-tab="pomec"', false);
 
-        // Staf Finance: halaman laporan Finance dan Receiving sebagai dua menu utama.
+        // Staf Finance: Receiving adalah halaman laporannya.
         $this->actingAs(User::where('email', 'staff.fin@swissbel.local')->firstOrFail())->get('/?tab=dashboard')
             ->assertOk()
-            ->assertSee('data-tab="reports"', false)
-            ->assertSee('data-tab="receiving"', false)
-            ->assertSee('Laporan Finance')
-            ->assertDontSee('id="sidebar-reports-submenu"', false);
+            ->assertDontSee('data-tab="reports"', false)
+            ->assertSee('data-tab="receiving"', false);
     }
 
     public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_all_statuses(): void
@@ -638,11 +643,18 @@ class HotelManagementReportTest extends TestCase
 
         $records = fn (User $user) => $this->actingAs($user)->get('/?tab=pomec')->assertOk()->viewData('pomecRecords');
         $this->assertCount(2, $records($hodEng));
+        // Tanggal di data browser tetap Y-m-d walau dikirim tanpa cast.
+        $this->actingAs($hodEng)->get('/?tab=pomec')->assertSee('"reading_date":"2026-10-09"', false);
         // GM melihat data yang sama dengan HOD/IT Admin, termasuk yang belum final; persetujuan tidak mengubah isinya.
         $this->assertCount(2, $records($gm));
         $this->actingAs($gm)->postJson("/reports/{$report->id}/approve", ['decision' => 'approved'])->assertOk();
         $this->assertSame(['2026-10-08', '2026-10-09'], $records($gm)->map(fn ($r) => $r->reading_date->format('Y-m-d'))->sort()->values()->all());
         $this->assertCount(2, $this->actingAs($gm)->get('/?tab=pomec')->viewData('pomecImports'));
+        // Halaman modul membawa laporan modulnya walau sudah final; halaman lain tidak.
+        $sentIds = fn (string $tab) => $this->actingAs($gm)->get("/?tab={$tab}")->assertOk()->viewData('pageReports')->pluck('id');
+        $this->assertContains($report->id, $sentIds('pomec'));
+        $this->assertNotContains($report->id, $sentIds('wastage'));
+        $this->assertNotContains($report->id, $sentIds('home'));
 
         // Ekspor GM sama dengan halamannya: semua data.
         $xlsx = tempnam(sys_get_temp_dir(), 'pomec');
@@ -786,7 +798,7 @@ class HotelManagementReportTest extends TestCase
         $returned = DepartmentReport::where('status', 'returned')->firstOrFail();
         $author = User::findOrFail($returned->created_by);
 
-        $this->actingAs($staffFo)->get('/?tab=reports')->assertOk()
+        $this->actingAs($staffFo)->get('/?tab=dashboard')->assertOk()
             ->assertDontSee('onclick="openReportEditor', false)
             ->assertDontSee('createReportForActiveDept()', false);
         // Unggah hanya ada di dalam POMEC Control milik Engineering, bukan tombol umum.
@@ -970,10 +982,10 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('"activeTab":"home"', false)
             ->assertSee('tab-panel-home', false)
             ->assertSee('main-nav-dial', false)
-            ->assertSee("selectReportDepartment('FO')", false)
-            ->assertSee("selectReportDepartment('ENG')", false)
             ->assertSee("openDeptModule('topology')", false)
             ->assertSee("openDeptModule('pomec')", false)
+            ->assertSee("openDeptModule('receiving')", false)
+            ->assertDontSee('selectReportDepartment', false)
             ->assertDontSee("openDeptModule('audit')", false);
 
         $this->actingAs($itAdmin)
@@ -985,8 +997,8 @@ class HotelManagementReportTest extends TestCase
             ->get('/')
             ->assertOk()
             ->assertSee('"activeTab":"home"', false)
-            ->assertSee("selectReportDepartment('FO')", false)
-            ->assertDontSee("selectReportDepartment('ENG')", false)
+            ->assertSee("openDeptModule('dashboard')", false)
+            ->assertDontSee("openDeptModule('pomec')", false)
             ->assertDontSee("openDeptModule('topology')", false);
     }
 
@@ -1002,26 +1014,27 @@ class HotelManagementReportTest extends TestCase
                 ->assertOk()
                 ->assertSee('Regional Report')
                 ->assertSee('WhatsApp Revenue')
-                ->assertSee('Online Revenue Sync')
-                ->assertSee('tab-panel-regional', false)
-                ->assertSee('tab-panel-whatsapp', false)
-                ->assertSee('tab-panel-online', false);
+                ->assertSee('Online Revenue Sync');
 
             // Halaman masih kerangka, tetapi tab-nya harus bisa dibuka langsung lewat URL.
-            $this->actingAs($fullAccessUser)
-                ->get('/?tab=regional')
-                ->assertOk()
-                ->assertSee('"activeTab":"regional"', false)
-                ->assertSee('Halaman ini belum diisi');
+            foreach (['regional', 'whatsapp', 'online'] as $tab) {
+                $this->actingAs($fullAccessUser)
+                    ->get("/?tab={$tab}")
+                    ->assertOk()
+                    ->assertSee("\"activeTab\":\"{$tab}\"", false)
+                    ->assertSee("tab-panel-{$tab}", false)
+                    ->assertSee('Halaman ini belum diisi');
+            }
         }
 
         // HOD dan staf tidak mendapat menu eksekutif ini.
-        $this->actingAs($hodFo)
-            ->get('/')
-            ->assertOk()
-            ->assertDontSee('tab-panel-regional', false)
-            ->assertDontSee('tab-panel-whatsapp', false)
-            ->assertDontSee('tab-panel-online', false);
+        foreach (['regional', 'whatsapp', 'online'] as $tab) {
+            $this->actingAs($hodFo)
+                ->get("/?tab={$tab}")
+                ->assertOk()
+                ->assertDontSee("data-tab=\"{$tab}\"", false)
+                ->assertDontSee("tab-panel-{$tab}", false);
+        }
     }
 
     public function test_gm_executive_dashboard_and_makassar_wita_time_rendering(): void
@@ -1041,7 +1054,7 @@ class HotelManagementReportTest extends TestCase
                 ->get('/?tab=dashboard')
                 ->assertOk()
                 ->assertSee('System Control Center')
-                ->assertSee('Eksekutif &amp; Operasional', false)
+                ->assertSee('data-tab="regional"', false)
                 ->assertSee('Sistem &amp; Teknis IT', false)
                 ->assertSee('data-tab="executive"', false)
                 ->assertSee('data-tab="topology"', false)
@@ -1099,27 +1112,13 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('Aktivitas Audit Terbaru');
 
         $this->actingAs($itAdmin)
-            ->get('/?tab=reports')
+            ->get('/?tab=dashboard')
             ->assertOk()
-            ->assertSee('reports-overview-cards')
-            ->assertSee('sidebar-reports-submenu')
-            ->assertDontSee('data-sidebar-dept="ANG"', false)
             ->assertSee('RPT-ENG-202611-001')
             ->assertSee('RPT-FO-202611-002')
             ->assertSee('RPT-HK-202611-004')
             ->assertDontSee('RPT-ANG-202611-008')
             ->assertDontSee('Admin &amp; General', false);
-
-        $this->actingAs($itAdmin)
-            ->get('/?tab=reports&dept=ANG')
-            ->assertOk()
-            ->assertSee('activeReportDept":""', false);
-
-        $this->actingAs($itAdmin)
-            ->get('/?tab=reports&dept=FO')
-            ->assertOk()
-            ->assertSee('activeReportDept":"FO"', false)
-            ->assertSee('Buat Laporan FO');
 
         $this->actingAs($itAdmin)
             ->get('/?tab=pomec')
@@ -1128,48 +1127,27 @@ class HotelManagementReportTest extends TestCase
             ->assertSee('Main Panel MDP-01')
             ->assertSee('PDAM Main Meter');
 
-        // Staf satu departemen: Engineering/F&B tidak punya menu Laporan, halamannya adalah modulnya.
-        $this->actingAs($staffEng)
-            ->get('/?tab=reports')
-            ->assertOk()
-            ->assertDontSee('id="reports-overview"', false)
-            ->assertSee('data-tab="pomec"', false)
-            ->assertDontSee('data-sidebar-dept="FO"', false)
-            ->assertSee('"activeTab":"pomec"', false);
-        $this->actingAs(User::where('email', 'staff.fnb@swissbel.local')->firstOrFail())
-            ->get('/?tab=reports')->assertOk()->assertSee('"activeTab":"wastage"', false);
-        // IT Admin/GM: baris departemen membuka overview laporannya; modul ada di sub-menu.
-        // Halaman departemen = overview: ringkasan modul + laporan terbaru; filter dan tabel disembunyikan sampai "Semua laporan".
-        $this->actingAs($itAdmin)->get('/?tab=reports&dept=ENG')->assertOk()
-            ->assertSee('"activeTab":"reports"', false)
-            ->assertSee('data-sidebar-module="pomec"', false)
-            ->assertSee('id="reports-dept-module"', false)
-            ->assertSee('id="dept-pomec-trend-chart"', false)
-            ->assertSee('data-dept-list-only class="hidden bg-white', false)
-            ->assertSee('id="reports-dept-recent" data-dept-overview-only class=" ', false);
-        // Ringkasan POMEC sudah di overview departemen: GM/IT Admin tidak lagi punya tab Ringkasan di POMEC, HOD tetap punya.
+        // Menu Laporan Departemen sudah dihapus: tautan lama jatuh ke dashboard untuk semua peran.
+        foreach (['it.admin', 'staff.eng', 'staff.fo'] as $account) {
+            $this->actingAs(User::where('email', "{$account}@swissbel.local")->firstOrFail())
+                ->get('/?tab=reports&dept=FO')
+                ->assertOk()
+                ->assertSee('"activeTab":"dashboard"', false)
+                ->assertDontSee('data-tab="reports"', false)
+                ->assertDontSee('tab-panel-reports', false);
+        }
+        // Setiap modul: Dashboard lebih dulu, lalu rincian, dan Kontrol terakhir; sama untuk GM/IT Admin dan HOD.
         $this->actingAs($itAdmin)->get('/?tab=pomec')->assertOk()
-            ->assertSee('data-pomec-open="electricity"', false)
-            ->assertDontSee('data-pomec-open="all"', false);
+            ->assertSeeInOrder(['data-pomec-open="all"', 'data-pomec-open="electricity"', 'data-pomec-open="control"'], false);
         $this->actingAs(User::where('email', 'hod.eng@swissbel.local')->firstOrFail())->get('/?tab=pomec')->assertOk()
             ->assertSee('data-pomec-open="all"', false);
         // Pola sama untuk Wastage dan Receiving.
         $this->actingAs($itAdmin)->get('/?tab=wastage')->assertOk()
-            ->assertSee('data-wastage-open="compare"', false)
-            ->assertDontSee('data-wastage-open="all"', false);
+            ->assertSeeInOrder(['data-wastage-open="all"', 'data-wastage-open="compare"', 'data-wastage-open="control"'], false);
         $this->actingAs($itAdmin)->get('/?tab=receiving')->assertOk()
-            ->assertSee('data-receiving-tab="documents"', false)
-            ->assertDontSee('data-receiving-tab="overview"', false);
+            ->assertSeeInOrder(['data-receiving-tab="overview"', 'data-receiving-tab="documents"', 'data-receiving-tab="control"'], false);
         $this->actingAs(User::where('email', 'hod.fnb@swissbel.local')->firstOrFail())->get('/?tab=wastage')->assertOk()
             ->assertSee('data-wastage-open="all"', false);
-        // Ringkasan semua departemen tidak memakai mode overview departemen.
-        $this->actingAs($itAdmin)->get('/?tab=reports')->assertOk()
-            ->assertDontSee('data-dept-list-only class="hidden', false);
-        $this->actingAs($itAdmin)->get('/?tab=reports&dept=FNB')->assertOk()->assertSee('"activeTab":"reports"', false);
-        $this->actingAs(User::where('email', 'staff.fo@swissbel.local')->firstOrFail())
-            ->get('/?tab=reports')
-            ->assertOk()
-            ->assertSee('"activeTab":"reports"', false);
 
         $this->actingAs($staffEng)
             ->get('/?tab=dashboard')
@@ -1346,19 +1324,12 @@ class HotelManagementReportTest extends TestCase
             ->assertJsonPath('report.status', 'reviewed');
     }
 
-    public function test_report_history_view_and_it_admin_database_backup_management(): void
+    public function test_it_admin_database_backup_management(): void
     {
         Storage::fake('local');
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
         $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
-
-        // Consolidated report workflow history is visible on ?tab=reports
-        $this->actingAs($gm)
-            ->get('/?tab=reports')
-            ->assertOk()
-            ->assertSee('Histori Alur, Revisi &amp; Verifikasi Laporan', false)
-            ->assertSee('RPT-FO-202611-002');
 
         // Staff cannot create or manage database backups
         $this->actingAs($staffEng)->postJson('/admin/backups')->assertStatus(403);

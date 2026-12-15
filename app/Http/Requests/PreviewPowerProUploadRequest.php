@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\PowerProReportType;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class PreviewPowerProUploadRequest extends FormRequest
 {
@@ -12,14 +14,14 @@ class PreviewPowerProUploadRequest extends FormRequest
     }
 
     /**
-     * @return array<string, array<int, string>>
+     * @return array<string, array<int, mixed>>
      */
     public function rules(): array
     {
         return [
             'files' => ['required', 'array', 'min:1', 'max:31'],
             'files.*' => ['required', 'file', 'max:10240'],
-            'expected_type' => ['nullable', 'string', 'in:DRR,RS'],
+            'expected_type' => ['nullable', Rule::enum(PowerProReportType::class)],
         ];
     }
 

@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Enums\MetricRowType;
 use App\Enums\PowerProReportType;
+use App\Enums\ReportImporter;
 use App\Enums\ReportUploadStatus;
 use App\Models\Department;
 use App\Models\PowerProDailyMetric;
+use App\Models\ReportTypeSetting;
 use App\Models\ReportUpload;
 use App\Models\ReportUploadBatch;
 use App\Models\User;
@@ -236,8 +238,33 @@ class PowerProPhaseOneFoundationTest extends TestCase
         $this->assertNull($upload->review_note);
     }
 
-    public function test_rbac_and_policy_enforce_department_and_role_boundaries_for_drr_and_rs(): void
+    public function test_import_access_defaults_to_it_admin_only(): void
     {
+        $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
+        $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
+
+        $this->assertSame(PowerProReportType::cases(), $itAdmin->uploadablePowerProReportTypes());
+        $this->assertTrue($itAdmin->canAccessDataHub());
+        $this->assertTrue($itAdmin->canManageImportAccess());
+
+        foreach (['staff.fin@swissbel.local', 'hod.fin@swissbel.local', 'staff.fo@swissbel.local', 'hod.fo@swissbel.local', 'gm@swissbel.local'] as $email) {
+            $user = User::where('email', $email)->firstOrFail();
+            $this->assertSame([], $user->uploadablePowerProReportTypes(), $email);
+            $this->assertSame([], $user->reviewablePowerProReportTypes(), $email);
+            $this->assertFalse($user->canAccessDataHub(), $email);
+            $this->assertFalse($user->canManageImportAccess(), $email);
+            $this->assertFalse(Gate::forUser($user)->allows('viewAny', ReportUpload::class), $email);
+        }
+
+        $this->assertFalse(Gate::forUser($gm)->allows('create', [ReportUpload::class, PowerProReportType::Drr]));
+    }
+
+    public function test_department_import_access_enforces_department_and_role_boundaries(): void
+    {
+        foreach ([PowerProReportType::Drr, PowerProReportType::Rs] as $type) {
+            ReportTypeSetting::create(['report_type' => $type->value, 'importer' => ReportImporter::Department, 'requires_approval' => true]);
+        }
+
         $fin = Department::where('code', 'FIN')->firstOrFail();
         $fo = Department::where('code', 'FO')->firstOrFail();
 
@@ -255,67 +282,46 @@ class PowerProPhaseOneFoundationTest extends TestCase
             'is_read_only' => true,
         ]);
 
-        $drrDraft = ReportUpload::factory()->drr()->create([
-            'uploaded_by' => $staffFin->id,
-            'report_date' => '2026-11-01',
-        ]);
-        $drrWaiting = ReportUpload::factory()->drr()->waitingApproval()->create([
-            'uploaded_by' => $staffFin->id,
-            'report_date' => '2026-11-02',
-        ]);
-        $rsWaiting = ReportUpload::factory()->rs()->waitingApproval()->create([
-            'uploaded_by' => $staffFo->id,
-            'report_date' => '2026-11-01',
-        ]);
+        $drrDraft = ReportUpload::factory()->drr()->create(['uploaded_by' => $staffFin->id, 'report_date' => '2026-11-01']);
+        $drrWaiting = ReportUpload::factory()->drr()->waitingApproval()->create(['uploaded_by' => $staffFin->id, 'report_date' => '2026-11-02']);
+        $rsWaiting = ReportUpload::factory()->rs()->waitingApproval()->create(['uploaded_by' => $staffFo->id, 'report_date' => '2026-11-01']);
 
-        // Staff FIN: hanya DRR, tidak bisa RS dan tidak bisa review
-        $this->assertTrue($staffFin->canAccessPowerProImport());
+        // Staf Finance: hanya Daily Revenue Report (Receiving Report tetap IT Admin saja).
+        $this->assertTrue($staffFin->canAccessDataHub());
         $this->assertSame([PowerProReportType::Drr], $staffFin->uploadablePowerProReportTypes());
         $this->assertSame([], $staffFin->reviewablePowerProReportTypes());
-        $this->assertTrue(Gate::forUser($staffFin)->allows('create', [ReportUpload::class, PowerProReportType::Drr]));
         $this->assertFalse(Gate::forUser($staffFin)->allows('create', [ReportUpload::class, PowerProReportType::Rs]));
+        $this->assertFalse(Gate::forUser($staffFin)->allows('create', [ReportUpload::class, PowerProReportType::Receiving]));
         $this->assertTrue(Gate::forUser($staffFin)->allows('submit', $drrDraft));
         $this->assertFalse(Gate::forUser($staffFin)->allows('review', $drrWaiting));
-        $this->assertSame(
-            [$drrDraft->id, $drrWaiting->id],
-            ReportUpload::visibleTo($staffFin)->orderBy('id')->pluck('id')->all()
-        );
+        $this->assertSame([$drrDraft->id, $drrWaiting->id], ReportUpload::visibleTo($staffFin)->orderBy('id')->pluck('id')->all());
 
-        // Staff FO: hanya RS
-        $this->assertTrue($staffFo->canAccessPowerProImport());
         $this->assertSame([PowerProReportType::Rs], $staffFo->uploadablePowerProReportTypes());
-        $this->assertTrue(Gate::forUser($staffFo)->allows('create', [ReportUpload::class, PowerProReportType::Rs]));
-        $this->assertFalse(Gate::forUser($staffFo)->allows('create', [ReportUpload::class, PowerProReportType::Drr]));
         $this->assertSame([$rsWaiting->id], ReportUpload::visibleTo($staffFo)->pluck('id')->all());
 
-        // Staff Read-Only FIN: bisa melihat DRR, tidak bisa upload/submit
-        $this->assertTrue($readOnlyFin->canAccessPowerProImport());
-        $this->assertTrue(Gate::forUser($readOnlyFin)->allows('view', $drrDraft));
+        // Staf read-only: tidak bisa impor maupun submit.
         $this->assertFalse(Gate::forUser($readOnlyFin)->allows('create', [ReportUpload::class, PowerProReportType::Drr]));
         $this->assertFalse(Gate::forUser($readOnlyFin)->allows('submit', $drrDraft));
 
-        // Staff F&B: tidak punya akses ke Power Pro
-        $this->assertFalse($staffFnb->canAccessPowerProImport());
-        $this->assertFalse(Gate::forUser($staffFnb)->allows('viewAny', ReportUpload::class));
+        // Staf F&B: tidak punya akses Data Hub.
+        $this->assertFalse($staffFnb->canAccessDataHub());
         $this->assertSame([], ReportUpload::visibleTo($staffFnb)->pluck('id')->all());
 
-        // HOD FIN & HOD FO: hanya bisa review departemennya sendiri saat waiting_approval
+        // HOD hanya me-review laporan departemennya sendiri.
         $this->assertTrue(Gate::forUser($hodFin)->allows('review', $drrWaiting));
         $this->assertFalse(Gate::forUser($hodFin)->allows('review', $drrDraft));
         $this->assertFalse(Gate::forUser($hodFin)->allows('review', $rsWaiting));
         $this->assertTrue(Gate::forUser($hodFo)->allows('review', $rsWaiting));
         $this->assertFalse(Gate::forUser($hodFo)->allows('review', $drrWaiting));
 
-        // GM & IT Admin: akses penuh semua departemen
-        foreach ([$gm, $itAdmin] as $exec) {
-            $this->assertTrue($exec->canAccessPowerProImport());
-            $this->assertCount(2, $exec->uploadablePowerProReportTypes());
-            $this->assertTrue(Gate::forUser($exec)->allows('review', $drrWaiting));
-            $this->assertTrue(Gate::forUser($exec)->allows('review', $rsWaiting));
-            $this->assertCount(3, ReportUpload::visibleTo($exec)->get());
-        }
+        // GM: approver & pembaca, bukan pengimpor. IT Admin: semuanya.
+        $this->assertSame([], $gm->uploadablePowerProReportTypes());
+        $this->assertSame([PowerProReportType::Drr, PowerProReportType::Rs], $gm->reviewablePowerProReportTypes());
+        $this->assertTrue(Gate::forUser($gm)->allows('review', $rsWaiting));
+        $this->assertCount(3, $itAdmin->uploadablePowerProReportTypes());
+        $this->assertCount(3, ReportUpload::visibleTo($itAdmin)->get());
 
-        // Extra department permission: Staff F&B diberi input FO -> bisa upload RS
+        // Izin departemen tambahan: staf F&B diberi input FO -> bisa impor Room Statistic Report.
         UserDepartmentPermission::create([
             'user_id' => $staffFnb->id,
             'department_id' => $fo->id,

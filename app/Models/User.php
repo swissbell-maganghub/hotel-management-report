@@ -371,8 +371,10 @@ class User extends Authenticatable
         return $this->canApproveAsGm();
     }
 
-    // [POWERPRO-IMPORT] Akses modul Daily Revenue Report (DRR -> FIN) & Room Statistic Report (RS -> FO).
+    // [DATA-HUB] Hak impor & approval per jenis laporan mengikuti Import Access (ReportTypeSetting).
     /**
+     * Jenis laporan yang riwayat impornya boleh dilihat user ini di Data Hub.
+     *
      * @return list<PowerProReportType>
      */
     public function allowedPowerProReportTypes(): array
@@ -381,53 +383,64 @@ class User extends Authenticatable
             return PowerProReportType::cases();
         }
 
-        $deptIdsByCode = $this->powerProDepartmentIdsByCode();
+        $uploadable = $this->uploadablePowerProReportTypes();
+        $reviewable = $this->reviewablePowerProReportTypes();
 
         return array_values(array_filter(
             PowerProReportType::cases(),
-            function (PowerProReportType $type) use ($deptIdsByCode): bool {
-                $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
-
-                return $deptId !== null && $this->canViewDepartment($deptId);
-            }
+            fn (PowerProReportType $type): bool => in_array($type, $uploadable, true) || in_array($type, $reviewable, true)
         ));
     }
 
     /**
+     * IT Admin selalu boleh mengimpor semua laporan. User lain hanya bila laporannya disetel
+     * "staf departemen" dan ia punya hak input di departemen pemilik laporan.
+     *
      * @return list<PowerProReportType>
      */
     public function uploadablePowerProReportTypes(): array
     {
-        if ($this->hasFullAccess()) {
+        if ($this->isItAdmin()) {
             return PowerProReportType::cases();
         }
 
+        // GM membaca & meng-approve; impor dilakukan IT Admin atau staf departemen.
+        if ($this->hasFullAccess()) {
+            return [];
+        }
+
+        $settings = ReportTypeSetting::allByType();
         $deptIdsByCode = $this->powerProDepartmentIdsByCode();
 
         return array_values(array_filter(
             PowerProReportType::cases(),
-            function (PowerProReportType $type) use ($deptIdsByCode): bool {
+            function (PowerProReportType $type) use ($settings, $deptIdsByCode): bool {
                 $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
 
-                return $deptId !== null && $this->canInputDepartment($deptId);
+                return $settings[$type->value]->allowsDepartmentImport()
+                    && $deptId !== null
+                    && $this->canInputDepartment($deptId);
             }
         ));
     }
 
     /**
+     * Hanya laporan yang disetel "perlu approval": HOD departemen pemiliknya, GM, dan IT Admin.
+     *
      * @return list<PowerProReportType>
      */
     public function reviewablePowerProReportTypes(): array
     {
-        if ($this->hasFullAccess()) {
-            return PowerProReportType::cases();
-        }
-
+        $settings = ReportTypeSetting::allByType();
         $deptIdsByCode = $this->powerProDepartmentIdsByCode();
 
         return array_values(array_filter(
             PowerProReportType::cases(),
-            function (PowerProReportType $type) use ($deptIdsByCode): bool {
+            function (PowerProReportType $type) use ($settings, $deptIdsByCode): bool {
+                if (! $settings[$type->value]->requires_approval) {
+                    return false;
+                }
+
                 $deptId = $deptIdsByCode[$type->departmentCode()] ?? null;
 
                 return $deptId !== null && $this->canReviewDepartment($deptId);
@@ -435,9 +448,24 @@ class User extends Authenticatable
         ));
     }
 
-    public function canAccessPowerProImport(): bool
+    /** Menu Data Hub: IT Admin, atau siapa pun yang diberi hak impor/approval lewat Import Access. */
+    public function canAccessDataHub(): bool
     {
-        return count($this->allowedPowerProReportTypes()) > 0;
+        return $this->isItAdmin()
+            || $this->uploadablePowerProReportTypes() !== []
+            || $this->reviewablePowerProReportTypes() !== [];
+    }
+
+    /** Mengatur Import Access (siapa yang mengimpor tiap laporan): khusus IT Admin. */
+    public function canManageImportAccess(): bool
+    {
+        return $this->isItAdmin();
+    }
+
+    /** Angka di Executive Dashboard dipasang IT Admin; GM hanya melihat. */
+    public function canManageExecutiveFigures(): bool
+    {
+        return $this->isItAdmin();
     }
 
     public function canUploadPowerPro(PowerProReportType $type): bool

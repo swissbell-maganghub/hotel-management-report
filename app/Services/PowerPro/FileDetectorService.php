@@ -27,11 +27,14 @@ class FileDetectorService
     ) {}
 
     /**
-     * Validasi magic bytes file asli dan deteksi otomatis jenis laporan (DRR / RS) beserta tanggal laporan.
+     * Validasi magic bytes file asli dan deteksi otomatis jenis laporan beserta tanggal (harian)
+     * atau periode (bulanan, mis. Receiving Report).
      *
      * @return array{
      *     report_type: PowerProReportType,
-     *     report_date: string,
+     *     report_date: ?string,
+     *     period_start: ?string,
+     *     period_end: ?string,
      *     file_hash: string,
      *     file_size: int,
      *     detected_format: string,
@@ -125,7 +128,14 @@ class FileDetectorService
 
         $reportType = $this->detectReportTypeFromRows($rows);
         $this->assertCompleteReport($rows);
-        $reportDate = $this->extractReportDate($rows, $reportType);
+
+        $reportDate = null;
+        $period = ['start' => null, 'end' => null];
+        if ($reportType->isPeriodic()) {
+            $period = $this->extractPeriod($rows, $reportType);
+        } else {
+            $reportDate = $this->extractReportDate($rows, $reportType);
+        }
 
         $fileHash = hash_file('sha256', $absolutePath);
         if ($fileHash === false) {
@@ -135,6 +145,8 @@ class FileDetectorService
         return [
             'report_type' => $reportType,
             'report_date' => $reportDate,
+            'period_start' => $period['start'],
+            'period_end' => $period['end'],
             'file_hash' => $fileHash,
             'file_size' => $fileSize,
             'detected_format' => 'BIFF4',
@@ -173,14 +185,14 @@ class FileDetectorService
 
         if ($extension === 'xls' || $extension === 'xlsx') {
             throw new PowerProImportException(
-                'File berekstensi .'.strtoupper($extension).' tetapi isi aslinya adalah dokumen PDF (%PDF-)'.$truncationDetail.'. Silakan ekspor ulang file Excel mentah (.XLS) DRR atau RS dari Power Pro Solution.',
+                'File berekstensi .'.strtoupper($extension).' tetapi isi aslinya adalah dokumen PDF (%PDF-)'.$truncationDetail.'. Silakan ekspor ulang file Excel mentah (.XLS) dari Power Pro Solution.',
                 'magic_bytes_mismatch_pdf_as_xls',
                 $details
             );
         }
 
         throw new PowerProImportException(
-            'File berformat PDF'.$truncationDetail.' belum diaktifkan pada tahap ini. Saat ini modul Import Power Pro memproses file Excel (.XLS) DRR dan RS.',
+            'File berformat PDF'.$truncationDetail.' belum didukung. PMS Report memproses file Excel (.XLS) mentah dari Power Pro Solution.',
             'unsupported_pdf_stage',
             $details
         );
@@ -215,14 +227,16 @@ class FileDetectorService
         }
 
         if (stripos($headerText, 'Receiving Report') !== false) {
-            throw new PowerProImportException(
-                'File terdeteksi sebagai Receiving Report. Tahap saat ini khusus untuk laporan DRR (Daily Revenue Report) dan RS (Room Statistic Report).',
-                'unsupported_receiving_xls'
-            );
+            return PowerProReportType::Receiving;
         }
 
+        $known = implode(', ', array_map(
+            fn (PowerProReportType $type): string => $type->label(),
+            PowerProReportType::cases()
+        ));
+
         throw new PowerProImportException(
-            'Jenis laporan Power Pro tidak dikenali. Pastikan file adalah Daily Revenue Report (DRR) atau Room Statistic Report (RS).',
+            "Jenis laporan Power Pro tidak dikenali. Laporan yang didukung: {$known}.",
             'unknown_report_type'
         );
     }
@@ -289,8 +303,40 @@ class FileDetectorService
         }
 
         throw new PowerProImportException(
-            'Tanggal laporan tidak ditemukan di header file '.$reportType->value.'.',
+            'Tanggal laporan tidak ditemukan di header file '.$reportType->label().'.',
             'missing_report_date'
+        );
+    }
+
+    /**
+     * Periode laporan bulanan dari header, mis. "Period : 01-Nov to 30-Nov-2026".
+     * Tahun tanggal awal mengikuti tahun tanggal akhir bila tidak dicantumkan.
+     *
+     * @param  array<int, array<int, string|float>>  $rows
+     * @return array{start: string, end: string}
+     */
+    private function extractPeriod(array $rows, PowerProReportType $reportType): array
+    {
+        foreach (array_slice($rows, 0, 8, true) as $cols) {
+            foreach ($cols as $val) {
+                if (! is_string($val) || ! preg_match('/Period\s*:\s*(\d{1,2}-[A-Za-z]{3})(-\d{4})?\s+to\s+(\d{1,2}-[A-Za-z]{3})-(\d{4})/i', $val, $m)) {
+                    continue;
+                }
+
+                $endYear = $m[4];
+                $startYear = $m[2] !== '' ? ltrim($m[2], '-') : $endYear;
+                $start = $this->parseDateValue(str_pad($m[1], 6, '0', STR_PAD_LEFT)."-{$startYear}");
+                $end = $this->parseDateValue(str_pad($m[3], 6, '0', STR_PAD_LEFT)."-{$endYear}");
+
+                if ($start !== null && $end !== null && $start <= $end) {
+                    return ['start' => $start, 'end' => $end];
+                }
+            }
+        }
+
+        throw new PowerProImportException(
+            'Periode laporan tidak ditemukan di header file '.$reportType->label().'.',
+            'missing_report_period'
         );
     }
 

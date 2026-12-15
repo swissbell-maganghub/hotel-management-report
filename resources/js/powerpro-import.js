@@ -1,5 +1,6 @@
-// [POWERPRO-IMPORT] Modul interaktif untuk sub-menu Finance -> Daily Revenue Report (DRR)
-// dan Front Office -> Room Statistic Report (RS).
+// [DATA-HUB] Halaman PMS Report: katalog laporan, unggah, antrean approval, riwayat (dipaginasi server), dan
+// Hak Unggah. Nama, deskripsi, dan angka kunci tiap laporan datang dari server, jadi laporan baru tidak perlu
+// mengubah file ini. Label laporan selalu nama lengkap.
 
 (() => {
     const moduleRoots = Array.from(document.querySelectorAll('[data-powerpro-module]'));
@@ -17,10 +18,11 @@
     const routes = bootstrap.powerProRoutes || {};
     const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
-    let uploads = Array.isArray(bootstrap.powerProUploads) ? [...bootstrap.powerProUploads] : [];
-    let currentModalUpload = null;
-    let currentModalMetrics = [];
-    let currentModalRowFilter = 'all';
+    let historyItems = [];
+    let historyMeta = null;
+    let queueItems = [];
+    // Daftar laporan dirender server: setelah data berubah, muat ulang saat dibuka.
+    let serverViewsStale = false;
 
     const t = (id, en) => (isEn ? en : id);
 
@@ -67,32 +69,24 @@
         return `<span class="inline-flex items-center px-2 py-0.5 rounded-full border text-2xs font-semibold ${cls}">${escapeHtml(label || status)}</span>`;
     };
 
-    const typeBadge = (type) => {
-        const cls = type === 'DRR'
-            ? 'bg-teal/10 text-teal border-teal/25'
-            : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-400/25';
-        return `<span class="inline-flex items-center px-2 py-0.5 rounded-lg border font-mono-num text-2xs font-bold ${cls}">${escapeHtml(type)}</span>`;
+    /** Nama laporan polos: warna hanya dipakai untuk status, supaya tidak tertukar. */
+    const typeBadge = (type, label) => `<span class="text-xs font-bold text-navy dark:text-white whitespace-nowrap">${escapeHtml(label || type)}</span>`;
+
+    /** Tanggal laporan harian, atau periode untuk laporan bulanan (Receiving Report). */
+    const fmtDate = (iso, withYear = true) => new Date(`${String(iso).slice(0, 10)}T00:00:00`)
+        .toLocaleDateString(isEn ? 'en-GB' : 'id-ID', { day: '2-digit', month: 'short', ...(withYear && { year: 'numeric' }) });
+    const slotText = (item) => {
+        if (item?.report_date) return fmtDate(item.report_date);
+        if (item?.period_start) return `${fmtDate(item.period_start, false)} – ${fmtDate(item.period_end)}`;
+        return '-';
     };
 
-    const renderKeyFiguresInline = (reportType, summary) => {
-        const s = summary || {};
-        if (reportType === 'DRR') {
-            return `
-                <div class="space-y-0.5 font-mono-num text-2xs">
-                    <div><span class="text-slate-400">Room (Nett):</span> <span class="font-semibold text-navy dark:text-white">${fmtRp(s.room_revenue_today)}</span></div>
-                    <div><span class="text-slate-400">F&amp;B:</span> <span class="font-semibold text-slate-700 dark:text-slate-200">${fmtRp(s.fb_revenue_today)}</span></div>
-                    <div><span class="text-slate-400">Total Rev:</span> <span class="font-bold text-teal">${fmtRp(s.total_revenue_today)}</span></div>
-                </div>
-            `;
-        }
-        return `
-            <div class="space-y-0.5 font-mono-num text-2xs">
-                <div><span class="text-slate-400">Sold / Occ:</span> <span class="font-semibold text-navy dark:text-white">${fmtNum(s.room_sold_today)} / ${fmtPct(s.occupancy_pct_today)}</span></div>
-                <div><span class="text-slate-400">ADR:</span> <span class="font-semibold text-slate-700 dark:text-slate-200">${fmtRp(s.adr_today)}</span></div>
-                <div><span class="text-slate-400">Room (Incl. SC):</span> <span class="font-bold text-indigo-600 dark:text-indigo-300">${fmtRp(s.room_revenue_gross_today)}</span></div>
-            </div>
-        `;
-    };
+    /** Angka kunci pertama (disusun server per jenis laporan). */
+    const renderKeyFiguresInline = (highlights, count = 3) => `
+        <div class="space-y-0.5 font-mono-num text-2xs">
+            ${(highlights || []).slice(0, count).map((h) => `<div><span class="text-slate-400">${escapeHtml(h.label)}:</span> <span class="font-semibold text-navy dark:text-white">${escapeHtml(h.value)}</span></div>`).join('')}
+        </div>
+    `;
 
     // ------------------------------------------------------------------
     // Struktur data lengkap (dipakai di Preview sebelum simpan & Modal Detail)
@@ -200,17 +194,6 @@
                 sections: Array.from(g.sections.entries()).map(([name, rows]) => ({ name, rows })),
             }))
             .filter((g) => g.sections.length > 0 || g.footers.length > 0);
-    };
-
-    const describeStructure = (metrics, reportType) => {
-        const groups = buildMetricGroups(metrics, reportType);
-        return {
-            groups: groups.length,
-            sections: groups.reduce((n, g) => n + g.sections.length, 0),
-            detail: metrics.filter((m) => m.row_type === 'detail').length,
-            subtotal: metrics.filter((m) => m.row_type === 'subtotal').length,
-            grand: metrics.filter((m) => m.row_type === 'grand_total').length,
-        };
     };
 
     /**
@@ -477,20 +460,103 @@
         });
     };
 
-    const renderStructureChips = (metrics, reportType) => {
-        const s = describeStructure(metrics, reportType);
-        const chip = (label, value, cls) => `
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-2xs font-semibold ${cls}">
-                <span class="font-mono-num">${value}</span> ${label}
-            </span>`;
-        return [
-            chip(t('grup', 'groups'), s.groups, 'bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'),
-            chip('section', s.sections, 'bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'),
-            chip('detail', s.detail, 'bg-white dark:bg-white/5 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'),
-            chip('subtotal', s.subtotal, 'bg-slate-50 dark:bg-white/10 border-slate-200 dark:border-white/15 text-navy dark:text-slate-100'),
-            chip('grand total', s.grand, 'bg-navy/5 dark:bg-teal/10 border-navy/15 dark:border-teal/25 text-navy dark:text-teal'),
-        ].join('');
+    /**
+     * Tabel baris item Receiving Report, dikelompokkan per dokumen dengan subtotal.
+     * Dipaginasi per dokumen: satu bulan bisa ribuan baris, merender semuanya membuat halaman macet.
+     */
+    const RECEIVING_DOCS_PER_PAGE = 25;
+    const renderReceivingLinesTable = (lines, search = '', page = 0) => {
+        const q = search.trim().toLowerCase();
+        const visible = (lines || []).filter((l) => !q || `${l.document_number} ${l.supplier_name} ${l.part_number} ${l.item_name} ${l.document_date}`.toLowerCase().includes(q));
+        if (visible.length === 0) {
+            return `<div class="py-10 text-center text-xs text-slate-500 dark:text-slate-400">${t('Tidak ada baris yang cocok dengan filter.', 'No rows match the current filter.')}</div>`;
+        }
+
+        const docs = new Map();
+        visible.forEach((l) => {
+            const key = `${l.document_serial}`;
+            if (!docs.has(key)) docs.set(key, { head: l, rows: [], total: 0, issue: false });
+            const d = docs.get(key);
+            d.rows.push(l);
+            d.total += Number(l.amount) || 0;
+            d.issue = d.issue || Boolean(l.has_issue);
+        });
+
+        const allDocs = Array.from(docs.values());
+        const pageCount = Math.ceil(allDocs.length / RECEIVING_DOCS_PER_PAGE);
+        const current = Math.min(Math.max(page, 0), pageCount - 1);
+        const first = current * RECEIVING_DOCS_PER_PAGE;
+        const pageDocs = allDocs.slice(first, first + RECEIVING_DOCS_PER_PAGE);
+
+        const pagerButton = (target, label, ariaLabel, disabled) => `<button type="button" data-pp-lines-page="${target}" aria-label="${escapeHtml(ariaLabel)}" ${disabled ? 'disabled' : ''}
+            class="px-3 py-1 rounded-lg border border-slate-200 dark:border-white/10 font-bold text-navy dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer disabled:opacity-40 disabled:cursor-default">${label}</button>`;
+        const pager = `
+            <div class="sticky bottom-0 flex items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-[#161F2E] border-t border-slate-200 dark:border-white/10 text-2xs">
+                <span class="font-mono-num text-slate-500 dark:text-slate-400">${t('Dokumen', 'Documents')} ${first + 1}–${first + pageDocs.length} ${t('dari', 'of')} ${allDocs.length}</span>
+                <span class="flex items-center gap-2">
+                    ${pagerButton(current - 1, '&lsaquo;', t('Halaman sebelumnya', 'Previous page'), current === 0)}
+                    <span class="font-mono-num font-semibold text-navy dark:text-white">${current + 1} / ${pageCount}</span>
+                    ${pagerButton(current + 1, '&rsaquo;', t('Halaman berikutnya', 'Next page'), current === pageCount - 1)}
+                </span>
+            </div>`;
+
+        const body = pageDocs.map((d) => `
+            <tr class="bg-slate-50/80 dark:bg-white/[0.04] border-t border-slate-200/80 dark:border-white/10">
+                <td colspan="4" class="py-2 px-3">
+                    <span class="font-mono-num font-bold text-navy dark:text-white">${escapeHtml(d.head.document_number)}</span>
+                    <span class="font-mono-num text-2xs text-slate-400">#${escapeHtml(d.head.document_serial)}</span>
+                    <span class="text-slate-400 mx-1">&bull;</span>
+                    <span class="font-mono-num text-slate-600 dark:text-slate-300">${escapeHtml(d.head.document_date)}</span>
+                    <span class="text-slate-400 mx-1">&bull;</span>
+                    <span class="font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(d.head.supplier_name)}</span>
+                    ${d.issue ? `<span class="ml-2 px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-2xs font-semibold" title="${escapeHtml(t('Jumlah item tidak sama dengan subtotal di file; periksa file asli.', 'Item total does not match the file subtotal; check the source file.'))}">${t('Perlu dicek', 'Check')}</span>` : ''}
+                </td>
+                <td colspan="2" class="py-2 px-3 text-right font-mono-num font-bold text-navy dark:text-white">${fmtRp(d.total)}</td>
+            </tr>
+            ${d.rows.map((l) => `
+                <tr class="text-slate-700 dark:text-slate-300 hover:bg-teal/[0.05]">
+                    <td class="py-1.5 pl-6 pr-3 font-mono-num text-slate-500">${escapeHtml(l.part_number)}</td>
+                    <td class="py-1.5 px-3">${escapeHtml(l.item_name)}</td>
+                    <td class="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">${fmtNum(l.quantity, 2)} ${escapeHtml(l.unit || '')}</td>
+                    <td class="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">${fmtRp(l.price)}</td>
+                    <td class="py-1.5 px-3"></td>
+                    <td class="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">${fmtRp(l.amount)}</td>
+                </tr>
+            `).join('')}
+        `).join('');
+
+        return `
+            <table class="w-full text-left border-collapse text-xs">
+                <thead class="sticky top-0 z-10 bg-slate-100 dark:bg-[#1E293B] text-2xs uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    <tr>
+                        <th class="py-2 px-3 font-bold">Part Number</th>
+                        <th class="py-2 px-3 font-bold">Item</th>
+                        <th class="py-2 px-3 font-bold text-right">Qty</th>
+                        <th class="py-2 px-3 font-bold text-right">${t('Harga', 'Price')}</th>
+                        <th class="py-2 px-3"></th>
+                        <th class="py-2 px-3 font-bold text-right">${t('Nilai', 'Amount')}</th>
+                    </tr>
+                </thead>
+                <tbody>${body}</tbody>
+            </table>
+            ${pager}
+        `;
     };
+
+    /** Render ke wadah dan ingat datanya, supaya tombol halaman bisa merender ulang. */
+    const paintReceivingLines = (container, lines, search = '', page = 0) => {
+        container.ppLines = { lines, search };
+        container.innerHTML = renderReceivingLinesTable(lines, search, page);
+        container.scrollTop = 0;
+    };
+
+    document.addEventListener('click', (e) => {
+        const button = e.target?.closest?.('[data-pp-lines-page]');
+        const container = button?.closest('[data-pp-lines-table]');
+        if (container?.ppLines) {
+            paintReceivingLines(container, container.ppLines.lines, container.ppLines.search, Number(button.dataset.ppLinesPage));
+        }
+    });
 
     const modules = moduleRoots.map((root) => ({
         root,
@@ -509,49 +575,39 @@
         mod.root.querySelectorAll('.pp-subtab-btn').forEach((btn) => {
             const active = btn.dataset.ppSubtab === subtabKey;
             btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-            btn.className = 'pp-subtab-btn inline-flex items-center gap-1.5 px-3.5 py-2.5 -mb-px border-b-2 text-xs font-semibold whitespace-nowrap transition cursor-pointer ' +
-                (active
-                    ? 'border-teal text-navy dark:text-white'
-                    : 'border-transparent text-slate-500 hover:text-navy dark:hover:text-white');
         });
+
+        // `view` hanya untuk membuka halaman: kalau ditinggal, refresh melempar kembali ke tab lama.
+        const url = new URL(window.location.href);
+        url.searchParams.delete('view');
+        window.history.replaceState(window.history.state, '', url);
     };
 
-    const renderModule = (mod) => {
-        const modUploads = uploads.filter((u) => u.report_type === mod.type);
-        const waitingForMe = modUploads.filter((u) => u.status === 'waiting_approval' && u.can_review).length;
-        const waitingAll = modUploads.filter((u) => u.status === 'waiting_approval').length;
-        const approvedCount = modUploads.filter((u) => u.status === 'approved').length;
-        const revisionCount = modUploads.filter((u) => u.status === 'revision_needed').length;
-
-        const setRoleText = (role, val) => {
-            const el = mod.q(role);
-            if (el) el.textContent = String(val);
-        };
-
-        setRoleText('stat-total', modUploads.length);
-        setRoleText('stat-waiting', mod.root.dataset.canReview === '1' ? waitingForMe : waitingAll);
-        setRoleText('stat-approved', approvedCount);
-        setRoleText('stat-revision', revisionCount);
-
+    const renderQueue = (mod) => {
+        // Halaman laporan hanya menampilkan antrean laporannya; badge menu memakai seluruh antrean.
+        const mine = queueItems.filter((u) => u.can_review);
+        const here = mine.filter((u) => mod.type === 'ALL' || u.report_type === mod.type);
+        const waitingForMe = here.length;
         const pill = mod.q('approval-pill');
         if (pill) {
             pill.textContent = String(waitingForMe);
             pill.classList.toggle('hidden', waitingForMe <= 0);
         }
-
-        document.querySelectorAll(`[data-pp-badge="${mod.type}"]`).forEach((badge) => {
-            badge.textContent = String(waitingForMe);
-            badge.classList.toggle('hidden', waitingForMe <= 0);
+        document.querySelectorAll('[data-pp-badge]').forEach((badge) => {
+            const key = badge.dataset.ppBadge;
+            const count = key === 'DATA_HUB' ? mine.length : mine.filter((u) => u.report_type === key).length;
+            badge.textContent = String(count);
+            badge.classList.toggle('hidden', count <= 0);
         });
 
         // Approval Queue
         const approvalList = mod.q('approval-list');
         if (approvalList) {
-            const queue = modUploads.filter((u) => u.status === 'waiting_approval' && u.can_review);
+            const queue = here;
             if (queue.length === 0) {
                 approvalList.innerHTML = `
                     <div class="rounded-xl border border-dashed border-slate-200 dark:border-white/15 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                        ${t(`Tidak ada laporan ${mod.type} yang menunggu persetujuan Anda saat ini.`, `There are no ${mod.type} reports waiting for your approval right now.`)}
+                        ${t('Tidak ada unggahan yang menunggu persetujuan Anda saat ini.', 'There are no uploads waiting for your approval right now.')}
                     </div>
                 `;
             } else {
@@ -559,106 +615,111 @@
                     <div class="rounded-xl border border-amber-200/80 dark:border-amber-400/20 bg-amber-50/30 dark:bg-amber-500/5 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div class="space-y-1.5 min-w-0 flex-1">
                             <div class="flex flex-wrap items-center gap-2">
-                                ${typeBadge(u.report_type)}
-                                <span class="font-mono-num text-xs font-bold text-navy dark:text-white">${escapeHtml(u.report_date || '-')}</span>
-                                <span class="text-2xs font-mono-num px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300">v${u.version}</span>
+                                ${typeBadge(u.report_type, u.report_label)}
+                                <span class="font-mono-num text-xs font-bold text-navy dark:text-white">${escapeHtml(slotText(u))}</span>
+                                <span class="text-2xs font-mono-num px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300">${t('Versi', 'Version')} ${u.version}</span>
                                 <span class="text-xs text-slate-600 dark:text-slate-300 truncate">${escapeHtml(u.original_filename)}</span>
                             </div>
                             <div class="text-2xs text-slate-500 dark:text-slate-400">
                                 ${t('Diunggah oleh', 'Uploaded by')} <span class="font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(u.uploader_name || '-')}</span>
                                 (${escapeHtml(u.created_at || '-')})
                             </div>
-                            <div class="pt-1">${renderKeyFiguresInline(u.report_type, u.parsed_summary)}</div>
+                            <div class="pt-1">${renderKeyFiguresInline(u.highlights)}</div>
                         </div>
                         <div class="flex flex-wrap items-center gap-2 shrink-0">
-                            <button type="button" data-pp-action="detail" data-pp-id="${u.id}"
+                            <a href="${routes.report}/${u.id}"
                                 class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-transparent hover:bg-slate-50 text-xs font-semibold text-navy dark:text-slate-200 transition cursor-pointer">
-                                ${t('Lihat Detail', 'Inspect Metrics')}
-                            </button>
-                            <button type="button" data-pp-action="revision" data-pp-id="${u.id}"
-                                class="px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-400/30 bg-rose-50 dark:bg-rose-500/10 hover:bg-rose-100 text-xs font-semibold text-crimson-dark dark:text-rose-300 transition cursor-pointer">
-                                ${t('Minta Revisi', 'Request Revision')}
-                            </button>
+                                ${t('Buka Laporan', 'Open Report')}
+                            </a>
                             <button type="button" data-pp-action="approve" data-pp-id="${u.id}"
                                 class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
-                                Approve
+                                ${t('Setujui', 'Approve')}
                             </button>
                         </div>
                     </div>
                 `).join('');
             }
         }
+    };
 
-        // History Table
+    const renderPager = (mod) => {
+        const pager = mod.q('history-pager');
+        if (!pager) return;
+        if (!historyMeta || historyMeta.total === 0) {
+            pager.innerHTML = '';
+            return;
+        }
+        const button = (page, label, aria, disabled) => `<button type="button" data-pp-history-page="${page}" aria-label="${escapeHtml(aria)}" ${disabled ? 'disabled' : ''}
+            class="min-w-8 h-8 px-2 rounded-lg border border-slate-200 dark:border-white/10 font-bold text-navy dark:text-slate-200 hover:border-crimson cursor-pointer disabled:opacity-40 disabled:cursor-default">${label}</button>`;
+        pager.innerHTML = `
+            <span class="font-mono-num text-slate-500 dark:text-slate-400">${historyMeta.from}–${historyMeta.to} ${t('dari', 'of')} ${historyMeta.total} ${t('unggahan', 'uploads')}</span>
+            <span class="flex items-center gap-2">
+                ${button(historyMeta.current_page - 1, '&lsaquo;', t('Halaman sebelumnya', 'Previous page'), historyMeta.current_page === 1)}
+                <span class="font-mono-num font-semibold text-navy dark:text-white">${historyMeta.current_page} / ${historyMeta.last_page}</span>
+                ${button(historyMeta.current_page + 1, '&rsaquo;', t('Halaman berikutnya', 'Next page'), historyMeta.current_page === historyMeta.last_page)}
+            </span>
+        `;
+    };
+
+    const renderHistory = (mod) => {
         const tbody = mod.q('history-tbody');
-        if (tbody) {
-            const filterStatus = mod.q('filter-status')?.value || '';
-            const filterSearch = (mod.q('filter-search')?.value || '').trim().toLowerCase();
+        if (!tbody) return;
 
-            const filtered = modUploads.filter((u) => {
-                if (filterStatus && u.status !== filterStatus) return false;
-                if (filterSearch) {
-                    const hay = `${u.report_date || ''} ${u.original_filename || ''} ${u.uploader_name || ''}`.toLowerCase();
-                    if (!hay.includes(filterSearch)) return false;
-                }
-                return true;
-            });
-
-            if (filtered.length === 0) {
-                tbody.innerHTML = `
-                    <tr>
-                        <td colspan="7" class="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                            ${t(`Belum ada riwayat unggahan ${mod.type} yang cocok dengan filter.`, `No ${mod.type} uploads match the selected filters.`)}
-                        </td>
-                    </tr>
-                `;
-            } else {
-                tbody.innerHTML = filtered.map((u) => `
+        if (historyItems.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="6" class="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                        ${t('Belum ada riwayat unggah yang cocok dengan filter.', 'No uploads match the selected filters.')}
+                    </td>
+                </tr>
+            `;
+        } else {
+                tbody.innerHTML = historyItems.map((u) => `
                     <tr class="hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition ${mod.selectedIds.has(u.id) ? 'bg-rose-50/60 dark:bg-rose-500/5' : ''}">
                         <td class="py-3 pl-3 pr-1 w-8">
                             ${u.can_delete ? `
                                 <input type="checkbox" data-pp-select-id="${u.id}" ${mod.selectedIds.has(u.id) ? 'checked' : ''}
                                     class="rounded border-slate-300 text-crimson-dark focus:ring-rose-300 cursor-pointer"
-                                    aria-label="${escapeHtml(t('Pilih laporan', 'Select report'))} ${escapeHtml(u.report_date || '')}">
+                                    aria-label="${escapeHtml(t('Pilih unggahan', 'Select upload'))} ${escapeHtml(u.report_label || '')} ${escapeHtml(slotText(u))}">
                             ` : ''}
                         </td>
-                        <td class="py-3 px-3 font-mono-num font-bold text-navy dark:text-white whitespace-nowrap">${escapeHtml(u.report_date || '-')}</td>
+                        <td class="py-3 px-3 space-y-1">
+                            <div>${typeBadge(u.report_type, u.report_label)}</div>
+                            <div class="font-mono-num font-bold text-navy dark:text-white whitespace-nowrap">${escapeHtml(slotText(u))}</div>
+                        </td>
                         <td class="py-3 px-3">
                             <div class="font-semibold text-navy dark:text-slate-100 max-w-[220px] truncate" title="${escapeHtml(u.original_filename)}">${escapeHtml(u.original_filename)}</div>
-                            <div class="text-2xs font-mono-num text-slate-400">v${u.version} &bull; ${escapeHtml(u.created_at || '-')}</div>
+                            <div class="text-2xs text-slate-500 dark:text-slate-400">${t('Versi', 'Version')} ${u.version} &middot; ${escapeHtml(u.created_at || '-')}</div>
+                            <div class="text-2xs text-slate-400">${t('oleh', 'by')} ${escapeHtml(u.uploader_name || '-')}${u.reviewer_name && u.reviewer_name !== u.uploader_name ? ` &middot; ${t('diperiksa', 'reviewed by')} ${escapeHtml(u.reviewer_name)}` : ''}</div>
                         </td>
-                        <td class="py-3 px-3">${renderKeyFiguresInline(u.report_type, u.parsed_summary)}</td>
+                        <td class="py-3 px-3">${renderKeyFiguresInline(u.highlights, 1)}</td>
                         <td class="py-3 px-3">
                             <div class="space-y-1">
                                 ${statusBadge(u.status, u.status_label)}
                                 ${u.review_note ? `<div class="text-2xs text-slate-500 dark:text-slate-400 max-w-[200px] break-words">"${escapeHtml(u.review_note)}"</div>` : ''}
                             </div>
                         </td>
-                        <td class="py-3 px-3 text-2xs text-slate-600 dark:text-slate-300">
-                            <div>${escapeHtml(u.uploader_name || '-')}</div>
-                            ${u.reviewer_name ? `<div class="text-slate-400">${t('Review:', 'Reviewed:')} ${escapeHtml(u.reviewer_name)}</div>` : ''}
-                        </td>
                         <td class="py-3 px-3 text-right whitespace-nowrap">
                             <div class="inline-flex items-center gap-1.5">
-                                <button type="button" data-pp-action="detail" data-pp-id="${u.id}"
+                                <a href="${routes.report}/${u.id}"
                                     class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-2xs font-semibold text-navy dark:text-slate-200 cursor-pointer">
-                                    Detail
-                                </button>
+                                    ${t('Lihat', 'View')}
+                                </a>
                                 ${u.can_submit ? `
                                     <button type="button" data-pp-action="submit" data-pp-id="${u.id}"
                                         class="px-2.5 py-1 rounded-lg bg-navy hover:bg-navy-light text-white text-2xs font-semibold cursor-pointer">
-                                        Submit
+                                        ${t('Ajukan', 'Submit')}
                                     </button>
                                 ` : ''}
                                 ${u.can_review ? `
                                     <button type="button" data-pp-action="approve" data-pp-id="${u.id}"
                                         class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-semibold cursor-pointer">
-                                        Approve
+                                        ${t('Setujui', 'Approve')}
                                     </button>
                                 ` : ''}
                                 ${u.can_delete ? `
                                     <button type="button" data-pp-action="delete" data-pp-id="${u.id}"
-                                        class="px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-400/25 text-crimson-dark dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-2xs font-semibold cursor-pointer">
+                                        class="px-2 py-1 rounded-lg text-slate-400 hover:text-crimson-dark dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-2xs font-semibold cursor-pointer">
                                         ${t('Hapus', 'Delete')}
                                     </button>
                                 ` : ''}
@@ -666,52 +727,82 @@
                         </td>
                     </tr>
                 `).join('');
-            }
-
-            // Sinkronkan pilihan hapus massal dengan baris yang tampil & masih boleh dihapus.
-            const deletableVisibleIds = filtered.filter((u) => u.can_delete).map((u) => u.id);
-            const deletableAllIds = new Set(modUploads.filter((u) => u.can_delete).map((u) => u.id));
-            mod.selectedIds.forEach((id) => {
-                if (!deletableAllIds.has(id)) mod.selectedIds.delete(id);
-            });
-
-            const selectAll = mod.q('select-all');
-            if (selectAll) {
-                const selectedVisible = deletableVisibleIds.filter((id) => mod.selectedIds.has(id)).length;
-                selectAll.disabled = deletableVisibleIds.length === 0;
-                selectAll.checked = deletableVisibleIds.length > 0 && selectedVisible === deletableVisibleIds.length;
-                selectAll.indeterminate = selectedVisible > 0 && selectedVisible < deletableVisibleIds.length;
-            }
-
-            const bulkBar = mod.q('bulk-bar');
-            if (bulkBar) {
-                bulkBar.classList.toggle('hidden', mod.selectedIds.size === 0);
-            }
-            const bulkCount = mod.q('bulk-count');
-            if (bulkCount) bulkCount.textContent = String(mod.selectedIds.size);
         }
+
+        // Pilihan hapus massal hanya berlaku untuk baris di halaman yang sedang tampil.
+        const deletableIds = historyItems.filter((u) => u.can_delete).map((u) => u.id);
+        mod.selectedIds.forEach((id) => {
+            if (!deletableIds.includes(id)) mod.selectedIds.delete(id);
+        });
+
+        const selectAll = mod.q('select-all');
+        if (selectAll) {
+            selectAll.disabled = deletableIds.length === 0;
+            selectAll.checked = deletableIds.length > 0 && mod.selectedIds.size === deletableIds.length;
+            selectAll.indeterminate = mod.selectedIds.size > 0 && mod.selectedIds.size < deletableIds.length;
+        }
+        mod.q('bulk-bar')?.classList.toggle('hidden', mod.selectedIds.size === 0);
+        const bulkCount = mod.q('bulk-count');
+        if (bulkCount) bulkCount.textContent = String(mod.selectedIds.size);
+        renderPager(mod);
     };
 
-    const renderAll = () => {
-        modules.forEach(renderModule);
+    const fetchUploads = async (params) => {
+        const res = await fetch(`${routes.index}?${new URLSearchParams(params)}`, { headers: { Accept: 'application/json' } });
+        return res.ok ? res.json() : null;
     };
 
-    const upsertUploads = (incoming) => {
-        const list = Array.isArray(incoming) ? incoming : [incoming];
-        list.forEach((item) => {
-            if (!item || !item.id) return;
-            const idx = uploads.findIndex((u) => u.id === item.id);
-            if (idx >= 0) {
-                uploads[idx] = item;
-            } else {
-                uploads.unshift(item);
-            }
+    const loadHistory = async (mod, page = mod.historyPage || 1) => {
+        const params = { page: String(page) };
+        const type = mod.q('filter-type')?.value;
+        const status = mod.q('filter-status')?.value;
+        const search = mod.q('filter-search')?.value.trim();
+        if (type) params.type = type;
+        if (status) params.status = status;
+        if (search) params.q = search;
+
+        const request = (mod.historyRequest = (mod.historyRequest || 0) + 1);
+        const data = await fetchUploads(params).catch(() => null);
+        if (!data || request !== mod.historyRequest) return;
+        // Halaman terakhir bisa kosong setelah penghapusan: mundur satu kali.
+        if (data.uploads.length === 0 && data.meta.current_page > data.meta.last_page) {
+            await loadHistory(mod, data.meta.last_page);
+            return;
+        }
+
+        mod.historyPage = data.meta.current_page;
+        historyItems = data.uploads;
+        historyMeta = data.meta;
+        renderHistory(mod);
+    };
+
+    const loadQueue = async (mod) => {
+        if (mod.root.dataset.canReview !== '1') return;
+        const data = await fetchUploads({ status: 'waiting_approval', per_page: '100' }).catch(() => null);
+        if (!data) return;
+        queueItems = data.uploads;
+        renderQueue(mod);
+    };
+
+    const reload = (mod) => Promise.all([loadHistory(mod), loadQueue(mod)]);
+
+    /** Setelah data berubah: daftar laporan perlu dimuat ulang, riwayat & antrean diambil lagi. */
+    const afterChange = () => {
+        serverViewsStale = true;
+        modules.forEach(reload);
+    };
+
+    /** Pencarian untuk daftar laporan dan daftar pilihan unggah. */
+    const applyFilter = (scope) => {
+        const query = scope.querySelector('[data-filter-input]')?.value.trim().toLowerCase() || '';
+        let visible = 0;
+
+        scope.querySelectorAll('[data-filter-item]').forEach((item) => {
+            const show = !query || (item.dataset.search || '').includes(query);
+            item.classList.toggle('hidden', !show);
+            if (show) visible += 1;
         });
-        uploads.sort((a, b) => {
-            const dCmp = String(b.report_date || '').localeCompare(String(a.report_date || ''));
-            return dCmp !== 0 ? dCmp : (b.id - a.id);
-        });
-        renderAll();
+        scope.querySelector('[data-filter-empty]')?.classList.toggle('hidden', visible > 0);
     };
 
     const renderPreviewItems = (mod) => {
@@ -731,9 +822,9 @@
 
         area.classList.remove('hidden');
         metaEl.textContent = t(
-            `${validItems.length} file ${mod.type} valid siap disimpan, ${errorItems.length} file ditolak.`,
-            `${validItems.length} valid ${mod.type} file(s) ready, ${errorItems.length} rejected.`
-        );
+            `${validItems.length} file siap. Yang dicentang akan diterbitkan.`,
+            `${validItems.length} file(s) ready. Ticked files will be published.`
+        ) + (errorItems.length ? t(` ${errorItems.length} file ditolak.`, ` ${errorItems.length} rejected.`) : '');
         commitBar.classList.toggle('hidden', validItems.length === 0 || !mod.previewToken);
 
         listEl.innerHTML = mod.previewItems.map((item) => {
@@ -750,32 +841,22 @@
             }
 
             const s = item.summary || {};
-            const kpis = item.report_type === 'DRR'
-                ? [
-                    { label: 'Room Revenue (Nett)', value: fmtRp(s.room_revenue_today) },
-                    { label: 'F&B Revenue', value: fmtRp(s.fb_revenue_today) },
-                    { label: 'Total Revenue (Today)', value: fmtRp(s.total_revenue_today) },
-                    { label: 'Total Revenue (MTD)', value: fmtRp(s.total_revenue_mtd) },
-                ]
-                : [
-                    { label: 'Room Sold', value: fmtNum(s.room_sold_today) },
-                    { label: 'Occupancy %', value: fmtPct(s.occupancy_pct_today) },
-                    { label: 'ADR', value: fmtRp(s.adr_today) },
-                    { label: 'Room Rev (Incl. 10% SC)', value: fmtRp(s.room_revenue_gross_today) },
-                ];
+            const kpis = item.highlights || [];
 
             return `
                 <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-4 space-y-3">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <label class="flex items-center gap-2.5 cursor-pointer min-w-0">
                             <input type="checkbox" class="pp-preview-check rounded border-slate-300 text-navy focus:ring-teal" value="${item.index}" checked>
-                            ${typeBadge(item.report_type)}
-                            <span class="font-mono-num text-xs font-bold text-navy dark:text-white">${escapeHtml(item.report_date)}</span>
+                            ${typeBadge(item.report_type, item.report_label)}
+                            <span class="font-mono-num text-xs font-bold text-navy dark:text-white">${escapeHtml(slotText(item))}</span>
                             <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">${escapeHtml(item.original_filename)}</span>
                         </label>
                         <div class="flex items-center gap-1.5 text-2xs font-mono-num">
-                            <span class="px-2 py-0.5 rounded-full bg-navy/10 dark:bg-teal/15 text-navy dark:text-teal font-bold">v${item.next_version}</span>
-                            <span class="text-slate-400">${item.metrics_count} ${t('metrik', 'metrics')}</span>
+                            ${item.publishes_immediately
+                                ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-sans font-semibold">${t('Langsung terbit', 'Publishes immediately')}</span>`
+                                : `<span class="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 font-sans font-semibold">${t('Menunggu persetujuan HOD', 'Needs HOD approval')}</span>`}
+                            <span class="px-2 py-0.5 rounded-full bg-navy/10 dark:bg-teal/15 text-navy dark:text-teal font-sans font-bold">${t('Versi', 'Version')} ${item.next_version}</span>
                         </div>
                     </div>
 
@@ -783,12 +864,12 @@
                         <div class="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/25 px-3 py-2 text-2xs text-amber-800 dark:text-amber-200 font-medium">
                             ${item.has_approved_version
                                 ? t(
-                                    `Peringatan Revisi: Sudah ada ${item.report_type} tanggal ${item.report_date} yang Disetujui. Jika v${item.next_version} disetujui HOD, versi lama otomatis berubah menjadi Digantikan.`,
-                                    `Revision Warning: An Approved ${item.report_type} already exists for ${item.report_date}. Once v${item.next_version} is approved by HOD, the older version becomes Superseded.`
+                                    `Peringatan Revisi: ${item.report_label} ${slotText(item)} sudah terbit. Saat versi ${item.next_version} terbit, versi lama otomatis berubah menjadi Digantikan.`,
+                                    `Revision Warning: ${item.report_label} ${slotText(item)} is already published. Once version ${item.next_version} is published, the older version becomes Superseded.`
                                 )
                                 : t(
-                                    `Peringatan Revisi: Tanggal ${item.report_date} sudah pernah diunggah sebelumnya. File ini akan disimpan sebagai versi v${item.next_version}.`,
-                                    `Revision Warning: ${item.report_date} was uploaded before. This file will be stored as v${item.next_version}.`
+                                    `Peringatan Revisi: ${item.report_label} ${slotText(item)} sudah pernah diunggah. File ini disimpan sebagai versi ${item.next_version}.`,
+                                    `Revision Warning: ${item.report_label} ${slotText(item)} was uploaded before. This file will be stored as version ${item.next_version}.`
                                 )}
                             ${item.duplicate_hash_warning ? ' ' + t('(Hash file identik dengan unggahan sebelumnya.)', '(Identical file SHA-256 hash detected.)') : ''}
                         </div>
@@ -803,13 +884,28 @@
                         `).join('')}
                     </div>
 
+                    ${Array.isArray(item.lines) && item.lines.length > 0 ? `
+                        <div class="pt-3 border-t border-slate-200/70 dark:border-white/10 space-y-2.5">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                ${s.issue_document_count > 0
+                                    ? `<span class="text-2xs font-semibold text-amber-800 dark:text-amber-300">${t(`${s.issue_document_count} dokumen perlu dicek (jumlah item tidak sama dengan subtotal file).`, `${s.issue_document_count} document(s) need checking (item total differs from file subtotal).`)}</span>`
+                                    : `<span class="text-2xs font-semibold text-emerald-700 dark:text-emerald-300">${t('Semua subtotal dokumen cocok.', 'All document subtotals match.')}</span>`}
+                                <button type="button" data-pp-lines-toggle="${item.index}"
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-teal/30 bg-teal/5 hover:bg-teal/10 text-xs font-semibold text-teal transition cursor-pointer">
+                                    ${t(`Lihat Data Lengkap (${item.lines.length} baris)`, `View Full Data (${item.lines.length} rows)`)}
+                                </button>
+                            </div>
+                            <div data-pp-lines-panel="${item.index}" class="hidden space-y-2">
+                                <input type="search" data-pp-lines-search="${item.index}" placeholder="${escapeHtml(t('Cari dokumen / supplier / item...', 'Search document / supplier / item...'))}"
+                                    class="w-64 px-2.5 py-1.5 text-2xs rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal">
+                                <div data-pp-lines-table="${item.index}" class="max-h-[62vh] overflow-auto rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#161F2E]"></div>
+                            </div>
+                        </div>
+                    ` : ''}
+
                     ${Array.isArray(item.metrics) && item.metrics.length > 0 ? `
                         <div class="pt-3 border-t border-slate-200/70 dark:border-white/10 space-y-3">
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                    <span class="text-2xs font-semibold text-slate-500 dark:text-slate-400 mr-1">${t('Struktur terbaca:', 'Parsed structure:')}</span>
-                                    ${renderStructureChips(item.metrics, item.report_type)}
-                                </div>
+                            <div class="flex flex-wrap items-center gap-2">
                                 <button type="button" data-pp-preview-toggle="${item.index}" aria-expanded="false"
                                     class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-teal/30 bg-teal/5 hover:bg-teal/10 text-xs font-semibold text-teal transition cursor-pointer">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 3v18M4 3h16a1 1 0 011 1v16a1 1 0 01-1 1H4a1 1 0 01-1-1V4a1 1 0 011-1z"/></svg>
@@ -881,6 +977,18 @@
             listEl.dataset.ppPreviewBound = '1';
 
             listEl.addEventListener('click', (e) => {
+                const linesBtn = e.target?.closest?.('[data-pp-lines-toggle]');
+                if (linesBtn) {
+                    const idx = linesBtn.dataset.ppLinesToggle;
+                    const panel = listEl.querySelector(`[data-pp-lines-panel="${idx}"]`);
+                    const tableWrap = listEl.querySelector(`[data-pp-lines-table="${idx}"]`);
+                    const previewItem = mod.previewItems.find((i) => String(i.index) === String(idx));
+                    if (!panel || !tableWrap || !previewItem) return;
+                    if (tableWrap.childElementCount === 0) paintReceivingLines(tableWrap, previewItem.lines);
+                    panel.classList.toggle('hidden');
+                    return;
+                }
+
                 const toggleBtn = e.target?.closest?.('[data-pp-preview-toggle]');
                 if (toggleBtn) {
                     const idx = toggleBtn.dataset.ppPreviewToggle;
@@ -956,6 +1064,15 @@
             });
 
             listEl.addEventListener('input', (e) => {
+                const linesSearch = e.target?.closest?.('[data-pp-lines-search]');
+                if (linesSearch) {
+                    const idx = linesSearch.dataset.ppLinesSearch;
+                    const previewItem = mod.previewItems.find((i) => String(i.index) === String(idx));
+                    const tableWrap = listEl.querySelector(`[data-pp-lines-table="${idx}"]`);
+                    if (previewItem && tableWrap) paintReceivingLines(tableWrap, previewItem.lines, linesSearch.value || '');
+                    return;
+                }
+
                 const input = e.target?.closest?.('[data-pp-preview-search]');
                 if (!input) return;
                 const idx = input.dataset.ppPreviewSearch;
@@ -974,7 +1091,8 @@
         area?.classList.add('hidden');
 
         const formData = new FormData();
-        formData.append('expected_type', mod.type);
+        const selectedType = mod.root.querySelector('[data-pp-report-type]:checked')?.value;
+        if (selectedType) formData.append('expected_type', selectedType);
         Array.from(fileList).forEach((f) => formData.append('files[]', f));
 
         try {
@@ -1001,7 +1119,7 @@
                     'error'
                 );
             } else {
-                toast(t(`${data.valid_count} file ${mod.type} siap disimpan.`, `${data.valid_count} ${mod.type} file(s) ready.`), 'success');
+                toast(t(`${data.valid_count} file siap diterbitkan.`, `${data.valid_count} file(s) ready to publish.`), 'success');
             }
         } catch (_) {
             toast(t('Gagal terhubung ke server saat preview.', 'Network error while previewing files.'), 'error');
@@ -1012,7 +1130,7 @@
         }
     };
 
-    const commitPreview = async (mod, intent) => {
+    const commitPreview = async (mod) => {
         if (!mod.previewToken) return;
 
         const selected = Array.from(mod.root.querySelectorAll('.pp-preview-check:checked'))
@@ -1023,10 +1141,8 @@
             return;
         }
 
-        const draftBtn = mod.q('commit-draft');
-        const submitBtn = mod.q('commit-submit');
-        if (draftBtn) draftBtn.disabled = true;
-        if (submitBtn) submitBtn.disabled = true;
+        const publishBtn = mod.q('commit-publish');
+        if (publishBtn) publishBtn.disabled = true;
 
         try {
             const res = await fetch(routes.commit, {
@@ -1038,7 +1154,6 @@
                 },
                 body: JSON.stringify({
                     preview_token: mod.previewToken,
-                    intent,
                     selected_indices: selected,
                 }),
             });
@@ -1052,27 +1167,14 @@
             mod.previewItems = [];
             mod.previewStates = {};
             renderPreviewItems(mod);
-            upsertUploads(data.uploads || []);
+            afterChange();
             toast(data.message || t('Berhasil disimpan.', 'Saved successfully.'), 'success');
             switchSubtab(mod, 'history');
         } catch (_) {
             toast(t('Gagal menyimpan laporan.', 'Network error while saving reports.'), 'error');
         } finally {
-            if (draftBtn) draftBtn.disabled = false;
-            if (submitBtn) submitBtn.disabled = false;
+            if (publishBtn) publishBtn.disabled = false;
         }
-    };
-
-    const refreshFromServer = async () => {
-        try {
-            const res = await fetch(routes.index, { headers: { Accept: 'application/json' } });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (Array.isArray(data.uploads)) {
-                uploads = data.uploads;
-                renderAll();
-            }
-        } catch (_) {}
     };
 
     const postUploadAction = async (id, actionPath, payload = {}) => {
@@ -1090,41 +1192,30 @@
             toast(data.message || t('Aksi gagal diproses.', 'Action failed.'), 'error');
             return null;
         }
-        if (Array.isArray(data.affected_uploads) && data.affected_uploads.length > 0) {
-            upsertUploads(data.affected_uploads);
-        } else if (data.upload) {
-            upsertUploads(data.upload);
-        }
+        afterChange();
         toast(data.message || t('Berhasil diperbarui.', 'Updated successfully.'), 'success');
         return data;
     };
 
-    const removeUploadsLocally = (ids) => {
-        const idSet = new Set(ids.map(Number));
-        uploads = uploads.filter((u) => !idSet.has(u.id));
-        modules.forEach((m) => idSet.forEach((id) => m.selectedIds.delete(id)));
-        renderAll();
-    };
-
     const deleteConfirmText = (items) => {
-        const lines = items.slice(0, 8).map((u) => `• ${u.report_type} ${u.report_date} (v${u.version}) — ${u.status_label}`);
+        const lines = items.slice(0, 8).map((u) => `• ${u.report_label || ''} ${slotText(u)} (${t('versi', 'version')} ${u.version}) — ${u.status_label}`);
         if (items.length > 8) lines.push(t(`… dan ${items.length - 8} laporan lainnya`, `… and ${items.length - 8} more`));
         const approvedCount = items.filter((u) => u.status === 'approved').length;
         const warn = approvedCount > 0
             ? '\n\n' + t(
-                `PERHATIAN: ${approvedCount} laporan berstatus Disetujui. Data tanggal tersebut akan hilang dari Executive Dashboard.`,
-                `WARNING: ${approvedCount} report(s) are Approved. Their data will disappear from the Executive Dashboard.`
+                `PERHATIAN: ${approvedCount} unggahan berstatus Terbit. Datanya akan hilang dari Executive Dashboard.`,
+                `WARNING: ${approvedCount} upload(s) are Published. Their data will disappear from the Executive Dashboard.`
             )
             : '';
         return t(
-            `Hapus ${items.length} laporan berikut secara permanen (termasuk file XLS & seluruh metrik)?`,
-            `Permanently delete the following ${items.length} report(s) (including XLS files & all metrics)?`
+            `Hapus ${items.length} unggahan berikut secara permanen (termasuk file XLS & seluruh datanya)?`,
+            `Permanently delete the following ${items.length} upload(s) (including XLS files & all data)?`
         ) + '\n\n' + lines.join('\n') + warn;
     };
 
     const deleteUpload = async (id) => {
-        const target = uploads.find((u) => u.id === id);
-        if (!window.confirm(deleteConfirmText(target ? [target] : [{ report_type: '', report_date: '', version: '', status_label: '' }]))) return false;
+        const target = [...historyItems, ...queueItems].find((u) => u.id === id);
+        if (!window.confirm(deleteConfirmText(target ? [target] : [{ report_label: '', report_date: '', version: '', status_label: '' }]))) return false;
         const res = await fetch(`${routes.base}/${id}`, {
             method: 'DELETE',
             headers: {
@@ -1137,7 +1228,7 @@
             toast(data.message || t('Gagal menghapus laporan.', 'Could not delete report.'), 'error');
             return false;
         }
-        removeUploadsLocally([id]);
+        afterChange();
         toast(data.message || t('Laporan dihapus.', 'Report deleted.'), 'success');
         return true;
     };
@@ -1145,7 +1236,7 @@
     const bulkDeleteUploads = async (mod) => {
         const ids = Array.from(mod.selectedIds);
         if (ids.length === 0) return;
-        const items = uploads.filter((u) => mod.selectedIds.has(u.id));
+        const items = historyItems.filter((u) => mod.selectedIds.has(u.id));
         if (!window.confirm(deleteConfirmText(items))) return;
 
         const btn = mod.q('bulk-delete');
@@ -1162,7 +1253,8 @@
             });
             const data = await res.json().catch(() => ({}));
             if (Array.isArray(data.deleted_ids) && data.deleted_ids.length > 0) {
-                removeUploadsLocally(data.deleted_ids);
+                mod.selectedIds.clear();
+                afterChange();
             }
             toast(
                 data.message || (res.ok ? t('Laporan dihapus.', 'Reports deleted.') : t('Gagal menghapus laporan.', 'Could not delete reports.')),
@@ -1176,166 +1268,43 @@
     };
 
     // ------------------------------------------------------------------
-    // Shared Detail & Approval Modal
-    // ------------------------------------------------------------------
-    let currentModalSearch = '';
-    let currentModalGroup = 'all';
-    let currentModalHideZero = false;
-    let currentModalCollapsed = new Set();
-
-    const renderModalMetrics = () => {
-        const wrap = document.getElementById('pp-modal-metrics-table');
-        if (!wrap) return;
-
-        const rType = currentModalUpload?.report_type || 'DRR';
-
-        wrap.innerHTML = renderGroupedMetricsTable(currentModalMetrics, rType, {
-            rowFilter: currentModalRowFilter,
-            groupFilter: currentModalGroup,
-            hideZero: currentModalHideZero,
-            search: currentModalSearch,
-            collapsed: currentModalCollapsed,
-            scope: 'modal',
-        });
-        bindSectionToggle(wrap, () => currentModalCollapsed);
-
-        const structureEl = document.getElementById('pp-modal-structure');
-        if (structureEl) {
-            structureEl.innerHTML = renderStructureChips(currentModalMetrics, rType);
-        }
-
-        const groupTabsEl = document.getElementById('pp-modal-group-tabs');
-        if (groupTabsEl) {
-            groupTabsEl.innerHTML = renderGroupTabs(currentModalMetrics, rType, currentModalGroup, 'data-pp-modal-group');
-        }
-    };
-
-    const setAllModalSections = (collapse) => {
-        const wrap = document.getElementById('pp-modal-metrics-table');
-        if (!wrap) return;
-        currentModalCollapsed = new Set();
-        if (collapse) {
-            wrap.querySelectorAll('[data-pp-sec-toggle]').forEach((h) => currentModalCollapsed.add(h.dataset.ppSecToggle));
-        }
-        renderModalMetrics();
-    };
-
-    const closeModal = () => {
-        const modal = document.getElementById('powerpro-detail-modal');
-        if (!modal) return;
-        modal.classList.add('hidden');
-        modal.classList.remove('flex');
-        currentModalUpload = null;
-        currentModalMetrics = [];
-    };
-
-    const openDetailModal = async (id, focusRevision = false) => {
-        const modal = document.getElementById('powerpro-detail-modal');
-        const titleEl = document.getElementById('pp-modal-title');
-        const subEl = document.getElementById('pp-modal-subtitle');
-        const summaryEl = document.getElementById('pp-modal-summary');
-        const basisEl = document.getElementById('pp-modal-basis-note');
-        const reviewBar = document.getElementById('pp-modal-review-bar');
-        const noteInput = document.getElementById('pp-modal-review-note');
-        if (!modal) return;
-
-        try {
-            const res = await fetch(`${routes.base}/${id}`, { headers: { Accept: 'application/json' } });
-            const data = await res.json();
-            if (!res.ok) {
-                toast(data.message || t('Gagal memuat detail metrik.', 'Could not load metric details.'), 'error');
-                return;
-            }
-
-            currentModalUpload = data.upload;
-            currentModalMetrics = data.metrics || [];
-            currentModalRowFilter = 'all';
-            currentModalGroup = 'all';
-            currentModalHideZero = false;
-            currentModalSearch = '';
-            currentModalCollapsed = new Set();
-            const searchInput = document.getElementById('pp-modal-search');
-            if (searchInput) searchInput.value = '';
-            const hideZeroInput = document.getElementById('pp-modal-hide-zero');
-            if (hideZeroInput) hideZeroInput.checked = false;
-            modal.querySelectorAll('.pp-row-filter-btn').forEach((b) => {
-                const active = b.dataset.ppRowFilter === 'all';
-                b.className = active
-                    ? 'pp-row-filter-btn px-2.5 py-1 rounded-lg bg-white dark:bg-[#2C374B] text-navy dark:text-white shadow-2xs cursor-pointer'
-                    : 'pp-row-filter-btn px-2.5 py-1 rounded-lg text-slate-500 cursor-pointer';
-            });
-
-            if (titleEl) {
-                const heading = data.upload.report_type === 'DRR' ? 'Daily Revenue Report' : 'Room Statistic Report';
-                titleEl.textContent = `${heading} — ${data.upload.report_date} (v${data.upload.version})`;
-            }
-            if (subEl) {
-                subEl.textContent = `${data.upload.original_filename} • ${data.upload.department_name || ''} • ${data.upload.status_label}`;
-            }
-            if (basisEl) {
-                basisEl.textContent = data.upload.report_type === 'DRR'
-                    ? t('Basis DRR: Room Revenue Nett (sebelum 10% Service Charge)', 'DRR Basis: Nett Room Revenue (excl. 10% Service Charge)')
-                    : t('Basis RS: Room Revenue Gross (termasuk 10% Service Charge)', 'RS Basis: Gross Room Revenue (incl. 10% Service Charge)');
-            }
-
-            const s = data.upload.parsed_summary || {};
-            const cards = data.upload.report_type === 'DRR'
-                ? [
-                    { l: 'Room Revenue (Nett)', v: fmtRp(s.room_revenue_today) },
-                    { l: 'F&B Revenue', v: fmtRp(s.fb_revenue_today) },
-                    { l: 'Total Revenue (Today)', v: fmtRp(s.total_revenue_today) },
-                    { l: 'Total Revenue (YTD)', v: fmtRp(s.total_revenue_ytd) },
-                ]
-                : [
-                    { l: 'Room Sold', v: fmtNum(s.room_sold_today) },
-                    { l: 'Occupancy %', v: fmtPct(s.occupancy_pct_today) },
-                    { l: 'ADR', v: fmtRp(s.adr_today) },
-                    { l: 'Room Rev (Incl. SC)', v: fmtRp(s.room_revenue_gross_today) },
-                ];
-
-            if (summaryEl) {
-                summaryEl.innerHTML = cards.map((c) => `
-                    <div class="rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 px-3 py-2.5">
-                        <div class="text-2xs text-slate-500 dark:text-slate-400">${escapeHtml(c.l)}</div>
-                        <div class="mt-0.5 text-sm font-mono-num font-bold text-navy dark:text-white">${escapeHtml(c.v)}</div>
-                    </div>
-                `).join('');
-            }
-
-            if (reviewBar) {
-                reviewBar.classList.toggle('hidden', !data.upload.can_review);
-            }
-            const modalDeleteBtn = document.getElementById('pp-modal-delete-btn');
-            if (modalDeleteBtn) {
-                modalDeleteBtn.classList.toggle('hidden', !data.upload.can_delete);
-            }
-            if (noteInput) {
-                noteInput.value = '';
-            }
-
-            renderModalMetrics();
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-
-            if (focusRevision && noteInput && data.upload.can_review) {
-                noteInput.focus();
-            }
-        } catch (_) {
-            toast(t('Gagal memuat detail metrik.', 'Network error while loading metrics.'), 'error');
-        }
-    };
-
-    // ------------------------------------------------------------------
     // Bind Events per Module
     // ------------------------------------------------------------------
     modules.forEach((mod) => {
         mod.root.querySelectorAll('.pp-subtab-btn').forEach((btn) => {
-            btn.addEventListener('click', () => switchSubtab(mod, btn.dataset.ppSubtab));
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.ppSubtab;
+                if (serverViewsStale && key === 'data') {
+                    const url = new URL(window.location.pathname.replace(/pms-report\/.*$/, ''), window.location.origin);
+                    url.searchParams.set('tab', 'data_hub');
+                    url.searchParams.set('report', mod.type);
+                    url.searchParams.set('view', key);
+                    window.location.assign(url);
+                    return;
+                }
+                switchSubtab(mod, key);
+            });
         });
 
-        mod.q('refresh-btn')?.addEventListener('click', () => {
-            refreshFromServer();
-            toast(t('Data diperbarui.', 'Data refreshed.'), 'info');
+        mod.root.querySelectorAll('[data-filter-scope]').forEach((scope) => {
+            scope.querySelector('[data-filter-input]')?.addEventListener('input', () => applyFilter(scope));
+        });
+
+        // Tombol Unggah per baris dan tanggal kosong di kalender: buka unggah dengan laporan terpilih.
+        mod.root.addEventListener('click', (e) => {
+            const openUpload = e.target?.closest?.('[data-pp-open-upload]');
+            if (openUpload) {
+                const radio = mod.root.querySelector(`[data-pp-report-type][value="${openUpload.dataset.ppOpenUpload}"]`);
+                if (radio) {
+                    radio.checked = true;
+                    radio.dispatchEvent(new Event('change'));
+                }
+                switchSubtab(mod, 'upload');
+                return;
+            }
+
+            const pageButton = e.target?.closest?.('[data-pp-history-page]');
+            if (pageButton) loadHistory(mod, Number(pageButton.dataset.ppHistoryPage));
         });
 
         const dropzone = mod.q('dropzone');
@@ -1353,13 +1322,13 @@
             ['dragenter', 'dragover'].forEach((evt) => {
                 dropzone.addEventListener(evt, (e) => {
                     e.preventDefault();
-                    dropzone.classList.add('border-teal', 'bg-teal/5');
+                    dropzone.classList.add('border-crimson', 'bg-crimson/5');
                 });
             });
             ['dragleave', 'drop'].forEach((evt) => {
                 dropzone.addEventListener(evt, (e) => {
                     e.preventDefault();
-                    dropzone.classList.remove('border-teal', 'bg-teal/5');
+                    dropzone.classList.remove('border-crimson', 'bg-crimson/5');
                 });
             });
             dropzone.addEventListener('drop', (e) => {
@@ -1369,6 +1338,21 @@
             });
         }
 
+        // Pilih laporan di daftar kiri: ganti judul area unggah dan buang pratinjau laporan sebelumnya.
+        mod.root.querySelectorAll('[data-pp-report-type]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+                mod.root.querySelectorAll('[data-pp-report-head]').forEach((el) => {
+                    el.classList.toggle('hidden', el.dataset.ppReportHead !== radio.value);
+                });
+                const label = mod.q('drop-label');
+                if (label) label.textContent = radio.dataset.label;
+                mod.previewToken = null;
+                mod.previewItems = [];
+                mod.previewStates = {};
+                renderPreviewItems(mod);
+            });
+        });
+
         mod.q('clear-preview')?.addEventListener('click', () => {
             mod.previewToken = null;
             mod.previewItems = [];
@@ -1376,12 +1360,15 @@
             renderPreviewItems(mod);
         });
 
-        mod.q('commit-draft')?.addEventListener('click', () => commitPreview(mod, 'draft'));
-        mod.q('commit-submit')?.addEventListener('click', () => commitPreview(mod, 'submit'));
+        mod.q('commit-publish')?.addEventListener('click', () => commitPreview(mod));
 
-        ['filter-status', 'filter-search'].forEach((role) => {
-            mod.q(role)?.addEventListener('input', () => renderModule(mod));
-            mod.q(role)?.addEventListener('change', () => renderModule(mod));
+        ['filter-type', 'filter-status'].forEach((role) => {
+            mod.q(role)?.addEventListener('change', () => loadHistory(mod, 1));
+        });
+        let searchTimer = null;
+        mod.q('filter-search')?.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => loadHistory(mod, 1), 300);
         });
 
         mod.q('history-tbody')?.addEventListener('change', (e) => {
@@ -1389,7 +1376,7 @@
             if (!cb) return;
             const id = Number(cb.dataset.ppSelectId);
             if (cb.checked) mod.selectedIds.add(id); else mod.selectedIds.delete(id);
-            renderModule(mod);
+            renderHistory(mod);
         });
 
         mod.q('select-all')?.addEventListener('change', (e) => {
@@ -1398,12 +1385,12 @@
                 const id = Number(cb.dataset.ppSelectId);
                 if (checked) mod.selectedIds.add(id); else mod.selectedIds.delete(id);
             });
-            renderModule(mod);
+            renderHistory(mod);
         });
 
         mod.q('bulk-clear')?.addEventListener('click', () => {
             mod.selectedIds.clear();
-            renderModule(mod);
+            renderHistory(mod);
         });
 
         mod.q('bulk-delete')?.addEventListener('click', () => bulkDeleteUploads(mod));
@@ -1415,11 +1402,7 @@
             const id = Number(btn.dataset.ppId);
             if (!id) return;
 
-            if (action === 'detail') {
-                await openDetailModal(id, false);
-            } else if (action === 'revision') {
-                await openDetailModal(id, true);
-            } else if (action === 'submit') {
+            if (action === 'submit') {
                 await postUploadAction(id, 'submit');
             } else if (action === 'approve') {
                 await postUploadAction(id, 'approve');
@@ -1429,71 +1412,30 @@
         });
     });
 
-    // Shared Modal Events
-    const modal = document.getElementById('powerpro-detail-modal');
-    document.getElementById('pp-modal-close')?.addEventListener('click', closeModal);
-    modal?.addEventListener('click', (e) => {
-        if (e.target === e.currentTarget) closeModal();
-    });
-
-    modal?.querySelectorAll('.pp-row-filter-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            currentModalRowFilter = btn.dataset.ppRowFilter || 'all';
-            modal.querySelectorAll('.pp-row-filter-btn').forEach((b) => {
-                const active = b.dataset.ppRowFilter === currentModalRowFilter;
-                b.className = active
-                    ? 'pp-row-filter-btn px-2.5 py-1 rounded-lg bg-white dark:bg-[#2C374B] text-navy dark:text-white shadow-2xs cursor-pointer'
-                    : 'pp-row-filter-btn px-2.5 py-1 rounded-lg text-slate-500 cursor-pointer';
-            });
-            renderModalMetrics();
+    // ------------------------------------------------------------------
+    // Import Access (IT Admin): simpan langsung saat pilihan berubah.
+    // ------------------------------------------------------------------
+    document.querySelectorAll('[data-import-access-row]').forEach((row) => {
+        row.addEventListener('change', async () => {
+            const type = row.dataset.importAccessRow;
+            const importer = row.querySelector('[data-import-access-field="importer"]')?.value;
+            const requiresApproval = row.querySelector('[data-import-access-field="requires_approval"]')?.value === '1';
+            row.querySelectorAll('select').forEach((el) => { el.disabled = true; });
+            try {
+                const res = await fetch(`${routes.importAccess}/${encodeURIComponent(type)}`, {
+                    method: 'PUT',
+                    headers: { 'X-CSRF-TOKEN': csrf, 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: JSON.stringify({ importer, requires_approval: requiresApproval }),
+                });
+                const data = await res.json().catch(() => ({}));
+                toast(data.message || (res.ok ? t('Hak Unggah disimpan.', 'Upload Access saved.') : t('Gagal menyimpan Hak Unggah.', 'Could not save Upload Access.')), res.ok ? 'success' : 'error');
+            } catch (_) {
+                toast(t('Gagal terhubung ke server.', 'Network error.'), 'error');
+            } finally {
+                row.querySelectorAll('select').forEach((el) => { el.disabled = false; });
+            }
         });
     });
 
-    document.getElementById('pp-modal-group-tabs')?.addEventListener('click', (e) => {
-        const btn = e.target?.closest?.('[data-pp-modal-group]');
-        if (!btn) return;
-        currentModalGroup = btn.dataset.ppModalGroup || 'all';
-        renderModalMetrics();
-    });
-    document.getElementById('pp-modal-hide-zero')?.addEventListener('change', (e) => {
-        currentModalHideZero = e.target.checked;
-        renderModalMetrics();
-    });
-    document.getElementById('pp-modal-search')?.addEventListener('input', (e) => {
-        currentModalSearch = e.target.value || '';
-        renderModalMetrics();
-    });
-    document.getElementById('pp-modal-expand-all')?.addEventListener('click', () => setAllModalSections(false));
-    document.getElementById('pp-modal-collapse-all')?.addEventListener('click', () => setAllModalSections(true));
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) closeModal();
-    });
-
-    document.getElementById('pp-modal-delete-btn')?.addEventListener('click', async () => {
-        if (!currentModalUpload) return;
-        const ok = await deleteUpload(currentModalUpload.id);
-        if (ok) closeModal();
-    });
-
-    document.getElementById('pp-modal-approve-btn')?.addEventListener('click', async () => {
-        if (!currentModalUpload) return;
-        const note = document.getElementById('pp-modal-review-note')?.value || '';
-        const res = await postUploadAction(currentModalUpload.id, 'approve', { note });
-        if (res) closeModal();
-    });
-
-    document.getElementById('pp-modal-revision-btn')?.addEventListener('click', async () => {
-        if (!currentModalUpload) return;
-        const noteInput = document.getElementById('pp-modal-review-note');
-        const note = (noteInput?.value || '').trim();
-        if (!note) {
-            toast(t('Catatan revisi wajib diisi saat meminta revisi.', 'A revision note is required when requesting a revision.'), 'error');
-            noteInput?.focus();
-            return;
-        }
-        const res = await postUploadAction(currentModalUpload.id, 'request-revision', { note });
-        if (res) closeModal();
-    });
-
-    renderAll();
+    modules.forEach(reload);
 })();

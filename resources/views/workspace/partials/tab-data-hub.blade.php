@@ -1,0 +1,460 @@
+{{-- [DATA-HUB] PMS Report. Tanpa $pmsType: dashboard semua laporan (angka terbaru + kalender kelengkapan).
+     Dengan $pmsType: halaman khusus satu laporan, berisi kalendernya lalu tab Data, Unggah, Riwayat, dan Persetujuan.
+     Info per laporan dari config/powerpro.php. Departemen pemilik laporan belum ditentukan, jadi tidak ditampilkan. --}}
+@php
+    $isEn = ($locale ?? 'id') === 'en';
+
+    $ppCard = 'bg-white dark:bg-[#161F2E] border border-slate-200/80 dark:border-white/10 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)]';
+    $ppField = 'px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal/25 focus:border-teal';
+    $rowBtn = 'inline-block px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-2xs font-semibold text-navy dark:text-slate-200 hover:border-crimson hover:text-crimson-dark cursor-pointer';
+
+    $caps = $powerProCapabilities ?? [];
+    $uploadableValues = array_column($caps['uploadable_types'] ?? [], 'value');
+    $hubCanUpload = ($caps['can_upload'] ?? false) === true;
+    $hubCanReview = ($caps['can_review'] ?? false) === true;
+    $hubCanManage = config('powerpro.department_access') && ($caps['can_manage_access'] ?? false) === true;
+
+    // Kelompok mengikuti urutan kategori di config/powerpro.php.
+    $categoryOrder = array_flip(array_keys(config('powerpro.categories', [])));
+    $libraryGroups = collect($dataLibrary ?? [])->groupBy('category')->sortBy(fn ($items, $key) => $categoryOrder[$key] ?? 99);
+    $libraryReports = $libraryGroups->flatten(1)
+        ->when($pmsType, fn ($reports) => $reports->where('report_type', $pmsType->value))
+        ->values();
+    $uploadReports = $libraryReports->whereIn('report_type', $uploadableValues)->values();
+    $needUploadCount = collect($dataLibrary ?? [])->where('needs_upload', true)->count();
+
+    $canUploadType = $pmsType && $hubCanUpload && in_array($pmsType->value, $uploadableValues, true);
+    $waitingHere = (int) ($dataHubWaitingByType[$pmsType?->value] ?? 0);
+    $requestedView = request()->query('view');
+    if ($pmsType) {
+        $allowedViews = array_keys(array_filter(['data' => true, 'upload' => $canUploadType, 'history' => true, 'approval' => $hubCanReview]));
+        $defaultSubtab = match (true) {
+            in_array($requestedView, $allowedViews, true) => $requestedView,
+            request()->route('upload') !== null || request()->has('page') => 'data',
+            $waitingHere > 0 => 'approval',
+            $pmsReport !== null => 'data',
+            $canUploadType => 'upload',
+            default => 'history',
+        };
+    } else {
+        $defaultSubtab = $requestedView === 'access' && $hubCanManage ? 'access' : 'dashboard';
+    }
+    $viewedDay = $pmsReport ? $pmsReport['upload']->report_date?->toDateString() : null;
+    $pageUrl = fn (array $query) => route('workspace.index', ['tab' => 'data_hub'] + $query);
+
+    $tab = 'pp-subtab-btn inline-flex items-center gap-1.5 px-1 py-3 border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy dark:hover:text-white cursor-pointer aria-pressed:border-crimson aria-pressed:text-navy dark:aria-pressed:text-white';
+    $tabs = array_filter([
+        'data' => 'Data',
+        'upload' => $canUploadType ? ($isEn ? 'Upload' : 'Unggah') : null,
+        'history' => $isEn ? 'Upload History' : 'Riwayat Unggah',
+        'approval' => $hubCanReview ? ($isEn ? 'Waiting Approval' : 'Menunggu Persetujuan') : null,
+    ]);
+@endphp
+
+<div id="data-hub-root" @if ($pmsType || $defaultSubtab === 'access') data-powerpro-module @endif data-report-type="{{ $pmsType?->value ?? 'ALL' }}" class="space-y-4"
+    data-locale="{{ $locale ?? 'id' }}"
+    data-can-upload="{{ $hubCanUpload ? '1' : '0' }}"
+    data-can-review="{{ $hubCanReview ? '1' : '0' }}"
+    data-default-subtab="{{ $defaultSubtab }}">
+
+    {{-- Satu baris per laporan dengan kalender bulan terpilih. Di halaman laporan, baris ini jadi kepala halamannya. --}}
+    @php
+        $monthRows = collect($dataCompleteness['rows'] ?? [])->keyBy('report_type');
+        // [tanda pengganti angka tanggal, keterangan, warna]
+        $cellStyles = [
+            'published' => [null, $isEn ? 'Uploaded' : 'Sudah diunggah', 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'],
+            'waiting' => ['…', $isEn ? 'Waiting approval' : 'Menunggu persetujuan', 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'],
+            'revision' => ['!', $isEn ? 'Needs revision' : 'Perlu revisi', 'bg-rose-200 text-crimson-dark dark:bg-rose-500/30 dark:text-rose-200'],
+            'missing' => [null, $isEn ? 'Not uploaded' : 'Belum diunggah', 'border border-dashed border-rose-400 text-crimson-dark dark:border-rose-400/50 dark:text-rose-300'],
+            'upcoming' => [null, $isEn ? 'Not due yet' : 'Belum jatuh tempo', 'bg-slate-50 text-slate-400 dark:bg-white/5 dark:text-slate-500'],
+        ];
+        $monthLink = 'px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 text-sm font-bold text-navy dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5';
+    @endphp
+    @if ($defaultSubtab !== 'access')
+        <section class="{{ $ppCard }}">
+            <div class="px-4 py-3 flex flex-wrap items-center gap-3 border-b border-slate-100 dark:border-white/10">
+                @if ($dataCompleteness ?? null)
+                    @php
+                        // Pemilih bulan: yang bisa dipilih hanya bulan yang ada filenya, bulan ini (untuk mengunggah), dan yang sedang dibuka.
+                        $shownTypes = $libraryReports->pluck('report_type')->flip()->all();
+                        $dataMonths = collect($dataCompleteness['months'])->filter(fn (array $files): bool => array_intersect_key($files, $shownTypes) !== [])->keys();
+                        $thisMonth = now('Asia/Makassar')->format('Y-m');
+                        $pickerYears = $dataMonths->concat([$thisMonth, $dataCompleteness['month']])->map(fn (string $value): string => substr($value, 0, 4))->unique()->sortDesc();
+                        $monthUrl = fn (string $value): string => $pageUrl(array_filter(['report' => $pmsType?->value]) + ['month' => $value]);
+                        $monthCell = 'flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-xs font-semibold';
+                    @endphp
+                    <div class="flex items-center gap-1">
+                        <a href="{{ $monthUrl($dataCompleteness['previous']) }}" class="{{ $monthLink }}" aria-label="{{ $isEn ? 'Previous month' : 'Bulan sebelumnya' }}">&lsaquo;</a>
+                        <h3 class="text-sm font-heading font-bold text-navy dark:text-white">
+                            <button type="button" popovertarget="pp-month-picker" title="{{ $isEn ? 'Choose month' : 'Pilih bulan' }}" style="anchor-name: --pp-month"
+                                class="inline-flex min-w-44 items-center justify-center gap-2 rounded-lg border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer">
+                                <svg class="w-4 h-4 text-crimson" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3M4 11h16M6 5h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2z"/></svg>
+                                {{ $dataCompleteness['month_label'] }}
+                                <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M19 9l-7 7-7-7"/></svg>
+                            </button>
+                        </h3>
+                        <a href="{{ $monthUrl($dataCompleteness['next']) }}" class="{{ $monthLink }}" aria-label="{{ $isEn ? 'Next month' : 'Bulan berikutnya' }}">&rsaquo;</a>
+
+                        <div id="pp-month-picker" popover class="month-picker rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#161F2E] p-0 shadow-xl">
+                            <div class="w-72 max-h-96 overflow-y-auto p-3 space-y-3">
+                                @foreach ($pickerYears as $year)
+                                    <div>
+                                        <p class="mb-1.5 text-2xs font-bold font-mono-num text-slate-500 dark:text-slate-400">{{ $year }}</p>
+                                        <div class="grid grid-cols-4 gap-1">
+                                            @foreach (range(1, 12) as $number)
+                                                @php
+                                                    $value = sprintf('%d-%02d', $year, $number);
+                                                    $name = \Illuminate\Support\Carbon::create((int) $year, $number)->locale($locale ?? 'id')->translatedFormat('M');
+                                                    $hasData = $dataMonths->contains($value);
+                                                    $selected = $value === $dataCompleteness['month'];
+                                                @endphp
+                                                @if ($hasData || $selected || $value === $thisMonth)
+                                                    <a href="{{ $monthUrl($value) }}" data-month="{{ $value }}" data-has-data="{{ $hasData ? '1' : '0' }}" @if ($selected) aria-current="date" @endif
+                                                        class="{{ $monthCell }} {{ $selected ? 'exec-brand-btn' : 'text-navy dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10' }}">
+                                                        {{ $name }}
+                                                        <span class="h-1.5 w-1.5 rounded-full {{ $hasData ? ($selected ? 'bg-white' : 'bg-emerald-500') : '' }}" aria-hidden="true"></span>
+                                                    </a>
+                                                @else
+                                                    <span class="{{ $monthCell }} text-slate-300 dark:text-slate-600" aria-disabled="true">{{ $name }}<span class="h-1.5 w-1.5"></span></span>
+                                                @endif
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endforeach
+                                <p class="flex items-center gap-1.5 text-2xs text-slate-500 dark:text-slate-400">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>{{ $isEn ? 'has files' : 'ada file' }}
+                                </p>
+                                <div class="flex gap-2 pt-2 border-t border-slate-100 dark:border-white/10">
+                                    @if ($dataMonths->isNotEmpty())
+                                        <a href="{{ $monthUrl($dataMonths->max()) }}" class="{{ $rowBtn }} flex-1 text-center">{{ $isEn ? 'Latest data' : 'Data terbaru' }}</a>
+                                    @endif
+                                    <a href="{{ $monthUrl($thisMonth) }}" class="{{ $rowBtn }} flex-1 text-center">{{ $isEn ? 'This month' : 'Bulan ini' }}</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                @endif
+                @unless ($pmsType)
+                    <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        @if ($needUploadCount > 0)
+                            {{ $isEn ? "{$needUploadCount} of {$libraryReports->count()} reports are incomplete" : "{$needUploadCount} dari {$libraryReports->count()} laporan belum lengkap" }}
+                        @else
+                            {{ $isEn ? 'All reports are complete' : 'Semua laporan sudah lengkap' }}
+                        @endif
+                    </p>
+                @endunless
+            </div>
+
+            <ul class="divide-y divide-slate-100 dark:divide-white/5">
+                @foreach ($libraryReports as $report)
+                    @php
+                        $monthRow = $monthRows[$report['report_type']];
+                        $canUploadReport = $hubCanUpload && in_array($report['report_type'], $uploadableValues, true);
+                        $latest = $pmsType ? null : ($pmsLatest[$report['report_type']] ?? null);
+                        $waitingRow = $pmsType ? 0 : (int) ($dataHubWaitingByType[$report['report_type']] ?? 0);
+                    @endphp
+                    <li data-library-row="{{ $report['report_type'] }}" class="px-4 py-4 space-y-3">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <span class="exec-icon" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $report['icon'], 'threeD' => true])</span>
+                            <div class="mr-auto min-w-0">
+                                <h4 class="text-sm font-bold text-navy dark:text-white">{{ $report['label'] }}</h4>
+                                <p class="text-2xs text-slate-500 dark:text-slate-400">{{ $report['periodic'] ? ($isEn ? 'Monthly' : 'Bulanan') : ($isEn ? 'Daily' : 'Harian') }} · {{ $report['last_label'] ? ($isEn ? 'latest data ' : 'data terakhir ').$report['last_label'] : ($isEn ? 'no data yet' : 'belum ada data') }}</p>
+                            </div>
+
+                            @if (! $report['periodic'] && $report['due_days'] > 0)
+                                <p class="text-right text-2xs">
+                                    <span class="block text-xs font-mono-num font-bold text-navy dark:text-white">{{ $report['published_days'] }} {{ $isEn ? 'of' : 'dari' }} {{ $report['due_days'] }} {{ $isEn ? 'days' : 'hari' }}</span>
+                                    @if ($report['missing_count'] > 0)
+                                        <span class="font-semibold text-crimson-dark dark:text-rose-300">{{ $report['missing_count'] }} {{ $isEn ? 'days missing' : 'hari belum diunggah' }}</span>
+                                    @elseif ($report['published_days'] === $report['due_days'])
+                                        <span class="font-semibold text-emerald-700 dark:text-emerald-300">{{ $isEn ? 'Complete' : 'Lengkap' }}</span>
+                                    @endif
+                                </p>
+                            @endif
+
+                            @unless ($pmsType)
+                                @if ($waitingRow > 0)
+                                    <a href="{{ $pageUrl(['report' => $report['report_type'], 'view' => 'approval']) }}" class="inline-block px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 text-2xs font-semibold hover:ring-2 hover:ring-current">{{ $waitingRow }} {{ $isEn ? 'waiting approval' : 'menunggu persetujuan' }}</a>
+                                @endif
+                                <a href="{{ $pageUrl(['report' => $report['report_type']] + array_filter(['month' => $pickedMonth ?? null])) }}" class="{{ $rowBtn }}">{{ $isEn ? 'Open' : 'Buka' }}</a>
+                                @if ($canUploadReport && $report['needs_upload'])
+                                    <a href="{{ $pageUrl(['report' => $report['report_type'], 'view' => 'upload']) }}" class="inline-block px-3 py-1.5 rounded-lg exec-brand-btn text-2xs font-bold hover:brightness-105">{{ $isEn ? 'Upload' : 'Unggah' }}</a>
+                                @endif
+                            @endunless
+                        </div>
+
+                        {{-- Angka utama dari file terbit terbaru, persis seperti di laporannya. --}}
+                        @if ($latest)
+                            <p class="text-2xs text-slate-400">{{ $isEn ? 'Figures from the file of' : 'Angka dari file' }} {{ $latest->report_date?->locale($locale ?? 'id')->translatedFormat('d M Y') ?? $latest->period_start->locale($locale ?? 'id')->translatedFormat('d M').' – '.$latest->period_end->locale($locale ?? 'id')->translatedFormat('d M Y') }}</p>
+                            <dl class="grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-200/80 dark:bg-white/10">
+                                @foreach ($latest->report_type->highlights($latest->parsed_summary ?? [], $locale ?? 'id') as $figureIndex => $figure)
+                                    <div class="min-w-0 bg-white dark:bg-[#161F2E] px-4 py-3">
+                                        <dt class="truncate text-2xs font-medium text-slate-500 dark:text-slate-400">{{ $figure['label'] }}</dt>
+                                        <dd class="mt-1 truncate font-mono-num font-extrabold {{ $figureIndex === 0 ? 'text-xl text-crimson-dark dark:text-rose-300' : 'text-sm text-navy dark:text-white' }}" title="{{ $figure['value'] }}">{{ $figure['value'] }}</dd>
+                                    </div>
+                                @endforeach
+                            </dl>
+                        @endif
+
+                        @if ($report['periodic'])
+                            @php
+                                [, $stateLabel, $stateCls] = $cellStyles[$monthRow['period_state']];
+                                $periodTag = $monthRow['period_state'] === 'published' ? 'a' : 'div';
+                            @endphp
+                            <{{ $periodTag }} @if ($periodTag === 'a') href="{{ route('pms-report.latest', ['reportType' => $report['report_type'], 'month' => $dataCompleteness['month']]) }}" @endif
+                                class="flex h-6 max-w-[54rem] items-center justify-center rounded-md px-3 text-2xs font-semibold {{ $stateCls }} {{ $periodTag === 'a' ? 'hover:ring-2 hover:ring-current' : '' }}">
+                                {{ $stateLabel }}{{ $monthRow['period_label'] ? ' · '.$monthRow['period_label'] : '' }}
+                            </{{ $periodTag }}>
+                        @else
+                            <div class="flex flex-wrap gap-1">
+                                @foreach ($monthRow['cells'] as $day => $state)
+                                    @php
+                                        [$mark, $stateLabel, $stateCls] = $cellStyles[$state];
+                                        // Tanggal kosong: di halaman laporan membuka tab Unggah, di dashboard membuka halaman laporannya.
+                                        $tag = match (true) {
+                                            $state === 'published' => 'a',
+                                            $state === 'missing' && $canUploadReport => $pmsType ? 'button' : 'a',
+                                            default => 'span',
+                                        };
+                                    @endphp
+                                    <{{ $tag }} data-cell="{{ $day }}" data-state="{{ $state }}" title="{{ $day }}: {{ $stateLabel }}" aria-label="{{ $day }}: {{ $stateLabel }}"
+                                        @if ($state === 'published') href="{{ route('pms-report.latest', ['reportType' => $report['report_type'], 'date' => $day]) }}" @endif
+                                        @if ($state === 'missing' && $tag === 'a') href="{{ $pageUrl(['report' => $report['report_type'], 'view' => 'upload']) }}" @endif
+                                        @if ($tag === 'button') type="button" data-pp-open-upload="{{ $report['report_type'] }}" @endif
+                                        class="inline-flex h-6 w-6 items-center justify-center rounded-md font-mono-num text-2xs font-semibold {{ $stateCls }} {{ $tag === 'span' ? '' : 'cursor-pointer hover:ring-2 hover:ring-current' }} {{ $day === $viewedDay ? 'ring-2 ring-navy dark:ring-white' : '' }}">{{ $mark ?? (int) substr($day, 8) }}</{{ $tag }}>
+                                @endforeach
+                            </div>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+            <ul class="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-slate-100 dark:border-white/10 px-4 py-3 text-2xs text-slate-600 dark:text-slate-300">
+                @foreach ($cellStyles as $state => [$mark, $stateLabel, $stateCls])
+                    <li class="flex items-center gap-1.5">
+                        <span class="inline-flex h-4 w-4 items-center justify-center rounded font-bold {{ $stateCls }}" aria-hidden="true">{{ $mark }}</span>
+                        {{ $stateLabel }}
+                        @if ($state === 'published')
+                            <span class="text-slate-400">({{ $isEn ? 'click to view' : 'klik untuk melihat' }})</span>
+                        @elseif ($state === 'missing' && $hubCanUpload)
+                            <span class="text-slate-400">({{ $isEn ? 'click to upload' : 'klik untuk mengunggah' }})</span>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+        </section>
+    @endif
+
+    @if ($pmsType)
+        <nav aria-label="{{ $pmsType->label($locale ?? 'id') }}" class="{{ $ppCard }} flex flex-wrap gap-x-5 px-4 sm:px-5">
+            @foreach ($tabs as $tabKey => $tabLabel)
+                <button type="button" data-pp-subtab="{{ $tabKey }}" aria-pressed="{{ $defaultSubtab === $tabKey ? 'true' : 'false' }}" class="{{ $tab }}">
+                    {{ $tabLabel }}
+                    @if ($tabKey === 'approval')
+                        <span data-pp-role="approval-pill" class="font-mono-num px-1.5 py-0.5 rounded-full text-2xs bg-amber-500 text-white leading-none {{ $waitingHere > 0 ? '' : 'hidden' }}">{{ $waitingHere }}</span>
+                    @endif
+                </button>
+            @endforeach
+        </nav>
+
+        {{-- DATA: isi laporan terbit (atau versi yang dibuka dari riwayat). --}}
+        <div data-pp-panel="data" class="pp-subtab-panel {{ $defaultSubtab === 'data' ? '' : 'hidden' }}">
+            @if ($pmsReport)
+                @include('pms-report.report', $pmsReport + ['embedded' => true, 'page' => null])
+            @else
+                <p class="{{ $ppCard }} px-4 py-12 text-center text-xs text-slate-500 dark:text-slate-400">{{ $isEn ? 'No published data for this report yet.' : 'Belum ada data terbit untuk laporan ini.' }}</p>
+            @endif
+        </div>
+    @endif
+
+    {{-- UNGGAH: laporannya sudah ditentukan oleh halaman ini --}}
+    @if ($canUploadType)
+        <div data-pp-panel="upload" class="pp-subtab-panel {{ $defaultSubtab === 'upload' ? '' : 'hidden' }}">
+                <input type="radio" name="pp-report-type" class="sr-only" tabindex="-1" aria-hidden="true" value="{{ $pmsType->value }}" data-pp-report-type data-label="{{ $pmsType->label($locale ?? 'id') }}" checked>
+                <div class="{{ $ppCard }} p-4 sm:p-5 space-y-4 min-w-0">
+                    <p class="text-xs font-extrabold text-navy dark:text-white">1. {{ $isEn ? 'Choose the Excel file from Power Pro' : 'Pilih file Excel dari Power Pro' }}</p>
+                    @foreach ($uploadReports->where('report_type', $pmsType->value) as $report)
+                        <div data-pp-report-head="{{ $report['report_type'] }}">
+                            <h3 class="text-sm font-heading font-extrabold text-navy dark:text-white">{{ $report['label'] }}</h3>
+                            <p class="text-xs text-slate-500 dark:text-slate-400">
+                                {{ $report['description'] }} · {{ $report['periodic'] ? ($isEn ? 'one file per month' : 'satu file per bulan') : ($isEn ? 'one file per date, several dates at once are fine' : 'satu file per tanggal, boleh beberapa tanggal sekaligus') }}
+                            </p>
+                        </div>
+                    @endforeach
+
+                    <div data-pp-role="dropzone" tabindex="0" role="button"
+                        class="rounded-xl border-2 border-dashed border-slate-300 dark:border-white/20 bg-slate-50/70 dark:bg-white/[0.02] hover:border-crimson hover:bg-crimson/[0.03] transition px-4 py-10 text-center cursor-pointer">
+                        <input type="file" data-pp-role="file-input" class="sr-only" multiple accept=".xls">
+                        <span class="mx-auto mb-3 flex w-11 h-11 items-center justify-center rounded-full bg-crimson/10 text-crimson-dark dark:text-rose-300" aria-hidden="true">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                        </span>
+                        <p class="text-sm text-slate-600 dark:text-slate-300">
+                            {{ $isEn ? 'Drop' : 'Seret file' }} <span data-pp-role="drop-label" class="font-bold text-navy dark:text-white">{{ $pmsType->label($locale ?? 'id') }}</span> {{ $isEn ? '.XLS files here, or' : '(.XLS) ke sini, atau' }}
+                            <span class="font-bold text-crimson-dark dark:text-rose-300 underline">{{ $isEn ? 'choose a file' : 'pilih file' }}</span>
+                        </p>
+                    </div>
+
+                    <div data-pp-role="preview-loading" class="hidden flex items-center justify-center gap-2.5 py-4 text-xs font-semibold text-teal">
+                        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                        </svg>
+                        <span>{{ $isEn ? 'Reading files...' : 'Membaca file...' }}</span>
+                    </div>
+
+                    <div data-pp-role="preview-area" class="hidden space-y-3">
+                        <p class="pt-3 border-t border-slate-100 dark:border-white/10 text-xs font-extrabold text-navy dark:text-white">2. {{ $isEn ? 'Check, then publish' : 'Periksa, lalu terbitkan' }}</p>
+                        <div class="flex items-center justify-between gap-2">
+                            <p data-pp-role="preview-meta" class="text-xs text-slate-500 dark:text-slate-400"></p>
+                            <button type="button" data-pp-role="clear-preview" class="shrink-0 text-xs font-semibold text-slate-500 hover:text-navy dark:hover:text-white underline cursor-pointer">
+                                {{ $isEn ? 'Reset' : 'Bersihkan' }}
+                            </button>
+                        </div>
+
+                        <div data-pp-role="preview-list" class="space-y-3"></div>
+
+                        <div data-pp-role="commit-bar" class="hidden flex flex-col sm:flex-row-reverse sm:items-center sm:justify-end gap-3 pt-3 border-t border-slate-100 dark:border-white/10">
+                            <p class="text-2xs text-slate-500 dark:text-slate-400">
+                                {{ $isEn ? 'Re-uploading the same date/period replaces the previous version.' : 'Unggah ulang tanggal/periode yang sama menggantikan versi sebelumnya.' }}
+                            </p>
+                            <button type="button" data-pp-role="commit-publish"
+                                class="shrink-0 px-5 py-2 rounded-lg exec-brand-btn text-xs font-bold hover:brightness-105 cursor-pointer disabled:opacity-60">
+                                {{ $isEn ? 'Publish Data' : 'Terbitkan Data' }}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+        </div>
+    @endif
+
+    {{-- WAITING APPROVAL --}}
+    @if ($pmsType && $hubCanReview)
+        <div data-pp-panel="approval" class="pp-subtab-panel space-y-4 {{ $defaultSubtab === 'approval' ? '' : 'hidden' }}">
+            <div class="{{ $ppCard }} p-4 sm:p-5 space-y-4">
+                <div>
+                    <h3 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $isEn ? 'Uploads Waiting for Your Approval' : 'Unggahan Menunggu Persetujuan Anda' }}</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        {{ $isEn
+                            ? 'Approving publishes the data to the Executive Dashboard and marks any older published version for the same date/period as Superseded.'
+                            : 'Menyetujui akan menerbitkan data ke Executive Dashboard. Versi lama pada tanggal/periode yang sama otomatis berstatus Digantikan.' }}
+                    </p>
+                </div>
+                <div data-pp-role="approval-list" class="space-y-3"></div>
+            </div>
+        </div>
+    @endif
+
+    {{-- IMPORT HISTORY --}}
+    @if ($pmsType)
+    <div data-pp-panel="history" class="pp-subtab-panel space-y-4 {{ $defaultSubtab === 'history' ? '' : 'hidden' }}">
+        <div class="{{ $ppCard }} p-4 sm:p-5 space-y-4">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <h3 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $isEn ? 'Upload History' : 'Riwayat Unggah' }}</h3>
+                <div class="flex flex-wrap items-center gap-2">
+                    {{-- Riwayat mengikuti laporan halaman ini. --}}
+                    <input type="hidden" data-pp-role="filter-type" value="{{ $pmsType->value }}">
+                    <select data-pp-role="filter-status" class="{{ $ppField }}" aria-label="{{ $isEn ? 'Filter status' : 'Filter status' }}">
+                        <option value="">{{ $isEn ? 'All Statuses' : 'Semua Status' }}</option>
+                        @foreach (\App\Enums\ReportUploadStatus::cases() as $statusOption)
+                            <option value="{{ $statusOption->value }}">{{ $statusOption->label($locale ?? 'id') }}</option>
+                        @endforeach
+                    </select>
+                    <input type="search" data-pp-role="filter-search" class="{{ $ppField }} w-48"
+                        placeholder="{{ $isEn ? 'Search date / filename...' : 'Cari tanggal / nama file...' }}">
+                </div>
+            </div>
+
+            <div data-pp-role="bulk-bar" class="hidden flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-400/25 bg-rose-50/70 dark:bg-rose-500/10 px-3.5 py-2.5">
+                <p class="text-xs text-rose-800 dark:text-rose-200">
+                    <span data-pp-role="bulk-count" class="font-mono-num font-bold">0</span>
+                    {{ $isEn ? 'upload(s) selected.' : 'unggahan dipilih.' }}
+                </p>
+                <div class="flex items-center gap-2">
+                    <button type="button" data-pp-role="bulk-clear"
+                        class="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-transparent text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer">
+                        {{ $isEn ? 'Cancel' : 'Batal' }}
+                    </button>
+                    <button type="button" data-pp-role="bulk-delete"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-crimson-dark hover:bg-crimson text-white text-xs font-semibold cursor-pointer disabled:opacity-60">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                        {{ $isEn ? 'Delete Selected' : 'Hapus Terpilih' }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/10">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="bg-slate-50/90 dark:bg-white/5 border-b border-slate-200/80 dark:border-white/10 text-2xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            <th class="py-2.5 pl-3 pr-1 w-8">
+                                <input type="checkbox" data-pp-role="select-all" class="rounded border-slate-300 text-crimson-dark focus:ring-rose-300 cursor-pointer"
+                                    aria-label="{{ $isEn ? 'Select all deletable uploads' : 'Pilih semua unggahan yang bisa dihapus' }}">
+                            </th>
+                            <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Report & data date' : 'Laporan & tanggal data' }}</th>
+                            <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Uploaded file' : 'File yang diunggah' }}</th>
+                            <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Main figure' : 'Angka utama' }}</th>
+                            <th class="py-2.5 px-3 font-semibold">Status</th>
+                            <th class="py-2.5 px-3 font-semibold text-right">{{ $isEn ? 'Actions' : 'Aksi' }}</th>
+                        </tr>
+                    </thead>
+                    <tbody data-pp-role="history-tbody" class="divide-y divide-slate-100 dark:divide-white/10"></tbody>
+                </table>
+            </div>
+            <div data-pp-role="history-pager" class="flex flex-wrap items-center justify-between gap-2 text-2xs"></div>
+        </div>
+    </div>
+    @endif
+
+    {{-- IMPORT ACCESS --}}
+    @if ($hubCanManage && $defaultSubtab === 'access')
+        <div data-pp-panel="access" class="pp-subtab-panel space-y-4">
+            <div class="{{ $ppCard }} p-4 sm:p-5 space-y-4">
+                <div>
+                    <h3 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $isEn ? 'Upload Access' : 'Hak Unggah' }}</h3>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        {{ $isEn
+                            ? 'Choose who uploads each report and whether the HOD must approve it before it is published.'
+                            : 'Atur siapa yang mengunggah tiap laporan dan apakah HOD harus menyetujui sebelum data terbit.' }}
+                    </p>
+                </div>
+                <div class="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/10">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr class="bg-slate-50/90 dark:bg-white/5 border-b border-slate-200/80 dark:border-white/10 text-2xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Report' : 'Laporan' }}</th>
+                                <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Uploader' : 'Pengunggah' }}</th>
+                                <th class="py-2.5 px-3 font-semibold">{{ $isEn ? 'Approval' : 'Persetujuan' }}</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-white/10">
+                            @foreach ($importAccess ?? [] as $accessRow)
+                                <tr data-import-access-row="{{ $accessRow['report_type'] }}">
+                                    <td class="py-3 px-3">
+                                        <div class="font-semibold text-navy dark:text-white">{{ $accessRow['report_label'] }}</div>
+                                        <div class="text-2xs text-slate-500 dark:text-slate-400">{{ $accessRow['department_name'] }}</div>
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        <select data-import-access-field="importer" class="{{ $ppField }}" aria-label="{{ $isEn ? 'Uploader' : 'Pengunggah' }} {{ $accessRow['report_label'] }}">
+                                            <option value="it_admin" @selected($accessRow['importer'] === 'it_admin')>{{ $isEn ? 'IT Admin only' : 'IT Admin saja' }}</option>
+                                            <option value="department" @selected($accessRow['importer'] === 'department')>{{ $isEn ? $accessRow['department_name'].' staff' : 'Staf '.$accessRow['department_name'] }}</option>
+                                        </select>
+                                    </td>
+                                    <td class="py-3 px-3">
+                                        <select data-import-access-field="requires_approval" class="{{ $ppField }}" aria-label="{{ $isEn ? 'Approval' : 'Persetujuan' }} {{ $accessRow['report_label'] }}">
+                                            <option value="0" @selected(! $accessRow['requires_approval'])>{{ $isEn ? 'Publish immediately' : 'Langsung terbit' }}</option>
+                                            <option value="1" @selected($accessRow['requires_approval'])>{{ $isEn ? 'HOD '.$accessRow['department_name'].' approval' : 'Perlu persetujuan HOD '.$accessRow['department_name'] }}</option>
+                                        </select>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                <p class="text-2xs text-slate-500 dark:text-slate-400">
+                    {{ $isEn
+                        ? 'IT Admin can always upload every report, and IT Admin uploads are always published immediately. Changes are saved instantly and logged in the Audit Trail.'
+                        : 'IT Admin selalu bisa mengunggah semua laporan, dan unggahan oleh IT Admin selalu langsung terbit. Perubahan tersimpan otomatis dan tercatat di Audit Trail.' }}
+                </p>
+            </div>
+        </div>
+    @endif
+</div>

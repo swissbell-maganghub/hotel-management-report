@@ -5,3 +5,9 @@ if (document.getElementById('workspace-bootstrap')) {
 if (document.querySelector('[data-powerpro-module]')) {
     import('./powerpro-import');
 }
+if (document.querySelector('[data-pms-report]')) {
+    import('./pms-report');
+}
+if (document.querySelector('[data-explorer-page]')) {
+    import('./data-explorer');
+}

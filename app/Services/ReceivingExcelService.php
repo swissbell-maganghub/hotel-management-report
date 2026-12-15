@@ -3,6 +3,7 @@
 // [RECEIVING-ANALYSIS] Impor laporan penerimaan dari file Excel.
 // Mendukung .xlsx/.xls modern lewat PhpSpreadsheet dan .xls lama (BIFF4) lewat LegacyBiffReader.
 // Satu file berisi beberapa dokumen; tiap dokumen punya baris item dan alokasi akun.
+
 namespace App\Services;
 
 use App\Models\AuditLog;
@@ -24,9 +25,7 @@ use RuntimeException;
 
 class ReceivingExcelService
 {
-    public function __construct(private readonly LegacyBiffReader $legacy)
-    {
-    }
+    public function __construct(private readonly LegacyBiffReader $legacy) {}
 
     /**
      * Baca file dan kembalikan ringkasan untuk ditampilkan sebelum disimpan.
@@ -45,7 +44,7 @@ class ReceivingExcelService
             return $this->emptyPreview($file, $hash, $duplicate, [$e->getMessage()]);
         }
 
-        $parsed = $this->parseGrid($rows);
+        $parsed = $this->parseRows($rows);
         $documents = $parsed['documents'];
         $globalErrors = $parsed['errors'];
 
@@ -313,11 +312,14 @@ class ReceivingExcelService
     }
 
     /**
+     * Ubah grid laporan Receiving menjadi dokumen + item. Dipakai juga oleh Data Hub (DrrRsParserService).
+     *
      * @param  array<int, array<int, mixed>>  $rows
      * @return array{documents: array<int, array<string, mixed>>, errors: array<int, string>}
      */
-    private function parseGrid(array $rows): array
+    public function parseRows(array $rows): array
     {
+        $rows = $this->withoutPageBreaks($rows);
         $groups = $this->parseAllocationGroups($rows);
         $documents = [];
         $current = null;
@@ -396,6 +398,7 @@ class ReceivingExcelService
 
             if ($c0 === 'Part Number') {
                 $inItems = true;
+
                 continue;
             }
 
@@ -405,11 +408,13 @@ class ReceivingExcelService
                 if (str_contains(strtolower($c8), 'subtotal')) {
                     $current['file_subtotal'] = $this->toNumber($cols[9] ?? null);
                     $inItems = false;
+
                     continue;
                 }
 
                 if ($c0 === '' && $c1 === '') {
                     $inItems = false;
+
                     continue;
                 }
 
@@ -432,6 +437,28 @@ class ReceivingExcelService
         }
 
         return ['documents' => $documents, 'errors' => $errors];
+    }
+
+    /**
+     * Buang footer & header halaman Power Pro. Baris-baris itu bukan data, dan kalau dibiarkan
+     * memutus daftar item yang bersambung ke halaman berikutnya (sisa item hilang dari total).
+     * Setiap baris dikenali sendiri-sendiri, jadi baris data tidak pernah ikut terbuang.
+     *
+     * @param  array<int, array<int, mixed>>  $rows
+     * @return list<array<int, mixed>>
+     */
+    private function withoutPageBreaks(array $rows): array
+    {
+        return array_values(array_filter($rows, function (array $cols): bool {
+            $first = $this->clean($cols[0] ?? '');
+
+            return ! (str_starts_with($first, 'Continue to next page')
+                || str_starts_with($first, 'Location :')
+                || str_starts_with($first, 'Supplier :')
+                || $this->clean($cols[4] ?? '') === 'Receiving Report'
+                || $this->clean($cols[7] ?? '') === 'Document Status :'
+                || preg_match('/^Page \d+ of \d+$/', $this->clean($cols[10] ?? '')) === 1);
+        }));
     }
 
     /**
@@ -479,6 +506,7 @@ class ReceivingExcelService
             'quantity' => $quantity,
             'price' => $price,
             'amount' => $amount,
+            'file_amount' => $fileAmount,
             'cost_group' => $this->groupForPart($part, $groups),
             'errors' => $errors,
         ];
@@ -505,11 +533,13 @@ class ReceivingExcelService
                     ? ReceivingAllocation::TYPE_INVENTORY
                     : ReceivingAllocation::TYPE_DIRECT_USED;
                 $inTable = false;
+
                 continue;
             }
 
             if ($type !== null && strtolower($this->clean($cols[0] ?? '')) === 'group') {
                 $inTable = true;
+
                 continue;
             }
 
@@ -521,6 +551,7 @@ class ReceivingExcelService
             if ($code === '' || strtolower($code) === 'total') {
                 $inTable = false;
                 $type = null;
+
                 continue;
             }
 

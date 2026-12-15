@@ -119,7 +119,7 @@ class PomecController extends Controller
 
     private function committed(PomecImport $import, bool $draft, ?int $replacedImportId = null): JsonResponse
     {
-        $report = $import->report()->with(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user'])->first();
+        $report = $import->report()->with(DepartmentReport::PAGE_RELATIONS)->first();
 
         // Kode batch tetap tercatat di riwayat & audit log; popup cukup bahasa sehari-hari.
         return response()->json([

@@ -8,6 +8,7 @@ use App\Exceptions\PowerProImportException;
 use App\Services\LegacyBiffReader;
 use App\Services\PowerPro\DrrRsParserService;
 use App\Services\PowerPro\FileDetectorService;
+use App\Services\ReceivingExcelService;
 use Tests\TestCase;
 
 class PowerProDrrRsParserTest extends TestCase
@@ -20,7 +21,7 @@ class PowerProDrrRsParserTest extends TestCase
     {
         parent::setUp();
         $this->detector = new FileDetectorService(new LegacyBiffReader);
-        $this->parser = new DrrRsParserService($this->detector);
+        $this->parser = new DrrRsParserService($this->detector, new ReceivingExcelService(new LegacyBiffReader));
     }
 
     public function test_file_detector_rejects_pdf_disguised_as_xls_and_flags_truncation(): void
@@ -52,19 +53,47 @@ class PowerProDrrRsParserTest extends TestCase
         return "%PDF-1.4\n1 0 obj << /Type /Page >> endobj\nBT (Receiving Report) Tj ET\nBT (Page 27 of 87) Tj ET\nBT (Page 28 of 87) Tj ET\n";
     }
 
-    public function test_file_detector_rejects_receiving_biff4_and_non_biff4_formats(): void
+    public function test_receiving_report_is_detected_as_monthly_period_and_flattened_per_item(): void
     {
-        // BIFF4 valid tapi jenisnya Receiving Report (bukan DRR/RS).
-        $receivingXls = base_path('docs/Receiving/Receiving Nov26.XLS');
-        $this->assertFileExists($receivingXls);
+        $parsed = $this->parser->parse(base_path('docs/Receiving/Receiving Nov26.XLS'), 'Receiving Nov26.XLS');
 
-        try {
-            $this->detector->detect($receivingXls, 'Receiving Nov26.XLS');
-            $this->fail('Expected PowerProImportException for Receiving .XLS.');
-        } catch (PowerProImportException $e) {
-            $this->assertSame('unsupported_receiving_xls', $e->errorCode);
+        $this->assertSame(PowerProReportType::Receiving, $parsed['report_type']);
+        $this->assertNull($parsed['report_date']);
+        $this->assertSame('2026-11-01', $parsed['period_start']);
+        $this->assertSame('2026-11-30', $parsed['period_end']);
+        $this->assertSame([], $parsed['metrics']);
+        $this->assertNotEmpty($parsed['lines']);
+
+        // Pembanding independen: baris "Subtotal (Rp)" di file itu sendiri, bukan hasil parser.
+        $subtotals = [];
+        foreach ((new LegacyBiffReader)->read(base_path('docs/Receiving/Receiving Nov26.XLS')) as $cols) {
+            if (($cols[8] ?? null) === 'Subtotal (Rp)') {
+                $subtotals[] = (float) $cols[9];
+            }
         }
 
+        $this->assertCount(447, $subtotals);
+        $this->assertEqualsWithDelta(array_sum($subtotals), array_sum(array_column($parsed['lines'], 'amount')), 0.01);
+        $this->assertEqualsWithDelta(1294388717.8, $parsed['summary']['total_amount'], 0.1);
+        $this->assertSame(447, $parsed['summary']['document_count']);
+        $this->assertSame(2407, $parsed['summary']['item_count']);
+        $this->assertSame(0, $parsed['summary']['issue_document_count']);
+
+        // Header/footer halaman tidak boleh terbaca sebagai barang (menjebol panjang kolom di MySQL).
+        foreach ($parsed['lines'] as $line) {
+            $this->assertLessThanOrEqual(30, mb_strlen($line['part_number'].''), $line['part_number']);
+            $this->assertLessThanOrEqual(30, mb_strlen((string) $line['cost_group']), (string) $line['cost_group']);
+        }
+
+        $first = $parsed['lines'][0];
+        $this->assertSame('FA/1126/001', $first['document_number']);
+        $this->assertSame('2026-11-01', $first['document_date']);
+        $this->assertSame('Supplier Sayuran & Buah Bos Besar', $first['supplier_name']);
+        $this->assertEquals(5418188, $first['amount']);
+    }
+
+    public function test_file_detector_rejects_non_biff4_formats(): void
+    {
         // Magic bytes ZIP (.xlsx), OLE2 (.xls 97-2003), dan bytes acak harus ditolak.
         $cases = [
             "PK\x03\x04".str_repeat('A', 32) => 'unsupported_xlsx_format',

@@ -1,6 +1,7 @@
 <?php
 
 // [WASTAGE-REPORT] NEW FILE: Shared builder payload grafik Food Waste (Harian, Bulanan, Tahunan)
+
 namespace App\Services;
 
 use App\Models\WastageRecord;
@@ -33,20 +34,21 @@ class WastageChartService
             ];
         };
 
+        // Nilai mentah database: cast desimal dan tanggal yang diulang per baris memakan ratusan milidetik.
         $dailyByDate = $wastageReports
             ->flatMap(fn (WastageReport $report) => $report->records)
-            ->filter(fn (WastageRecord $rec) => $rec->record_date !== null)
-            ->groupBy(fn (WastageRecord $rec) => $rec->record_date->format('Y-m-d'))
+            ->map(fn (WastageRecord $rec): array => $rec->getAttributes())
+            ->filter(fn (array $row) => ! empty($row['record_date']))
+            ->groupBy(fn (array $row) => substr((string) $row['record_date'], 0, 10))
             ->map(function ($group, string $date) use ($wasteFieldKeys): array {
-                $totalKg = round((float) $group->sum(fn (WastageRecord $r) => (float) $r->total_kg), 2);
-                $covers = (int) $group->sum(fn (WastageRecord $r) => (int) $r->covers);
+                $totalKg = round((float) $group->sum(fn (array $row) => (float) ($row['total_kg'] ?? 0)), 2);
+                $covers = (int) $group->sum(fn (array $row) => (int) ($row['covers'] ?? 0));
                 $categories = [];
                 foreach ($wasteFieldKeys as $key) {
-                    $categories[$key] = round((float) $group->sum(fn (WastageRecord $r) => (float) ($r->{$key} ?? 0)), 2);
+                    $categories[$key] = round((float) $group->sum(fn (array $row) => (float) ($row[$key] ?? 0)), 2);
                 }
 
-                $firstDate = $group->first()?->record_date;
-                $dayOfWeek = $firstDate ? (int) $firstDate->dayOfWeekIso : (int) Carbon::parse($date)->dayOfWeekIso;
+                $dayOfWeek = (int) Carbon::parse($date)->dayOfWeekIso;
                 $notes = $group->pluck('notes')
                     ->map(fn ($n) => trim((string) $n))
                     ->filter()

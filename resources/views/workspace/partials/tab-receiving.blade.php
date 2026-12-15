@@ -26,13 +26,7 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-1 min-w-0 max-w-3xl">
                     <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                        @if ($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1)
-                            <button type="button" onclick="selectReportDepartment('')" class="font-semibold text-teal hover:underline cursor-pointer">{{ $isEn ? 'Department Reports' : 'Laporan Departemen' }}</button>
-                            <span aria-hidden="true">&rsaquo;</span>
-                            <button type="button" onclick="selectReportDepartment('FIN')" class="font-semibold text-teal hover:underline cursor-pointer">Finance</button>
-                        @else
-                            <span>Finance</span>
-                        @endif
+                        <span>Finance</span>
                         <span aria-hidden="true">&rsaquo;</span>
                         <span aria-current="page" class="font-semibold text-navy">Receiving Analysis</span>
                     </nav>
@@ -57,7 +51,7 @@
                     </p>
                 </div>
                 @if ($canModifyReceiving)
-                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <div data-module-control class="flex flex-wrap items-center gap-2 shrink-0">
                         <button type="button" id="receiving-import-toggle" aria-haspopup="dialog"
                             class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl {{ $receivingInputOnly ? 'bg-navy hover:bg-navy-light text-white' : 'border border-slate-200 bg-white hover:bg-slate-50 dark:bg-transparent dark:border-white/10 dark:hover:bg-white/5 text-navy' }} text-xs font-semibold whitespace-nowrap transition cursor-pointer">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 20V8m0 0l-4 4m4-4l4 4M4 4h16"/></svg>
@@ -67,7 +61,7 @@
                 @endif
             </div>
             {{-- Status pembaruan seperti Wastage: dokumen terakhir dan antrean laporan (diisi workspace.js). --}}
-            <div id="receiving-freshness" class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
+            <div id="receiving-freshness" class="min-h-[94px] sm:min-h-[39px] flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-100 text-2xs text-slate-500"></div>
         </div>
 
         @unless ($receivingInputOnly)
@@ -78,18 +72,20 @@
                     'items' => 'clipboard-text',
                     'suppliers' => 'receiving',
                     'allocations' => 'FIN',
+                    'control' => 'clipboard-text',
                 ];
             @endphp
             <nav aria-label="{{ $isEn ? 'Receiving sections' : 'Bagian Receiving' }}" class="flex gap-1 overflow-x-auto overflow-y-hidden px-3 sm:px-4 border-t border-slate-100">
-                {{-- GM/IT Admin: ringkasan Receiving sudah ada di overview departemen Finance, jadi tab Ringkasan tidak diulang. --}}
-                @foreach ((($user->canAccessAllDepartments() || count($user->accessibleDepartmentIds()) > 1) ? [] : ['overview' => $isEn ? 'Overview' : 'Ringkasan']) + [
+                @foreach ([
+                    'overview' => 'Dashboard',
                     'documents' => $isEn ? 'Documents' : 'Dokumen',
                     'items' => $isEn ? 'Items' : 'Item',
                     'suppliers' => $isEn ? 'Suppliers' : 'Supplier',
                     'allocations' => $isEn ? 'Allocation' : 'Alokasi',
+                    'control' => $isEn ? 'Control' : 'Kontrol',
                 ] as $key => $label)
                     <button type="button" data-receiving-tab="{{ $key }}" aria-pressed="false"
-                        class="receiving-tab inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
+                        class="receiving-tab {{ $key === 'control' ? 'ml-auto' : '' }} inline-flex items-center gap-1.5 px-3 py-2.5 -mb-px border-b-2 border-transparent text-xs font-semibold whitespace-nowrap text-slate-500 hover:text-navy aria-pressed:border-teal aria-pressed:text-navy transition cursor-pointer">
                         <span class="nav-ico w-4 h-4" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $receivingTabIcons[$key] ?? 'receiving', 'threeD' => true])</span>
                         <span>{{ $label }}</span>
                     </button>
@@ -101,10 +97,11 @@
     @unless ($receivingInputOnly)
 
     {{-- Filter di kiri, pencarian & periode di kanan; semua state disimpan di memori seperti POMEC/Wastage. --}}
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+    <div data-module-data class="flex flex-wrap items-center gap-x-4 gap-y-3">
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Period' : 'Periode' }}</span>
-            <select id="receiving-month-filter" class="{{ $field }} !w-auto font-semibold text-navy">
+            <select data-year-select class="{{ $field }} !w-24 font-semibold text-navy"></select>
+            <select id="receiving-month-filter" class="{{ $field }} !w-36 font-semibold text-navy">
                 @foreach ($periods as $period)
                     <option value="{{ $period }}">{{ $monthLabel($period) }}</option>
                 @endforeach
@@ -112,15 +109,15 @@
         </label>
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Store' : 'Store' }}</span>
-            <select id="receiving-store-filter" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+            <select id="receiving-store-filter" class="{{ $field }} !w-28 font-semibold text-navy"></select>
         </label>
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Cost Center' : 'Cost Center' }}</span>
-            <select id="receiving-cost-filter" class="{{ $field }} !w-auto font-semibold text-navy"></select>
+            <select id="receiving-cost-filter" class="{{ $field }} !w-32 font-semibold text-navy"></select>
         </label>
         <label class="flex items-center gap-2 text-xs font-semibold text-slate-500">
             <span>{{ $isEn ? 'Supplier' : 'Supplier' }}</span>
-            <select id="receiving-supplier-filter" class="{{ $field }} !w-auto font-semibold text-navy max-w-[12rem]"></select>
+            <select id="receiving-supplier-filter" class="{{ $field }} !w-44 font-semibold text-navy"></select>
         </label>
         <div class="flex flex-wrap items-center gap-2 ml-auto">
             <label class="relative flex items-center">
@@ -146,7 +143,7 @@
 
     {{-- Ringkasan: KPI berwarna (diisi workspace.js, pola Wastage) + grafik. --}}
     <section data-receiving-panel="overview" class="space-y-5">
-        <dl id="receiving-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></dl>
+        <dl id="receiving-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3">@for ($i = 0; $i < 4; $i++)<div class="h-[103px] rounded-xl border border-slate-200/80 bg-white"></div>@endfor</dl>
 
         <div class="{{ $rCard }} p-5 space-y-4" data-rcv-trend-card>
             <div class="flex flex-wrap items-start justify-between gap-3">
@@ -267,7 +264,7 @@
     @endunless
 
     {{-- Satu batch bulanan = satu laporan Finance: Draft → Menunggu HOD → Menunggu GM → Final (pola Wastage). --}}
-    <section class="{{ $rCard }} overflow-hidden" aria-labelledby="receiving-reports-title">
+    <section data-module-control class="{{ $rCard }} overflow-hidden" aria-labelledby="receiving-reports-title">
         <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
             <div>
                 <h3 id="receiving-reports-title" class="text-base font-heading font-bold text-navy">

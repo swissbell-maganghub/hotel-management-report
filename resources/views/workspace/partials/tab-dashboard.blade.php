@@ -86,7 +86,7 @@
                         <span class="w-2 h-2 rounded-full {{ $statusUi[$overall]['dot'] }}"></span>{{ $overallText }}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span id="it-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->format('D, d M Y • H:i:s') }} WITA</span>
+                    <span id="it-wita-live-clock" class="font-mono-num" data-wita-clock>{{ $witaNow->locale($locale)->translatedFormat('D, d M Y • H:i:s') }} WITA</span>
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -135,7 +135,7 @@
                     <span class="text-sm text-slate-500">/ {{ $totalUsersCount }} {{ $isEn ? 'active accounts' : 'akun aktif' }}</span>
                 </div>
                 <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div class="h-full bg-teal rounded-full bar-grow" style="width: {{ $totalUsersCount ? round($activeUsersCount / $totalUsersCount * 100) : 0 }}%"></div>
+                    <div class="h-full bg-teal rounded-full" style="width: {{ $totalUsersCount ? round($activeUsersCount / $totalUsersCount * 100) : 0 }}%"></div>
                 </div>
                 <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
                     <span><strong class="font-mono-num text-navy">{{ $activeSessionsCount }}</strong> {{ $isEn ? 'sessions' : 'sesi login' }}</span>
@@ -340,6 +340,11 @@
         $ageLabel = fn (int $days) => $days === 0 ? ($isEn ? 'today' : 'hari ini') : ($isEn ? $days.' day'.($days > 1 ? 's' : '') : $days.' hari');
         $hodOverdue = $hodQueue->filter(fn ($r) => $ageDays($r->submitted_at ?? $r->updated_at) > $overdueDays)->count();
         $hasCalendar = $canPomec || ($canWastage ?? false);
+        // Tahap alur hanya bisa diklik bila departemen pengguna punya halaman modul.
+        $flowOpens = ($accessibleDepts ?? collect())->count() === 1
+            && in_array(['ENG' => 'pomec', 'FNB' => 'wastage', 'FIN' => 'receiving'][$accessibleDepts->first()->code] ?? null, $allowedTabs, true);
+        $flowTag = $flowOpens ? 'button' : 'div';
+        $flowHover = $flowOpens ? 'transition hover:shadow-sm cursor-pointer' : '';
         $tone = [
             'slate' => ['bg-slate-50 border-slate-200', 'text-slate-700', 'ring-slate-400'],
             'amber' => ['bg-amber-50/70 border-amber-200', 'text-amber-700', 'ring-amber-400'],
@@ -360,7 +365,7 @@
                 <h2 class="text-2xl font-heading font-extrabold text-navy">{{ $user->scopeLabel($locale) }}</h2>
                 <p class="text-sm text-slate-500">
                     Swiss-Belhotel Waterfront Makassar ·
-                    <span class="font-mono-num" data-wita-clock>{{ now()->timezone('Asia/Makassar')->format('D, d M Y • H:i:s') }} WITA</span>
+                    <span class="font-mono-num" data-wita-clock>{{ now()->timezone('Asia/Makassar')->locale($locale)->translatedFormat('D, d M Y • H:i:s') }} WITA</span>
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -384,9 +389,6 @@
                         + {{ $isEn ? 'Import Receiving' : 'Input Receiving' }}
                     </button>
                 @endif
-                <button type="button" onclick="jumpToReportsPreset({ scrollToHistory: true })" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
-                    {{ $isEn ? 'History' : 'Histori' }}
-                </button>
             </div>
         </section>
 
@@ -496,28 +498,30 @@
         <section class="{{ $card }} p-5 space-y-3 {{ $isStaff ? '' : 'order-last' }}">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Report Flow' : 'Alur Laporan' }}</h2>
-                <p class="text-2xs text-slate-500">{{ $isEn ? 'Click a stage to open its reports.' : 'Klik tahap untuk membuka daftar laporannya.' }}</p>
+                @if ($flowOpens)
+                    <p class="text-2xs text-slate-500">{{ $isEn ? 'Click a stage to open its reports.' : 'Klik tahap untuk membuka daftar laporannya.' }}</p>
+                @endif
             </div>
             <div class="grid grid-cols-2 md:grid-cols-[repeat(4,minmax(0,1fr))_auto_minmax(0,1fr)] items-stretch gap-2">
                 @foreach ($flow as $i => [$key, $statuses, $label, $actor, $color, $mine])
                     @php [$bg, $text, $ring] = $tone[$color]; $n = $countOf($statuses); @endphp
-                    <button type="button" onclick="openStatusList('{{ $key }}')"
-                        class="relative text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer {{ $bg }} {{ $mine && $n > 0 ? 'ring-2 '.$ring : '' }}">
+                    <{{ $flowTag }} @if ($flowOpens) type="button" onclick="openStatusList('{{ $key }}')" @endif
+                        class="relative text-left rounded-xl border px-3.5 py-3 {{ $flowHover }} {{ $bg }} {{ $mine && $n > 0 ? 'ring-2 '.$ring : '' }}">
                         <span class="block text-2xl font-heading font-extrabold font-mono-num {{ $text }}">{{ $n }}</span>
                         <span class="block text-xs font-semibold text-navy">{{ $label }}</span>
                         <span class="block text-2xs text-slate-500">{{ $actor }}</span>
                         @if ($i < count($flow) - 1)
                             <span class="hidden md:block absolute -right-2 top-1/2 -translate-y-1/2 z-10 text-slate-300 text-base leading-none" aria-hidden="true">&rsaquo;</span>
                         @endif
-                    </button>
+                    </{{ $flowTag }}>
                 @endforeach
                 <span class="hidden md:block w-px bg-slate-200 mx-1" aria-hidden="true"></span>
-                <button type="button" onclick="openStatusList('returned')"
-                    class="col-span-2 md:col-span-1 text-left rounded-xl border px-3.5 py-3 transition hover:shadow-sm cursor-pointer bg-rose-50/70 border-rose-200 {{ $isStaff && $returnedTotal > 0 ? 'ring-2 ring-rose-400' : '' }}">
+                <{{ $flowTag }} @if ($flowOpens) type="button" onclick="openStatusList('returned')" @endif
+                    class="col-span-2 md:col-span-1 text-left rounded-xl border px-3.5 py-3 {{ $flowHover }} bg-rose-50/70 border-rose-200 {{ $isStaff && $returnedTotal > 0 ? 'ring-2 ring-rose-400' : '' }}">
                     <span class="block text-2xl font-heading font-extrabold font-mono-num text-crimson">{{ $returnedTotal }}</span>
                     <span class="block text-xs font-semibold text-navy">{{ $isEn ? 'Returned' : 'Dikembalikan' }}</span>
                     <span class="block text-2xs text-slate-500">{{ $isEn ? 'Staff revises' : 'Staf merevisi' }}</span>
-                </button>
+                </{{ $flowTag }}>
             </div>
         </section>
 
@@ -581,9 +585,6 @@
             <section class="{{ (! $isStaff || ! $hasCalendar) ? 'lg:col-span-12 order-last' : 'lg:col-span-5' }} {{ $card }} overflow-hidden flex flex-col min-w-0">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
                     <h2 class="text-base font-heading font-bold text-navy">{{ $isEn ? 'Recent Reports' : 'Laporan Terbaru' }}</h2>
-                    <button type="button" onclick="switchWorkspaceTab('reports')" class="text-xs font-semibold text-teal hover:text-navy transition cursor-pointer">
-                        {{ $isEn ? 'View All' : 'Lihat Semua' }} &rarr;
-                    </button>
                 </div>
                 <ul class="divide-y divide-slate-100">
                     @forelse ($reports->take(6) as $rpt)

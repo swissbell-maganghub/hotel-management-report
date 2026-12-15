@@ -294,8 +294,7 @@
         width: 72px;
     }
 
-    #app-sidebar.sidebar-collapsed .sidebar-text,
-    #app-sidebar.sidebar-collapsed #sidebar-reports-submenu {
+    #app-sidebar.sidebar-collapsed .sidebar-text {
         display: none;
     }
 
@@ -303,6 +302,24 @@
         justify-content: center;
         padding-left: 0;
         padding-right: 0;
+    }
+
+    #app-sidebar.sidebar-collapsed .pms-subnav-list {
+        margin-left: 0;
+        border-left: 0;
+    }
+
+    #app-sidebar.sidebar-collapsed .pms-subnav a {
+        justify-content: center;
+        margin-left: 0;
+        padding-left: 0;
+        padding-right: 0;
+        border-left: 0;
+        border-radius: 0.5rem;
+    }
+
+    #app-sidebar.sidebar-collapsed .pms-subnav .nav-ico {
+        display: inline-flex;
     }
 
     #app-sidebar.sidebar-collapsed .workspace-tab-btn {
@@ -313,6 +330,52 @@
         padding-left: 0;
         padding-right: 0;
         justify-content: center;
+    }
+}
+
+/* [DATA-HUB] Pemilih bulan PMS Report: popover bawaan browser (Esc dan klik di luar menutup), menempel di bawah
+   tombolnya; browser tanpa anchor positioning menampilkannya di tengah layar. */
+@supports (position-area: bottom) {
+    .month-picker {
+        position-anchor: --pp-month;
+        position-area: bottom;
+        inset: auto;
+        margin: 0.375rem 0 0;
+    }
+}
+
+/* [DATA-HUB] Menu PMS Report di sidebar: panah di dalam tombol induk, sub menu teks saja
+   (ikon hanya saat sidebar diciutkan), buka-tutup dengan tinggi beranimasi. */
+.pms-menu .workspace-tab-btn {
+    padding-right: 2.75rem;
+}
+
+.pms-menu .workspace-tab-btn.bg-navy ~ #pms-subnav-toggle {
+    color: #fff;
+}
+
+.pms-subnav {
+    display: grid;
+    grid-template-rows: 1fr;
+}
+
+.pms-subnav > div {
+    min-height: 0;
+    overflow: hidden;
+}
+
+.pms-subnav.is-closed {
+    grid-template-rows: 0fr;
+    visibility: hidden;
+}
+
+.pms-subnav .nav-ico {
+    display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .pms-subnav.is-ready {
+        transition: grid-template-rows 0.2s ease, visibility 0.2s;
     }
 }
 
@@ -852,32 +915,10 @@ html.dark .text-gold-ink {
     color: #D4B475;
 }
 
-/* Animasi dashboard: kartu naik pelan bergantian, bar progres tumbuh dari kiri.
-   Ikut berulang saat tab dibuka lagi (panel berpindah dari display:none). */
+/* Dashboard: tampil langsung; hanya warna garis kartu yang berubah halus saat disentuh. */
 @media (prefers-reduced-motion: no-preference) {
-    [data-dash-anim] > section {
-        animation: dash-rise 0.28s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-    }
-    [data-dash-anim] > section:nth-child(2) { animation-delay: 0.03s; }
-    [data-dash-anim] > section:nth-child(3) { animation-delay: 0.06s; }
-    [data-dash-anim] > section:nth-child(4) { animation-delay: 0.09s; }
-    [data-dash-anim] > section:nth-child(n + 5) { animation-delay: 0.12s; }
-
-    [data-dash-anim] .bar-grow {
-        transform-origin: left center;
-        animation: bar-grow 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) 0.1s both;
-    }
-
     [data-dash-anim] .rounded-2xl {
         transition: border-color 0.18s ease;
-    }
-}
-
-/* Executive Dashboard: sebelum GSAP siap (exec-motion.js) kartu disembunyikan; muncul sendiri bila JS gagal. */
-@media screen and (prefers-reduced-motion: no-preference) {
-    #tab-panel-executive:not([data-exec-ready]) :is([data-own-kpis] > section:first-child, [data-own-kpis] > ul, article) {
-        visibility: hidden;
-        animation: main-nav-fallback-show 0s linear 2.5s forwards;
     }
 }
 
@@ -928,30 +969,8 @@ html.dark .text-gold-ink {
     }
 }
 
-@keyframes dash-rise {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: none; }
-}
-
-@keyframes bar-grow {
-    from { transform: scaleX(0); }
-    to { transform: scaleX(1); }
-}
-
-/* Main Navigation: sebelum GSAP siap, kartu disembunyikan (bukan tampil lalu "ditarik" ke awal animasi).
-   Cadangan: tetap muncul sendiri setelah 2,5 detik bila JS gagal dimuat. */
-@media (prefers-reduced-motion: no-preference) {
-    .main-nav-intro [data-mn-card] {
-        visibility: hidden;
-        animation: main-nav-fallback-show 0s linear 2.5s forwards;
-    }
-}
-@keyframes main-nav-fallback-show {
-    to { visibility: visible; }
-}
-
 /* Main Navigation: dial seperti tombol arah remote. Cincin dibagi menjadi irisan (clip-path, dihitung di Blade),
-   tombol bulat di tengah, dan "layar" di bawah. Gerak (masuk, dorong irisan, penunjuk, hitung angka) diatur GSAP
+   tombol bulat di tengah, dan "layar" di bawah. Gerak (dorong irisan, penunjuk, layar) diatur GSAP
    di resources/js/main-nav.js; CSS di sini hanya tampilan statis + transisi warna. */
 .main-nav-stat {
     min-width: 7.5rem;

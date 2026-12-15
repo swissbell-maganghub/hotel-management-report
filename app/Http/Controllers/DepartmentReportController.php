@@ -94,7 +94,7 @@ class DepartmentReportController extends Controller
 
             AuditLog::record($user, 'report.'.$status, 'Reports', "Laporan {$report->report_code} ({$deptCode}) disimpan dengan status {$status}.");
 
-            return $report->load(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']);
+            return $report->load(DepartmentReport::PAGE_RELATIONS);
         });
 
         $isEn = session('locale', 'id') === 'en';
@@ -174,7 +174,7 @@ class DepartmentReportController extends Controller
             'message' => $toStatus === 'submitted'
                 ? ($isEn ? 'Report submitted to HOD.' : 'Laporan berhasil dikirim ke HOD.')
                 : ($isEn ? 'Draft changes saved.' : 'Perubahan draft disimpan.'),
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+            'report' => $report->fresh(DepartmentReport::PAGE_RELATIONS),
         ]);
     }
 
@@ -201,7 +201,7 @@ class DepartmentReportController extends Controller
 
         return response()->json([
             'message' => session('locale', 'id') === 'en' ? 'Report submitted to HOD.' : 'Laporan berhasil dikirim ke HOD.',
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+            'report' => $report->fresh(DepartmentReport::PAGE_RELATIONS),
         ]);
     }
 
@@ -256,7 +256,7 @@ class DepartmentReportController extends Controller
 
         return response()->json([
             'message' => $message,
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+            'report' => $report->fresh(DepartmentReport::PAGE_RELATIONS),
         ]);
     }
 
@@ -297,7 +297,7 @@ class DepartmentReportController extends Controller
             'message' => $approved
                 ? ($isEn ? 'Report approved by the GM. It is now final.' : 'Laporan disetujui GM dan sekarang final.')
                 : ($isEn ? 'Report rejected and returned to the staff for revision.' : 'Laporan ditolak dan dikembalikan ke staf untuk direvisi.'),
-            'report' => $report->fresh(['department', 'template', 'creator', 'reviewer', 'approver', 'histories.user']),
+            'report' => $report->fresh(DepartmentReport::PAGE_RELATIONS),
         ]);
     }
 

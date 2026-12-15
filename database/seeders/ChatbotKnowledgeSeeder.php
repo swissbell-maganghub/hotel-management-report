@@ -39,8 +39,8 @@ class ChatbotKnowledgeSeeder extends Seeder
             [
                 'slug' => 'guide-pomec-upload', 'type' => 'guide', 'priority' => 10, 'title' => 'Cara unggah laporan POMEC',
                 'triggers' => self::HOW.'|unggah|upload|impor|import + pomec|listrik|air|water|utilit|excel|meter',
-                'body_id' => "Langkah mengunggah laporan POMEC:\n1. Buka menu POMEC Control (Laporan Departemen → Engineering).\n2. Pilih jenis utilitas (Listrik, Air, Gas LPG, atau Solar) dan bulan periodenya.\n3. Unggah file Excel bulanan asli (.xlsx/.xls) untuk masuk ke tahap Preview & Cek Duplikasi SHA-256.\n4. Pastikan semua baris berstatus Valid, lalu klik Simpan Data Valid ke Database.",
-                'body_en' => "Steps to import a POMEC Excel report:\n1. Open POMEC Control (Department Reports → Engineering).\n2. Choose the utility (Electricity, Water, LPG Gas, or Diesel) and the period month.\n3. Upload the original monthly Excel file (.xlsx/.xls) to enter Preview & SHA-256 Deduplication.\n4. Verify all rows show Valid, then click Commit Valid Rows to Database.",
+                'body_id' => "Langkah mengunggah laporan POMEC:\n1. Buka menu POMEC Control, tab Kontrol.\n2. Pilih jenis utilitas (Listrik, Air, Gas LPG, atau Solar) dan bulan periodenya.\n3. Unggah file Excel bulanan asli (.xlsx/.xls) untuk masuk ke tahap Preview & Cek Duplikasi SHA-256.\n4. Pastikan semua baris berstatus Valid, lalu klik Simpan Data Valid ke Database.",
+                'body_en' => "Steps to import a POMEC Excel report:\n1. Open POMEC Control, Control tab.\n2. Choose the utility (Electricity, Water, LPG Gas, or Diesel) and the period month.\n3. Upload the original monthly Excel file (.xlsx/.xls) to enter Preview & SHA-256 Deduplication.\n4. Verify all rows show Valid, then click Commit Valid Rows to Database.",
             ],
             [
                 'slug' => 'guide-escalation', 'type' => 'guide', 'priority' => 5, 'title' => 'Eskalasi ke HOD / IT',
@@ -51,14 +51,14 @@ class ChatbotKnowledgeSeeder extends Seeder
             [
                 'slug' => 'guide-export', 'type' => 'guide', 'priority' => 0, 'title' => 'Cara ekspor laporan (Excel/PDF)',
                 'triggers' => self::HOW.'|unduh|download + ekspor|export|pdf|xlsx|excel|cetak|print',
-                'body_id' => "Cara ekspor laporan (Excel / PDF):\n1. Buka tab Laporan (/?tab=reports) atau Dashboard.\n2. Klik tombol XLSX atau PDF pada baris laporan, atau buka Detail lalu pilih Export Excel / PDF.\n3. Ekspor hanya tersedia untuk departemen sesuai hak akses Anda.",
-                'body_en' => "How to export reports (Excel / PDF):\n1. Open the Reports tab (/?tab=reports) or Dashboard.\n2. Click XLSX or PDF on the report row, or open Detail and choose Export Excel / Export PDF.\n3. Exports only work for departments within your RBAC permission.",
+                'body_id' => "Cara ekspor laporan (Excel / PDF):\n1. Buka detail laporan (dari lonceng notifikasi, tab Kontrol di halaman modul, atau Laporan Terbaru di Dashboard).\n2. Pilih Excel atau PDF.\n3. Ekspor hanya tersedia untuk departemen sesuai hak akses Anda.",
+                'body_en' => "How to export reports (Excel / PDF):\n1. Open the report detail (from the notification bell, the module's Control tab, or Recent Reports on Dashboard).\n2. Choose Excel or PDF.\n3. Exports only work for departments within your RBAC permission.",
             ],
             [
                 'slug' => 'guide-history', 'type' => 'guide', 'priority' => 0, 'title' => 'Cara menelusuri histori laporan',
                 'triggers' => self::HOW.'|lihat|cek + histori|history|riwayat|jejak|audit trail',
-                'body_id' => "Cara menelusuri histori laporan:\n1. Buka tab Laporan lalu lihat bagian 'Histori Alur, Revisi & Verifikasi Laporan' (atau klik pintasan Histori di Dashboard).\n2. Saring berdasarkan aktivitas (Created, Submitted, Review, Returned, Reviewed) atau departemen.\n3. Timeline per laporan juga tersedia di dalam modal Detail.",
-                'body_en' => "Where to trace report history:\n1. Open the Reports tab and scroll to 'Report Workflow & Revision History' (or click the History shortcut on Dashboard).\n2. Filter by activity (Created, Submitted, Review, Returned, Reviewed) or department.\n3. You can also view per-report timeline inside the Detail modal.",
+                'body_id' => "Cara menelusuri histori laporan:\n1. Buka detail laporan (dari lonceng notifikasi, tab Kontrol di halaman modul, atau Laporan Terbaru di Dashboard).\n2. Timeline per laporan (dibuat, dikirim, diperiksa, dikembalikan) ada di dalam jendela Detail.",
+                'body_en' => "Where to trace report history:\n1. Open the report detail (from the notification bell, the module's Control tab, or Recent Reports on Dashboard).\n2. Each report's timeline (created, submitted, reviewed, returned) is inside the Detail window.",
             ],
             [
                 'slug' => 'guide-input-review', 'type' => 'guide', 'priority' => 0, 'title' => 'Cara input & review laporan',
