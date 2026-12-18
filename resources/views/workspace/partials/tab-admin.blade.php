@@ -278,7 +278,7 @@
             </button>
         </div>
         <div class="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[380px] overflow-y-auto">
-            @foreach ($allTemplates as $tpl)
+            @forelse ($allTemplates as $tpl)
                 <div class="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/60 flex items-start justify-between gap-3 text-xs">
                     <div class="space-y-0.5 min-w-0">
                         <div class="font-mono-num font-bold text-teal">{{ $tpl->code }} &bull; {{ $tpl->department?->code }}</div>
@@ -290,7 +290,11 @@
                         {{ $tpl->is_active ? ($isEn ? 'Active' : 'Aktif') : ($isEn ? 'Off' : 'Nonaktif') }}
                     </button>
                 </div>
-            @endforeach
+            @empty
+                <p class="md:col-span-2 lg:col-span-3 py-8 text-center text-xs text-slate-400">
+                    {{ $isEn ? 'No department report templates configured yet.' : 'Belum ada template laporan departemen terkonfigurasi.' }}
+                </p>
+            @endforelse
         </div>
     </div>
 
@@ -322,12 +326,16 @@
                         {{ $isEn ? 'Database Table Statistics' : 'Statistik Tabel Database' }}
                     </div>
                     <div class="divide-y divide-slate-100 max-h-72 overflow-y-auto text-xs">
-                        @foreach ($databaseStats['table_counts'] as $tbl => $cnt)
+                        @forelse ($databaseStats['table_counts'] ?? [] as $tbl => $cnt)
                             <div class="px-4 py-2.5 flex items-center justify-between gap-2">
                                 <span class="font-mono-num text-slate-700">{{ $tbl }}</span>
                                 <span class="font-mono-num font-bold text-navy">{{ number_format($cnt, 0, ',', '.') }}</span>
                             </div>
-                        @endforeach
+                        @empty
+                            <div class="px-4 py-6 text-center text-xs text-slate-400">
+                                {{ $isEn ? 'No table statistics available.' : 'Belum ada statistik tabel tersedia.' }}
+                            </div>
+                        @endforelse
                     </div>
                 </div>
 

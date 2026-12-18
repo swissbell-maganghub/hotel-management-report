@@ -69,6 +69,8 @@ Route::middleware(['auth', 'active'])->group(function (): void {
 
     // [DATA-HUB] Import terpusat laporan Power Pro; siapa yang mengimpor tiap laporan diatur di Import Access.
     Route::put('/data-hub/import-access/{reportType}', [PowerProImportController::class, 'updateImportAccess'])->name('data-hub.import-access.update');
+    Route::post('/data-hub/period-locks', [PowerProImportController::class, 'lockPeriod'])->name('data-hub.period-locks.lock');
+    Route::delete('/data-hub/period-locks/{month}', [PowerProImportController::class, 'unlockPeriod'])->name('data-hub.period-locks.unlock');
     Route::get('/report-data/metrics', [ReportDataController::class, 'metrics'])->name('report-data.metrics');
     Route::get('/report-data/explore', [ReportDataController::class, 'explore'])->name('report-data.explore');
     Route::get('/data-explorer', [ReportDataController::class, 'page'])->name('data-explorer');
@@ -80,6 +82,7 @@ Route::middleware(['auth', 'active'])->group(function (): void {
     Route::get('/pms-report/latest/{reportType}', [PmsReportController::class, 'latest'])->name('pms-report.latest');
     Route::get('/pms-report/{upload}', [PmsReportController::class, 'show'])->name('pms-report.show');
     Route::get('/pms-report/{upload}/excel', [PmsReportController::class, 'excel'])->name('pms-report.excel');
+    Route::get('/pms-report/{upload}/pdf', [PmsReportController::class, 'pdf'])->name('pms-report.pdf');
     Route::post('/powerpro/uploads/{upload}/submit', [PowerProImportController::class, 'submit'])->name('powerpro.uploads.submit');
     Route::post('/powerpro/uploads/{upload}/approve', [PowerProImportController::class, 'approve'])->name('powerpro.uploads.approve');
     Route::post('/powerpro/uploads/{upload}/request-revision', [PowerProImportController::class, 'requestRevision'])->name('powerpro.uploads.request_revision');

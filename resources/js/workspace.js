@@ -768,12 +768,59 @@ function initWorkspace() {
         userMenuChevron?.classList.toggle('rotate-180', !!willOpen);
     });
 
+    // GM Top Bar Menus & App Switcher (tanpa sidebar kiri)
+    const gmMenuTriggers = Array.from(document.querySelectorAll('[data-gm-menu-trigger]'));
+    const gmMenuPanels = Array.from(document.querySelectorAll('[data-gm-menu-panel]'));
+
+    function closeGmMenus(exceptKey = null) {
+        gmMenuPanels.forEach((panel) => {
+            if (panel.dataset.gmMenuPanel !== exceptKey) {
+                panel.classList.add('hidden');
+            }
+        });
+        gmMenuTriggers.forEach((btn) => {
+            if (btn.dataset.gmMenuTrigger !== exceptKey) {
+                btn.setAttribute('aria-expanded', 'false');
+            }
+        });
+    }
+
+    gmMenuTriggers.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = btn.dataset.gmMenuTrigger;
+            const panel = document.querySelector(`[data-gm-menu-panel="${key}"]`);
+            if (!panel) return;
+            const willOpen = panel.classList.contains('hidden');
+            closeGmMenus(willOpen ? key : null);
+            window.closeUserMenu();
+            notifDropdown?.classList.add('hidden');
+            panel.classList.toggle('hidden', !willOpen);
+            document.querySelectorAll(`[data-gm-menu-trigger="${key}"]`).forEach((t) => {
+                t.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            });
+            // Bila dibuka dari tombol bottom nav di HP, scroll lembut ke atas agar popover langsung terlihat.
+            if (willOpen && key === 'app-switcher' && window.innerWidth < 1024) {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        });
+    });
+
     document.addEventListener('click', (e) => {
         if (userMenuContainer && !userMenuContainer.contains(e.target)) {
             window.closeUserMenu();
         }
         if (notifContainer && !notifContainer.contains(e.target)) {
             notifDropdown?.classList.add('hidden');
+        }
+        if (gmMenuPanels.length > 0 && !e.target.closest('[data-gm-menu-wrap]') && !e.target.closest('[data-gm-menu-trigger]')) {
+            closeGmMenus();
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeGmMenus();
         }
     });
 
@@ -1267,27 +1314,65 @@ function initWorkspace() {
         };
     }
 
-    // Executive Dashboard: grafik 3D (pie 3D & bar 3D via plugin chart3d); datanya dari atribut data-exec-chart.
+    function setChartEmpty(canvasOrId, isEmpty, message = IS_EN ? 'No data for this period yet.' : 'Belum ada data untuk periode ini.') {
+        const canvas = typeof canvasOrId === 'string' ? document.getElementById(canvasOrId) : canvasOrId;
+        const box = canvas?.parentElement;
+        if (!box) return;
+        box.classList.add('relative');
+        canvas.classList.toggle('hidden', isEmpty);
+        let note = box.querySelector('[data-chart-empty]');
+        if (!isEmpty) {
+            note?.remove();
+            return;
+        }
+        destroyChart(canvas);
+        if (!note) {
+            note = document.createElement('p');
+            note.dataset.chartEmpty = '';
+            note.className = 'absolute inset-0 flex items-center justify-center px-4 text-center text-xs text-slate-400';
+            box.appendChild(note);
+        }
+        note.textContent = message;
+    }
+
+    // Executive Dashboard: grafik (batang 3D / garis) via data-exec-chart + toggle Batang/Garis.
+    let execChartMode = localStorage.getItem('exec_trend_chart_mode') === 'line' ? 'line' : 'bar';
     function renderExecutiveCharts() {
+        document.querySelectorAll('[data-exec-chart-mode]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', String(btn.dataset.execChartMode === execChartMode));
+        });
         document.querySelectorAll('canvas[data-exec-chart]').forEach((canvas) => {
             const spec = JSON.parse(canvas.dataset.execChart);
             const disc = spec.type === 'doughnut' || spec.type === 'pie';
             const donut = spec.type === 'doughnut';
             const empty = disc && !spec.values.some((v) => v > 0);
+            if (empty) {
+                Chart.getChart(canvas)?.destroy();
+                return;
+            }
+            const chartType = !disc && spec.switchable && execChartMode === 'line' ? 'line' : spec.type;
+            const isLine = chartType === 'line';
             const track = isDarkTheme() ? '#334155' : '#CBD5E1';
-            const colors = empty ? [track] : spec.colors.map((c) => c || track);
+            const colors = spec.colors.map((c) => c || track);
             const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
+            const clickable = Boolean(spec.urls || spec.href || spec.report || spec.tab);
             Chart.getChart(canvas)?.destroy();
             makeChart(canvas, {
-                type: spec.type,
+                type: chartType,
                 data: {
                     labels: spec.labels,
                     datasets: [{
-                        data: empty ? [1] : spec.values,
-                        backgroundColor: disc ? colors : colors[0],
-                        borderWidth: disc && !empty ? 1.5 : 0,
-                        borderColor: disc ? (isDarkTheme() ? 'rgba(17, 21, 30, 0.7)' : 'rgba(255, 255, 255, 0.75)') : undefined,
-                        hoverOffset: disc && !empty ? 8 : 0,
+                        data: spec.values,
+                        backgroundColor: disc ? colors : (isLine ? `${colors[0]}26` : colors[0]),
+                        borderColor: isLine ? colors[0] : (disc ? (isDarkTheme() ? 'rgba(17, 21, 30, 0.7)' : 'rgba(255, 255, 255, 0.75)') : undefined),
+                        borderWidth: disc ? 1.5 : (isLine ? 2.5 : 0),
+                        fill: isLine,
+                        tension: isLine ? 0.35 : 0,
+                        cubicInterpolationMode: isLine ? 'monotone' : undefined,
+                        pointRadius: isLine ? 3 : 0,
+                        pointHoverRadius: isLine ? 5 : 0,
+                        pointBackgroundColor: isLine ? (isDarkTheme() ? '#161F2E' : '#FFFFFF') : undefined,
+                        hoverOffset: disc ? 8 : 0,
                         maxBarThickness: 22,
                     }],
                 },
@@ -1298,28 +1383,39 @@ function initWorkspace() {
                         layout: { padding: { top: 8, right: 14 } },
                         scales: {
                             x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 12 }, maxTicksLimit: 5, maxRotation: 0 } },
-                            y: { beginAtZero: true, border: { display: false }, grid: { color: chartGridColor() }, ticks: { font: { size: 12 }, maxTicksLimit: 5, callback: (v) => compact.format(v) } },
+                            y: { beginAtZero: true, grace: '10%', border: { display: false }, grid: { color: chartGridColor() }, ticks: { font: { size: 12 }, maxTicksLimit: 5, callback: (v) => compact.format(v) } },
                         },
                     }),
                     plugins: {
                         legend: { display: false },
-                        tooltip: { enabled: !empty, callbacks: { label: (item) => ` ${spec.tips[item.dataIndex]}` } },
+                        tooltip: { enabled: true, callbacks: { label: (item) => ` ${spec.tips[item.dataIndex]}` } },
                     },
-                    onHover: (e, els) => { e.native.target.style.cursor = els.length || spec.urls ? 'pointer' : 'default'; },
+                    onHover: (e, els) => { e.native.target.style.cursor = clickable && (els.length || spec.urls || spec.href) ? 'pointer' : 'default'; },
                     onClick: (e, els) => {
-                        // Grafik Kinerja Hotel: batang → laporan tanggal itu, area kosong → laporan terbaru.
+                        // Grafik Kinerja Hotel: batang/titik → laporan tanggal itu, area kosong → laporan terbaru.
                         if (spec.urls) {
                             window.location.assign(els.length ? spec.urls[els[0].index] : spec.href);
                             return;
                         }
+                        if (spec.href) {
+                            window.location.assign(spec.href);
+                            return;
+                        }
                         if (!els.length) return;
                         if (spec.report) window.openReportDetail(spec.report);
-                        else window.switchWorkspaceTab(spec.tab);
+                        else if (spec.tab) window.switchWorkspaceTab(spec.tab);
                     },
                 },
             });
         });
     }
+    document.querySelectorAll('[data-exec-chart-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            execChartMode = btn.dataset.execChartMode === 'line' ? 'line' : 'bar';
+            localStorage.setItem('exec_trend_chart_mode', execChartMode);
+            renderExecutiveCharts();
+        });
+    });
 
     function upsertChart(canvas, config) {
         const existing = Chart.getChart(canvas);
@@ -1945,7 +2041,21 @@ function initWorkspace() {
 
     function renderDynamicEditorTable() {
         const tpl = getSelectedEditorTemplate();
-        if (!tpl) return;
+        const emptyNotice = document.getElementById('editor-empty-template');
+        const submitBtns = document.querySelectorAll('#report-editor-form button[type="submit"], #report-editor-form [data-editor-submit]');
+        if (!tpl) {
+            emptyNotice?.classList.remove('hidden');
+            submitBtns.forEach((btn) => { btn.disabled = true; });
+            const head = document.getElementById('editor-table-head');
+            const body = document.getElementById('editor-table-body');
+            const foot = document.getElementById('editor-table-foot');
+            if (head) head.innerHTML = '';
+            if (body) body.innerHTML = '';
+            if (foot) foot.innerHTML = '';
+            return;
+        }
+        emptyNotice?.classList.add('hidden');
+        submitBtns.forEach((btn) => { btn.disabled = false; });
 
         document.getElementById('editor-template-subtitle').textContent =
             `${tpl.department?.name || ''} — ${IS_EN ? (tpl.description_en || tpl.description) : tpl.description}`;
@@ -2823,6 +2933,50 @@ function initWorkspace() {
         }
     };
 
+    function removeFromGmQueue(reportId) {
+        document.querySelector(`[data-gm-queue-id="${reportId}"]`)?.remove();
+        const left = document.querySelectorAll('[data-gm-queue-id]').length;
+        document.querySelectorAll('[data-gm-queue-count]').forEach((el) => { el.textContent = left; });
+        document.getElementById('gm-queue-empty')?.classList.toggle('hidden', left > 0);
+        if (left === 0) {
+            document.getElementById('gm-queue')?.classList.add('hidden');
+            document.querySelector('[data-gm-queue-chip]')?.classList.add('hidden');
+        }
+    }
+
+    window.quickApproveGmReport = async function (reportId, btn) {
+        if (btn) {
+            btn.disabled = true;
+            btn.dataset.prevText = btn.textContent;
+            btn.textContent = IS_EN ? 'Saving...' : 'Menyimpan...';
+        }
+        try {
+            const res = await fetch(`/reports/${reportId}/approve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN, Accept: 'application/json' },
+                body: JSON.stringify({ decision: 'approved', note: '' }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                window.showToast(extractErrorMessage(data, T.saveFailed), 'error');
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = btn.dataset.prevText || (IS_EN ? 'Approve' : 'Setujui');
+                }
+                return;
+            }
+            window.showToast(data.message, 'success');
+            if (data.report) upsertReportInState(data.report);
+            removeFromGmQueue(reportId);
+        } catch {
+            window.showToast(T.networkError, 'error');
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = btn.dataset.prevText || (IS_EN ? 'Approve' : 'Setujui');
+            }
+        }
+    };
+
     window.submitGmApproval = async function (reportId, decision) {
         showInlineError('gm-approve-error', '');
         const note = (document.getElementById('gm-approve-note')?.value || '').trim();
@@ -2843,11 +2997,7 @@ function initWorkspace() {
             }
             window.showToast(data.message, 'success');
             if (data.report) upsertReportInState(data.report);
-            // Keluarkan dari antrean GM di dashboard.
-            document.querySelector(`[data-gm-queue-id="${reportId}"]`)?.remove();
-            const left = document.querySelectorAll('[data-gm-queue-id]').length;
-            document.querySelectorAll('[data-gm-queue-count]').forEach((el) => { el.textContent = left; });
-            document.getElementById('gm-queue-empty')?.classList.toggle('hidden', left > 0);
+            removeFromGmQueue(reportId);
             window.closeModal('modal-report-detail');
         } catch {
             showInlineError('gm-approve-error', T.networkError);
@@ -3318,9 +3468,17 @@ function initWorkspace() {
     // dengan istilah dan hitungan yang sama seperti ringkasan POMEC.
     function renderPomecSummaries() {
         const month = pomecDefaultMonth();
-        // Tanpa data (GM: belum ada yang disetujui HOD) tampilkan keterangan, bukan kartu kosong.
-        document.getElementById('gm-pomec-empty')?.classList.toggle('hidden', Boolean(month));
-        if (!month) return;
+        const noDataMsg = IS_EN ? 'No POMEC data recorded yet.' : 'Belum ada data POMEC tercatat.';
+        if (!month) {
+            document.getElementById('gm-pomec-empty')?.classList.remove('hidden');
+            document.getElementById('dash-pomec-empty')?.classList.remove('hidden');
+            document.getElementById('dash-pomec-trend-chart')?.classList.add('hidden');
+            const list = document.getElementById('dash-pomec-usage');
+            if (list) {
+                list.innerHTML = `<li class="py-3 text-xs text-slate-400 text-center">${noDataMsg}</li>`;
+            }
+            return;
+        }
         const prev = pomecPrevMonth(month);
         const ofMonth = (m, match) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === m && match(r));
         const isPriced = (r) => r.cost !== null;
@@ -3368,7 +3526,11 @@ function initWorkspace() {
         set('gm-pomec-trend', change.text, `font-semibold ${change.tone}`);
         set('dash-trend-title', title);
         set('dash-trend-note', `${scope} · ${IS_EN ? 'daily' : 'per hari'}`);
-        if (costTypes.length) {
+        const hasCostChart = costTypes.length > 0;
+        document.getElementById('gm-pomec-empty')?.classList.toggle('hidden', hasCostChart);
+        document.getElementById('dash-pomec-empty')?.classList.toggle('hidden', hasCostChart);
+        document.getElementById('dash-pomec-trend-chart')?.classList.toggle('hidden', !hasCostChart);
+        if (hasCostChart) {
             ['gm-chart-pomec-trend', 'dash-pomec-trend-chart'].forEach((id) => drawPomecCostTrend(document.getElementById(id), month, priced, costTypes, title));
         }
     }
@@ -3506,17 +3668,22 @@ function initWorkspace() {
             const prev = pomecPrevMonth(pomecCmpA || '2000-02');
             pomecCmpB = months.includes(prev) ? prev : (months.find((m) => m !== pomecCmpA) || '');
         }
-        const options = months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('');
+        const options = months.length
+            ? months.map((m) => `<option value="${m}">${escapeHtml(pomecMonthName(m))}</option>`).join('')
+            : `<option value="">${IS_EN ? 'No data yet' : 'Belum ada data'}</option>`;
         [['a', pomecCmpA], ['b', pomecCmpB]].forEach(([side, value]) => {
             const select = document.getElementById(`pomec-cmp-${side}`);
             select.innerHTML = options;
             select.value = value;
+            select.disabled = months.length === 0;
         });
-        const nameA = pomecMonthName(pomecCmpA);
-        const nameB = pomecMonthName(pomecCmpB);
+        const nameA = pomecCmpA ? pomecMonthName(pomecCmpA) : '—';
+        const nameB = pomecCmpB ? pomecMonthName(pomecCmpB) : '—';
         // Export dari tab ini: semua utilitas untuk bulan pertama.
         setPomecExport('all', pomecCmpA);
-        document.getElementById('pomec-cmp-title').textContent = `${IS_EN ? 'Monthly Comparison' : 'Perbandingan Bulanan'} · ${nameA} vs ${nameB}`;
+        document.getElementById('pomec-cmp-title').textContent = months.length
+            ? `${IS_EN ? 'Monthly Comparison' : 'Perbandingan Bulanan'} · ${nameA} vs ${nameB}`
+            : (IS_EN ? 'Monthly Comparison' : 'Perbandingan Bulanan');
         document.getElementById('pomec-cmp-head-a').textContent = nameA;
         document.getElementById('pomec-cmp-head-b').textContent = nameB;
 
@@ -3603,37 +3770,41 @@ function initWorkspace() {
             const rows = rowsOf(month, type).filter((r) => r.cost !== null);
             return rows.length ? Math.round(pomecPerDay(rows, 'cost')) : null;
         };
-        destroyChart(canvas);
-        makeChart(canvas, {
-            type: 'bar',
-            data: {
-                labels: costTypes.map(pomecLabel),
-                datasets: [
-                    { label: nameA, data: costTypes.map((t) => perDay(pomecCmpA, t)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
-                    { label: nameB, data: costTypes.map((t) => perDay(pomecCmpB, t)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: { padding: { top: 6, right: 10 } },
-                plugins: {
-                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
-                    tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${pomecRupiah(item.raw)}/${perDayText}` } },
+        const hasCmpCostData = costTypes.some((t) => perDay(pomecCmpA, t) !== null || perDay(pomecCmpB, t) !== null);
+        setChartEmpty(canvas, !hasCmpCostData, IS_EN ? 'No utility cost data to compare yet.' : 'Belum ada data biaya utilitas untuk dibandingkan.');
+        if (hasCmpCostData) {
+            destroyChart(canvas);
+            makeChart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: costTypes.map(pomecLabel),
+                    datasets: [
+                        { label: nameA, data: costTypes.map((t) => perDay(pomecCmpA, t)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
+                        { label: nameB, data: costTypes.map((t) => perDay(pomecCmpB, t)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
+                    ],
                 },
-                scales: {
-                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
-                    y: {
-                        beginAtZero: true,
-                        grace: '10%',
-                        grid: { color: chartGridColor() },
-                        border: { display: false },
-                        title: { display: true, text: 'Rp', font: { size: 11, weight: '600' } },
-                        ticks: { font: { size: 11 }, callback: (v) => `Rp ${compact.format(v)}` },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 6, right: 10 } },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
+                        tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${pomecRupiah(item.raw)}/${perDayText}` } },
+                    },
+                    scales: {
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+                        y: {
+                            beginAtZero: true,
+                            grace: '10%',
+                            grid: { color: chartGridColor() },
+                            border: { display: false },
+                            title: { display: true, text: 'Rp', font: { size: 11, weight: '600' } },
+                            ticks: { font: { size: 11 }, callback: (v) => `Rp ${compact.format(v)}` },
+                        },
                     },
                 },
-            },
-        });
+            });
+        }
 
         renderPomecCompareSummary(nameA, nameB);
         renderPomecCompareMonthly(nameA, nameB);
@@ -3656,6 +3827,8 @@ function initWorkspace() {
         const unit = isCost ? 'Rp' : pomecUnit(type);
         const compact = new Intl.NumberFormat(IS_EN ? 'en-GB' : 'id-ID', { notation: 'compact', maximumFractionDigits: 1 });
         document.getElementById('pomec-cmp-monthly-note').textContent = `${pomecLabel(type)} · ${isCost ? (IS_EN ? 'cost before tax (IDR)' : 'biaya sebelum pajak (Rp)') : `${IS_EN ? 'consumption' : 'pemakaian'} (${unit})`} · A = ${nameA}, B = ${nameB} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
+        setChartEmpty(canvas, rows.length === 0, IS_EN ? 'No monthly data for this utility yet.' : 'Belum ada data bulanan untuk utilitas ini.');
+        if (!rows.length) return;
         // ponytail: pomecDrawChart membaca tampilan global; dipinjam sebentar (sinkron) sebagai 'month'.
         const saved = pomecView;
         pomecView = 'month';
@@ -3684,8 +3857,14 @@ function initWorkspace() {
     function renderPomecCompareSummary(nameA, nameB) {
         const box = document.getElementById('pomec-cmp-summary');
         const ofMonth = (month, match) => POMEC_RECORDS.filter((r) => pomecMonthOf(r) === month && match(r));
+        if (!pomecCmpA && !pomecCmpB) {
+            box.textContent = IS_EN ? 'No POMEC data recorded yet to compare.' : 'Belum ada data POMEC untuk dibandingkan.';
+            return;
+        }
         if (!ofMonth(pomecCmpB, () => true).length) {
-            box.textContent = IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`;
+            box.textContent = pomecCmpB
+                ? (IS_EN ? `No data in ${nameB} to compare with yet.` : `Belum ada data di ${nameB} untuk dibandingkan.`)
+                : (IS_EN ? 'At least two months of data are needed to compare.' : 'Minimal dua bulan data diperlukan untuk perbandingan.');
             return;
         }
         const sentences = [];
@@ -3763,6 +3942,9 @@ function initWorkspace() {
         const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
         const canvas = document.getElementById('pomec-cmp-daily');
         canvas.setAttribute('aria-label', document.getElementById('pomec-cmp-daily-note').textContent);
+        const hasDailyData = Object.keys(sumA).length > 0 || Object.keys(sumB).length > 0;
+        setChartEmpty(canvas, !hasDailyData, IS_EN ? 'No daily readings to compare yet.' : 'Belum ada data harian untuk dibandingkan.');
+        if (!hasDailyData) return;
         destroyChart(canvas);
         makeChart(canvas, {
             type: 'bar',
@@ -3819,6 +4001,7 @@ function initWorkspace() {
 
     function renderPomec() {
         renderDashCalendar();
+        renderPomecSummaries();
         if (!pomecRoot) return;
         renderPomecFreshness();
         // Staf input: tanpa grafik dan analisis, cukup status pembaruan dan laporannya.
@@ -3826,7 +4009,6 @@ function initWorkspace() {
             renderPomecImports();
             return;
         }
-        renderPomecSummaries();
         const months = pomecMonths();
         if (!months.includes(pomecMonth)) pomecMonth = pomecDefaultMonth();
 
@@ -4405,11 +4587,16 @@ function initWorkspace() {
             [['draft'], 'draft'],
         ].map(([statuses, label]) => [POMEC_IMPORTS.filter((imp) => statuses.includes(pomecReportOf(imp.id)?.status)).length, label]);
         document.getElementById('pomec-kpi-action').textContent = isGm ? pending[0][0] : pending.reduce((sum, [n]) => sum + n, 0);
-        document.getElementById('pomec-kpi-action-sub').textContent = pending.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(' · ')
-            || (IS_EN ? 'all reports approved' : 'semua laporan disetujui');
+        document.getElementById('pomec-kpi-action-sub').textContent = POMEC_IMPORTS.length === 0
+            ? (IS_EN ? 'no reports yet' : 'belum ada laporan')
+            : (pending.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(' · ')
+                || (IS_EN ? 'all reports approved' : 'semua laporan disetujui'));
         // Tanpa data biaya: kartunya disembunyikan, bukan ditampilkan kosong.
         document.getElementById('pomec-cost-card').classList.toggle('hidden', !costTypes.length);
         if (!costTypes.length) {
+            document.getElementById('pomec-cost-title').textContent = IS_EN ? 'Utility Cost' : 'Biaya Utilitas';
+            document.getElementById('pomec-cost-note').textContent = IS_EN ? 'No cost data yet.' : 'Belum ada data biaya.';
+            document.getElementById('pomec-cost-vs-label').textContent = IS_EN ? 'Daily comparison' : 'Perbandingan harian';
             destroyChart(costCanvas);
         } else {
             const monthTypes = costTypes.filter((t) => priced.some((r) => r.utility_type === t));
@@ -5459,7 +5646,10 @@ function initWorkspace() {
         if (resetBtn) resetBtn.classList.toggle('hidden', !hasFilters);
 
         if (filtered.length === 0) {
-            listEl.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-xs text-slate-400">${IS_EN ? 'No audit entries match your filter criteria.' : 'Belum ada catatan audit yang cocok dengan kriteria filter.'}</td></tr>`;
+            const msg = AUDIT_LOGS.length === 0 && !hasFilters
+                ? (IS_EN ? 'No audit events recorded yet.' : 'Belum ada aktivitas audit tercatat.')
+                : (IS_EN ? 'No audit entries match your filter criteria.' : 'Belum ada catatan audit yang cocok dengan kriteria filter.');
+            listEl.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-xs text-slate-400">${msg}</td></tr>`;
             renderPaginationFooter('admin-audit-pagination', tableStates.audit, 0, 1, 0, 0, renderAdminAuditLogs);
             return;
         }
@@ -5525,7 +5715,11 @@ function initWorkspace() {
         if (countEl) countEl.textContent = filtered.length;
 
         if (filtered.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-400">${IS_EN ? 'No workflow audit entries match your filter.' : 'Tidak ada jejak revisi laporan yang cocok.'}</td></tr>`;
+            const hasWfFilter = Boolean(auditWorkflowActionFilter || q);
+            const msg = REPORT_HISTORIES.length === 0 && !hasWfFilter
+                ? (IS_EN ? 'No workflow history recorded yet.' : 'Belum ada jejak revisi laporan tercatat.')
+                : (IS_EN ? 'No workflow audit entries match your filter.' : 'Tidak ada jejak revisi laporan yang cocok.');
+            tbody.innerHTML = `<tr><td colspan="6" class="py-10 text-center text-slate-400">${msg}</td></tr>`;
             renderPaginationFooter('audit-workflow-pagination', tableStates.auditWorkflow, 0, 1, 0, 0, renderAuditWorkflowLogs);
             return;
         }
@@ -7222,7 +7416,10 @@ function initWorkspace() {
                     : (IS_EN ? 'Click a bar to open the report for that week.' : 'Klik batang untuk membuka laporan minggu itu.')))
             : (IS_EN ? 'No data for this period yet.' : 'Belum ada data untuk periode ini.');
         const unit = isCover ? 'cover' : 'KG';
-        withPomecState(wstMonth || `${wstYear}-01`, effectiveView, () => pomecDrawChart(document.getElementById('wastage-chart-trend'), series, {
+        const trendCanvas = document.getElementById('wastage-chart-trend');
+        setChartEmpty(trendCanvas, rows.length === 0, IS_EN ? 'No wastage data for this period yet.' : 'Belum ada data wastage untuk periode ini.');
+        if (!rows.length) return;
+        withPomecState(wstMonth || `${wstYear}-01`, effectiveView, () => pomecDrawChart(trendCanvas, series, {
             name: `${scope} (${unit})`,
             format: (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} ${unit}`),
             legend: series.length > 1,
@@ -7261,19 +7458,21 @@ function initWorkspace() {
         if (wstTab === 'all') {
             set('wastage-share-group', IS_EN ? 'Waste by category' : 'Komposisi per kategori', `${IS_EN ? 'Share of food waste' : 'Porsi dari sisa makanan'} · ${periodText}`);
             set('wastage-share-item', IS_EN ? 'Waste by source' : 'Sisa per sumber', IS_EN ? 'Which kitchen or outlet wastes the most' : 'Dapur atau outlet mana yang paling banyak sisa');
-            pomecDonut('wastage-share-group', WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), value: pomecSum(rows, `g_${g}`), color: WST_COLORS[g] })), kgFormat);
-            pomecDonut('wastage-share-item', Object.keys(WST_FIELDS).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) }))
+            const s1 = pomecDonut('wastage-share-group', WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), value: pomecSum(rows, `g_${g}`), color: WST_COLORS[g] })), kgFormat);
+            const s2 = pomecDonut('wastage-share-item', Object.keys(WST_FIELDS).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) }))
                 .sort((a, b) => b.value - a.value), kgFormat);
+            document.getElementById('wastage-share-group')?.parentElement?.classList.toggle('hidden', !s1 && !s2);
             return;
         }
         set('wastage-share-group', `${IS_EN ? 'Within' : 'Di dalam'} ${wstGroupLabel(wstTab)}`, `${IS_EN ? 'Share per source' : 'Porsi per sumber'} · ${periodText}`);
         set('wastage-share-item', IS_EN ? 'Category vs the rest' : 'Kategori ini vs lainnya', IS_EN ? 'Share of total food waste' : 'Porsi dari total sisa makanan');
-        pomecDonut('wastage-share-group', wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) })), kgFormat);
+        const s1 = pomecDonut('wastage-share-group', wstFieldsOf(wstTab).map((k) => ({ label: WST_FIELDS[k].label, value: pomecSum(rows, k), color: wstColorOf(k) })), kgFormat);
         const own = pomecSum(rows, `g_${wstTab}`);
-        pomecDonut('wastage-share-item', [
+        const s2 = pomecDonut('wastage-share-item', [
             { label: wstGroupLabel(wstTab), value: own, color: WST_COLORS[wstTab] },
             { label: IS_EN ? 'Other categories' : 'Kategori lain', value: pomecSum(rows, 'total_kg') - own, color: isDarkTheme() ? '#475569' : '#CBD5E1' },
         ], kgFormat);
+        document.getElementById('wastage-share-group')?.parentElement?.classList.toggle('hidden', !s1 && !s2);
     }
 
     // Rincian harian (TanStack): kolom kategori di Ringkasan, kolom sumber di tab kategori.
@@ -7488,30 +7687,34 @@ function initWorkspace() {
 
         // Rata-rata KG per hari per kategori: bulan A tegas, bulan B pudar.
         const canvas = document.getElementById('wastage-cmp-chart');
-        destroyChart(canvas);
-        makeChart(canvas, {
-            type: 'bar',
-            data: {
-                labels: WST_GROUP_KEYS.map(wstGroupLabel),
-                datasets: [
-                    { label: nameA, data: WST_GROUP_KEYS.map((g) => (a.length ? Number(perDay(a, `g_${g}`).toFixed(2)) : null)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
-                    { label: nameB, data: WST_GROUP_KEYS.map((g) => (b.length ? Number(perDay(b, `g_${g}`).toFixed(2)) : null)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
-                ],
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                layout: { padding: { top: 6, right: 10 } },
-                plugins: {
-                    legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
-                    tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${wstKg(item.raw)}/${dayText}` } },
+        const hasWstCmp = a.length > 0 || b.length > 0;
+        setChartEmpty(canvas, !hasWstCmp, IS_EN ? 'No wastage data to compare yet.' : 'Belum ada data wastage untuk dibandingkan.');
+        if (hasWstCmp) {
+            destroyChart(canvas);
+            makeChart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: WST_GROUP_KEYS.map(wstGroupLabel),
+                    datasets: [
+                        { label: nameA, data: WST_GROUP_KEYS.map((g) => (a.length ? Number(perDay(a, `g_${g}`).toFixed(2)) : null)), backgroundColor: isDarkTheme() ? '#38BDF8' : '#1E6B7B', maxBarThickness: 56, borderWidth: 0 },
+                        { label: nameB, data: WST_GROUP_KEYS.map((g) => (b.length ? Number(perDay(b, `g_${g}`).toFixed(2)) : null)), backgroundColor: '#94A3B8', maxBarThickness: 56, borderWidth: 0 },
+                    ],
                 },
-                scales: {
-                    x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
-                    y: { beginAtZero: true, grace: '10%', grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 11, weight: '600' } }, ticks: { font: { size: 11 } } },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    layout: { padding: { top: 6, right: 10 } },
+                    plugins: {
+                        legend: { position: 'top', align: 'end', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } } },
+                        tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${wstKg(item.raw)}/${dayText}` } },
+                    },
+                    scales: {
+                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+                        y: { beginAtZero: true, grace: '10%', grid: { color: chartGridColor() }, border: { display: false }, title: { display: true, text: 'KG', font: { size: 11, weight: '600' } }, ticks: { font: { size: 11 } } },
+                    },
                 },
-            },
-        });
+            });
+        }
 
         renderWastageCompareSummary(nameA, nameB, a, b);
         renderWastageCompareTrends(nameA, nameB);
@@ -7569,20 +7772,24 @@ function initWorkspace() {
             ? WST_GROUP_KEYS.map((g) => ({ label: wstGroupLabel(g), rows: yrRows, key: `g_${g}`, color: WST_COLORS[g] }))
             : [{ label, rows: yrRows, key, color: WST_COLORS[wstCmpGroup] }];
         document.getElementById('wastage-cmp-monthly-note').textContent = `${label} · KG · A = ${nameA}, B = ${nameB} · ${IS_EN ? 'click a month to make it the first month' : 'klik bulan untuk menjadikannya bulan pertama'}`;
-        withPomecState(wstCmpA, 'month', () => pomecDrawChart(document.getElementById('wastage-cmp-monthly'), series, {
-            name: `${pomecPeriod('month')}: ${label}`,
-            format: (v, short) => (short ? pomecQty(v) : wstKg(v)),
-            axis: 'KG',
-            legend: isAll,
-            free: false,
-            highlight: new Map([[wstCmpA, 'A'], [wstCmpB, 'B']]),
-            onPick: (bucket) => {
-                if (!bucket || bucket.key === wstCmpA) return;
-                if (bucket.key === wstCmpB) wstCmpB = wstCmpA;
-                wstCmpA = bucket.key;
-                renderWastage();
-            },
-        }));
+        const monthlyCanvas = document.getElementById('wastage-cmp-monthly');
+        setChartEmpty(monthlyCanvas, yrRows.length === 0, IS_EN ? 'No monthly wastage data yet.' : 'Belum ada data bulanan wastage.');
+        if (yrRows.length) {
+            withPomecState(wstCmpA, 'month', () => pomecDrawChart(monthlyCanvas, series, {
+                name: `${pomecPeriod('month')}: ${label}`,
+                format: (v, short) => (short ? pomecQty(v) : wstKg(v)),
+                axis: 'KG',
+                legend: isAll,
+                free: false,
+                highlight: new Map([[wstCmpA, 'A'], [wstCmpB, 'B']]),
+                onPick: (bucket) => {
+                    if (!bucket || bucket.key === wstCmpA) return;
+                    if (bucket.key === wstCmpB) wstCmpB = wstCmpA;
+                    wstCmpA = bucket.key;
+                    renderWastage();
+                },
+            }));
+        }
 
         const sums = (month) => Object.fromEntries(wstOfMonth(month).map((r) => [Number(r.reading_date.slice(8)), r[key]]));
         const daysIn = (month) => {
@@ -7596,6 +7803,9 @@ function initWorkspace() {
         document.getElementById('wastage-cmp-daily-note').textContent = `${label} · KG · ${IS_EN ? 'bars' : 'batang'}: ${nameA}, ${IS_EN ? 'line' : 'garis'}: ${nameB}`;
         const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
         const canvas = document.getElementById('wastage-cmp-daily');
+        const hasWstDaily = Object.keys(sumA).length > 0 || Object.keys(sumB).length > 0;
+        setChartEmpty(canvas, !hasWstDaily, IS_EN ? 'No daily wastage data to compare yet.' : 'Belum ada data harian wastage untuk dibandingkan.');
+        if (!hasWstDaily) return;
         destroyChart(canvas);
         makeChart(canvas, {
             type: 'bar',
@@ -8316,8 +8526,14 @@ function initWorkspace() {
                 colors: months.map(() => (isDarkTheme() ? '#38BDF8' : '#1E6B7B')),
                 hint: (index) => `${counts[index]} ${IS_EN ? 'documents' : 'dokumen'}`,
             });
+        } else if (!rcvMonth || docs.length === 0) {
+            rcvBarChart('receiving-chart-trend', {
+                labels: [],
+                values: [],
+                colors: [],
+            });
         } else {
-            const [year, month] = (rcvMonth || '2000-01').split('-').map(Number);
+            const [year, month] = rcvMonth.split('-').map(Number);
             const dayCount = new Date(year, month, 0).getDate();
             const days = Array.from({ length: dayCount }, (_, index) => index + 1);
             const totals = days.map((day) => rcvSum(docs.filter((doc) => Number(doc.doc_date.slice(8, 10)) === day), 'subtotal'));
@@ -8728,7 +8944,7 @@ function initWorkspace() {
         [['receiving-export-excel', 'excel', 'Excel'], ['receiving-export-pdf', 'pdf', 'PDF']].forEach(([id, kind, label]) => {
             const link = document.getElementById(id);
             if (!link) return;
-            link.textContent = `${label} · ${month}`;
+            link.textContent = month ? `${label} · ${month}` : label;
             link.href = reportId ? `/reports/${reportId}/export/${kind}` : '#';
             link.classList.toggle('pointer-events-none', !reportId);
             link.classList.toggle('opacity-50', !reportId);
@@ -9476,6 +9692,9 @@ function initWorkspace() {
             ? (v, short) => (short ? pomecQty(v) : `${pomecQty(v)} pcs`)
             : (v, short) => (short ? `Rp ${lbCompact.format(v)}` : lbFmtRp(v));
 
+        setChartEmpty(canvas, chartRows.length === 0, IS_EN ? 'No HOD-approved data for this period yet.' : 'Belum ada data yang di-ACC HOD untuk periode ini.');
+        if (!chartRows.length) return;
+
         withLbPomecState(lbMonth || `${lbYear}-01`, effectiveView, () => pomecDrawChart(canvas, series, {
             name: `${scope} (${unitLabel})`,
             format,
@@ -9524,6 +9743,8 @@ function initWorkspace() {
             if (n) n.textContent = note;
         };
 
+        let lbShareCatShown = false;
+        let lbShareDeptShown = false;
         if (document.getElementById('lb-share-category-chart')) {
             if (lbCategory === 'all') {
                 set(
@@ -9539,7 +9760,7 @@ function initWorkspace() {
                         color: LB_CAT_COLORS[k] || '#64748B',
                     }))
                     .sort((a, b) => b.value - a.value);
-                pomecDonut('lb-share-category', catItems, format, 'Total', (item) => {
+                lbShareCatShown = pomecDonut('lb-share-category', catItems, format, 'Total', (item) => {
                     if (!item?.key) return;
                     lbCategory = item.key;
                     renderLostBreakage();
@@ -9556,7 +9777,7 @@ function initWorkspace() {
                     const key = r.cause || (IS_EN ? 'Unspecified' : 'Tidak diketahui');
                     causeMap.set(key, (causeMap.get(key) || 0) + valOf(r));
                 });
-                pomecDonut(
+                lbShareCatShown = pomecDonut(
                     'lb-share-category',
                     lbTopParts([...causeMap].map(([label, value]) => ({ label, value })), LB_PALETTE),
                     format,
@@ -9577,7 +9798,7 @@ function initWorkspace() {
                     const key = r.department_name || 'F&B';
                     deptMap.set(key, (deptMap.get(key) || 0) + valOf(r));
                 });
-                pomecDonut(
+                lbShareDeptShown = pomecDonut(
                     'lb-share-dept',
                     lbTopParts([...deptMap].map(([label, value]) => ({ label, value })), LB_PALETTE).map((it) => ({ ...it, key: it.label })),
                     format,
@@ -9600,7 +9821,7 @@ function initWorkspace() {
                     const key = r.location || '-';
                     locMap.set(key, (locMap.get(key) || 0) + valOf(r));
                 });
-                pomecDonut(
+                lbShareDeptShown = pomecDonut(
                     'lb-share-dept',
                     lbTopParts([...locMap].map(([label, value]) => ({ label, value })), LB_PALETTE),
                     format,
@@ -9608,6 +9829,7 @@ function initWorkspace() {
                 );
             }
         }
+        document.getElementById('lb-share-category')?.parentElement?.classList.toggle('hidden', !lbShareCatShown && !lbShareDeptShown);
     }
 
     function renderLostBreakageFreshness() {
@@ -10209,8 +10431,11 @@ function initWorkspace() {
 
         const canvas = document.getElementById('lb-cmp-chart');
         if (canvas) {
-            Chart.getChart(canvas)?.destroy();
-            new Chart(canvas, {
+            const hasLbCmp = daysA > 0 || daysB > 0;
+            setChartEmpty(canvas, !hasLbCmp, IS_EN ? 'No Lost & Breakage data to compare yet.' : 'Belum ada data Lost & Breakage untuk dibandingkan.');
+            if (hasLbCmp) {
+                destroyChart(canvas);
+                makeChart(canvas, {
                 type: 'bar',
                 data: {
                     labels: catKeys.map(lbCatLabel),
@@ -10251,6 +10476,7 @@ function initWorkspace() {
                     },
                 },
             });
+            }
         }
 
         renderLostBreakageCompareSummary(nameA, nameB, a, b, daysA, daysB);
@@ -10336,23 +10562,27 @@ function initWorkspace() {
         }
         const monthlyCanvas = document.getElementById('lb-cmp-monthly');
         if (monthlyCanvas) {
-            const hl = new Map();
-            if (lbCmpA) hl.set(lbCmpA, 'A');
-            if (lbCmpB) hl.set(lbCmpB, 'B');
-            withLbPomecState(lbCmpA || `${lbYear}-01`, 'month', () => pomecDrawChart(monthlyCanvas, series, {
-                name: `${pomecPeriod('month')}: ${label}`,
-                format: (v, short) => (short ? (isQty ? pomecQty(v) : `Rp ${lbCompact.format(v)}`) : fmt(v)),
-                axis: unitLabel,
-                legend: series.length > 1,
-                free: false,
-                highlight: hl,
-                onPick: (bucket) => {
-                    if (!bucket || bucket.key === lbCmpA) return;
-                    if (bucket.key === lbCmpB) lbCmpB = lbCmpA;
-                    lbCmpA = bucket.key;
-                    renderLostBreakage();
-                },
-            }));
+            const hasLbMonthly = baseRows.length > 0 && series.some((s) => s.rows.length > 0);
+            setChartEmpty(monthlyCanvas, !hasLbMonthly, IS_EN ? 'No monthly Lost & Breakage data yet.' : 'Belum ada data bulanan Lost & Breakage.');
+            if (hasLbMonthly) {
+                const hl = new Map();
+                if (lbCmpA) hl.set(lbCmpA, 'A');
+                if (lbCmpB) hl.set(lbCmpB, 'B');
+                withLbPomecState(lbCmpA || `${lbYear}-01`, 'month', () => pomecDrawChart(monthlyCanvas, series, {
+                    name: `${pomecPeriod('month')}: ${label}`,
+                    format: (v, short) => (short ? (isQty ? pomecQty(v) : `Rp ${lbCompact.format(v)}`) : fmt(v)),
+                    axis: unitLabel,
+                    legend: series.length > 1,
+                    free: false,
+                    highlight: hl,
+                    onPick: (bucket) => {
+                        if (!bucket || bucket.key === lbCmpA) return;
+                        if (bucket.key === lbCmpB) lbCmpB = lbCmpA;
+                        lbCmpA = bucket.key;
+                        renderLostBreakage();
+                    },
+                }));
+            }
         }
 
         const byMonth = (month) => (month
@@ -10373,14 +10603,17 @@ function initWorkspace() {
         const muted = isDarkTheme() ? '#CBD5E1' : '#64748B';
         const dailyCanvas = document.getElementById('lb-cmp-daily');
         if (dailyCanvas) {
-            Chart.getChart(dailyCanvas)?.destroy();
-            const datasets = [
-                { label: nameA, data: data(sumA), backgroundColor: isAll ? '#1E6B7B' : (LB_CAT_COLORS[lbCmpGroup] || '#0D9488'), maxBarThickness: 22, borderWidth: 0 },
-            ];
-            if (lbCmpB) {
-                datasets.push({ type: 'line', label: nameB, data: data(sumB), borderColor: muted, backgroundColor: muted, borderWidth: 2, pointRadius: 2, pointHoverRadius: 4, tension: 0.3, spanGaps: true, order: -1 });
-            }
-            new Chart(dailyCanvas, {
+            const hasLbDaily = Object.keys(sumA).length > 0 || Object.keys(sumB).length > 0;
+            setChartEmpty(dailyCanvas, !hasLbDaily, IS_EN ? 'No daily Lost & Breakage data to compare yet.' : 'Belum ada data harian Lost & Breakage untuk dibandingkan.');
+            if (hasLbDaily) {
+                destroyChart(dailyCanvas);
+                const datasets = [
+                    { label: nameA, data: data(sumA), backgroundColor: isAll ? '#1E6B7B' : (LB_CAT_COLORS[lbCmpGroup] || '#0D9488'), maxBarThickness: 22, borderWidth: 0 },
+                ];
+                if (lbCmpB) {
+                    datasets.push({ type: 'line', label: nameB, data: data(sumB), borderColor: muted, backgroundColor: muted, borderWidth: 2, pointRadius: 2, pointHoverRadius: 4, tension: 0.3, spanGaps: true, order: -1 });
+                }
+                makeChart(dailyCanvas, {
                 type: 'bar',
                 data: { labels, datasets },
                 options: {
@@ -10428,6 +10661,7 @@ function initWorkspace() {
                     },
                 },
             });
+            }
         }
     }
 
@@ -11124,8 +11358,9 @@ function initWorkspace() {
     }
 
     const initialTab = boot.activeTab || 'home';
-    // Gerak dial (dan pustaka GSAP) hanya dimuat di Main Navigation.
+    // Pustaka GSAP hanya dimuat saat membuka Main Navigation atau Executive Dashboard.
     if (initialTab === 'home') import('./main-nav').then((m) => m.initMainNav());
+    if (initialTab === 'executive') import('./exec-motion').then((m) => m.initExecutiveMotion());
     ensureTabRendered(initialTab);
     flushPendingCharts();
 

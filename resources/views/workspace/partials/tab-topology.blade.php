@@ -31,11 +31,21 @@
                 @php
                     $topoTotal = $topologyComponents->count();
                     $topoHealthy = $topologyComponents->where('status', 'healthy')->count();
+                    $topoBadgeCls = $topoTotal === 0
+                        ? 'bg-slate-100 border-slate-200 text-slate-600'
+                        : ($topoHealthy === $topoTotal ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-800');
+                    $topoDotCls = $topoTotal === 0
+                        ? 'bg-slate-400'
+                        : ($topoHealthy === $topoTotal ? 'bg-emerald-500' : 'bg-amber-500');
                 @endphp
-                <div class="flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold {{ $topoHealthy === $topoTotal ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-800' }}">
-                    <span class="w-2 h-2 rounded-full {{ $topoHealthy === $topoTotal ? 'bg-emerald-500' : 'bg-amber-500' }}"></span>
-                    <span class="font-mono-num">{{ $topoHealthy }}/{{ $topoTotal }}</span>
-                    <span>{{ $isEn ? 'components healthy' : 'komponen normal' }}</span>
+                <div class="flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold {{ $topoBadgeCls }}">
+                    <span class="w-2 h-2 rounded-full {{ $topoDotCls }}"></span>
+                    @if ($topoTotal === 0)
+                        <span>{{ $isEn ? 'No components registered' : 'Belum ada komponen terdaftar' }}</span>
+                    @else
+                        <span class="font-mono-num">{{ $topoHealthy }}/{{ $topoTotal }}</span>
+                        <span>{{ $isEn ? 'components healthy' : 'komponen normal' }}</span>
+                    @endif
                 </div>
             @endif
         </div>
@@ -55,7 +65,7 @@
         @php
             $autoProbedKeys = ['app_server', 'web_server', 'laravel_app', 'mysql_db', 'private_storage', 'backup'];
         @endphp
-        @foreach ($topologyComponents as $comp)
+        @forelse ($topologyComponents as $comp)
             @php
                 $badgeCls = match($comp->status) {
                     'healthy' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -105,7 +115,11 @@
                     @endif
                 </div>
             </div>
-        @endforeach
+        @empty
+            <div class="md:col-span-2 lg:col-span-4 bg-white border border-dashed border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
+                {{ $isEn ? 'No topology components have been registered yet.' : 'Belum ada komponen topologi yang terdaftar.' }}
+            </div>
+        @endforelse
     </div>
 
     @if ($user->canEditTopology() && ! empty($systemDiagnostics))
@@ -219,17 +233,26 @@
                                 <td class="py-3 px-5 text-slate-600">{{ $chk['advice'] }}</td>
                             </tr>
                         @endforeach
+                        <tr id="readiness-empty-row" class="hidden">
+                            <td colspan="5" class="py-8 text-center text-xs text-slate-400">
+                                {{ $isEn ? 'No checks match this filter.' : 'Tidak ada parameter yang cocok dengan filter ini.' }}
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
         </div>
         <script>
             window.filterReadinessChecks = window.filterReadinessChecks || function (mode) {
+                let visible = 0;
                 document.querySelectorAll('.readiness-row').forEach(function (row) {
                     const st = row.dataset.readinessStatus;
                     const show = mode === 'all' || (mode === 'attention' ? (st === 'warn' || st === 'fail') : st === mode);
                     row.classList.toggle('hidden', !show);
+                    if (show) visible++;
                 });
+                const emptyRow = document.getElementById('readiness-empty-row');
+                if (emptyRow) emptyRow.classList.toggle('hidden', visible > 0);
                 document.querySelectorAll('.readiness-filter-btn').forEach(function (btn) {
                     const active = btn.dataset.readinessFilter === mode;
                     btn.className = 'readiness-filter-btn px-2.5 py-1 rounded-lg text-2xs font-semibold border transition cursor-pointer ' +

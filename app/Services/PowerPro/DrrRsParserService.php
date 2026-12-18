@@ -5,6 +5,10 @@ namespace App\Services\PowerPro;
 use App\Enums\MetricRowType;
 use App\Enums\PowerProReportType;
 use App\Exceptions\PowerProImportException;
+use App\Services\PowerPro\Parsers\FnbSalesParser;
+use App\Services\PowerPro\Parsers\ForecastParser;
+use App\Services\PowerPro\Parsers\MarketSegmentParser;
+use App\Services\PowerPro\Parsers\PnlCombineParser;
 use App\Services\ReceivingExcelService;
 
 class DrrRsParserService
@@ -116,17 +120,30 @@ class DrrRsParserService
         'FORECAST OCCUPANCY %' => ['key' => 'forecast_occupancy_pct', 'row_type' => MetricRowType::Detail],
     ];
 
+    private readonly ForecastParser $forecastParser;
+
+    private readonly MarketSegmentParser $marketSegmentParser;
+
+    private readonly FnbSalesParser $fnbSalesParser;
+
+    private readonly PnlCombineParser $pnlCombineParser;
+
     public function __construct(
         private readonly FileDetectorService $detector,
         private readonly ReceivingExcelService $receiving,
-    ) {}
+        ?ForecastParser $forecastParser = null,
+        ?MarketSegmentParser $marketSegmentParser = null,
+        ?FnbSalesParser $fnbSalesParser = null,
+        ?PnlCombineParser $pnlCombineParser = null,
+    ) {
+        $this->forecastParser = $forecastParser ?? new ForecastParser;
+        $this->marketSegmentParser = $marketSegmentParser ?? new MarketSegmentParser;
+        $this->fnbSalesParser = $fnbSalesParser ?? new FnbSalesParser;
+        $this->pnlCombineParser = $pnlCombineParser ?? new PnlCombineParser;
+    }
 
     /**
-     * Parse file laporan Power Pro dari path absolut.
-     * Laporan harian (Daily Revenue, Room Statistic) menghasilkan `metrics` (Today/MTD/YTD);
-     * Receiving Report menghasilkan `lines` (satu baris per item dokumen).
-     *
-     * ponytail: satu match per jenis laporan; pecah jadi parser per kelas saat jenis laporan ~5.
+     * Parse file laporan Power Pro / POS / Accounting dari path absolut.
      *
      * @return array{
      *     report_type: PowerProReportType,
@@ -138,6 +155,10 @@ class DrrRsParserService
      *     detected_format: string,
      *     metrics: list<array<string, mixed>>,
      *     lines: list<array<string, mixed>>,
+     *     forecast_rows: list<array<string, mixed>>,
+     *     market_segments: list<array<string, mixed>>,
+     *     fnb_sales_rows: list<array<string, mixed>>,
+     *     pnl_rows: list<array<string, mixed>>,
      *     summary: array<string, float|int|string|null>
      * }
      */
@@ -146,28 +167,61 @@ class DrrRsParserService
         $detected = $this->detector->detect($absolutePath, $originalFilename);
         $type = $detected['report_type'];
 
-        $metrics = match ($type) {
-            PowerProReportType::Drr => $this->parseDrrRows($detected['rows'], (string) $detected['report_date']),
-            PowerProReportType::Rs => $this->parseRsRows($detected['rows'], (string) $detected['report_date']),
-            PowerProReportType::Receiving => [],
-        };
+        $metrics = [];
+        $lines = [];
+        $forecastRows = [];
+        $marketSegments = [];
+        $fnbSalesRows = [];
+        $pnlRows = [];
+        $summary = [];
 
-        $lines = $type === PowerProReportType::Receiving
-            ? $this->parseReceivingRows($detected['rows'])
-            : [];
+        switch ($type) {
+            case PowerProReportType::Drr:
+                $metrics = $this->parseDrrRows($detected['rows'], (string) $detected['report_date']);
+                $summary = $this->buildDrrSummary($metrics);
+                break;
 
-        if ($metrics === [] && $lines === []) {
+            case PowerProReportType::Rs:
+                $metrics = $this->parseRsRows($detected['rows'], (string) $detected['report_date']);
+                $summary = $this->buildRsSummary($metrics);
+                break;
+
+            case PowerProReportType::Receiving:
+                $lines = $this->parseReceivingRows($detected['rows']);
+                $summary = $this->buildReceivingSummary($lines);
+                break;
+
+            case PowerProReportType::Forecast:
+                $res = $this->forecastParser->parse($detected['rows']);
+                $forecastRows = $res['forecast_rows'];
+                $summary = $res['summary'];
+                break;
+
+            case PowerProReportType::MarketSegment:
+                $res = $this->marketSegmentParser->parse($detected['rows']);
+                $marketSegments = $res['market_segments'];
+                $summary = $res['summary'];
+                break;
+
+            case PowerProReportType::FnbSales:
+                $res = $this->fnbSalesParser->parse($detected['sheets'], (string) $detected['report_date']);
+                $fnbSalesRows = $res['fnb_sales_rows'];
+                $summary = $res['summary'];
+                break;
+
+            case PowerProReportType::PnlCombine:
+                $res = $this->pnlCombineParser->parse($detected['rows']);
+                $pnlRows = $res['pnl_rows'];
+                $summary = $res['summary'];
+                break;
+        }
+
+        if ($metrics === [] && $lines === [] && $forecastRows === [] && $marketSegments === [] && $fnbSalesRows === [] && $pnlRows === []) {
             throw new PowerProImportException(
                 'Tidak ada baris data yang berhasil diekstrak dari file '.$type->label().'.',
                 'no_metrics_extracted'
             );
         }
-
-        $summary = match ($type) {
-            PowerProReportType::Drr => $this->buildDrrSummary($metrics),
-            PowerProReportType::Rs => $this->buildRsSummary($metrics),
-            PowerProReportType::Receiving => $this->buildReceivingSummary($lines),
-        };
 
         return [
             'report_type' => $type,
@@ -179,6 +233,10 @@ class DrrRsParserService
             'detected_format' => $detected['detected_format'],
             'metrics' => $metrics,
             'lines' => $lines,
+            'forecast_rows' => $forecastRows,
+            'market_segments' => $marketSegments,
+            'fnb_sales_rows' => $fnbSalesRows,
+            'pnl_rows' => $pnlRows,
             'summary' => $summary,
         ];
     }

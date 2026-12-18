@@ -46,11 +46,16 @@
                     <label class="block text-xs font-semibold text-slate-700 mb-1.5">
                         {{ $isEn ? 'Department Table Template' : 'Template Tabel Departemen' }} <span class="text-crimson">*</span>
                     </label>
-                    <select id="editor-template-select" class="{{ $inputCls }}">
-                        @foreach ($templates as $tpl)
+                    <select id="editor-template-select" class="{{ $inputCls }}" @disabled($templates->isEmpty())>
+                        @forelse ($templates as $tpl)
                             <option value="{{ $tpl->id }}">[{{ $tpl->department->code }}] {{ $tpl->localizedName($locale) }}</option>
-                        @endforeach
+                        @empty
+                            <option value="">{{ $isEn ? 'No active templates available' : 'Belum ada template aktif tersedia' }}</option>
+                        @endforelse
                     </select>
+                    <p id="editor-empty-template" class="{{ $templates->isEmpty() ? '' : 'hidden' }} mt-1 text-2xs text-amber-700">
+                        {{ $isEn ? 'No active department report template is available for your account.' : 'Belum ada template laporan departemen aktif untuk akun Anda.' }}
+                    </p>
                 </div>
 
                 <div class="md:col-span-4">

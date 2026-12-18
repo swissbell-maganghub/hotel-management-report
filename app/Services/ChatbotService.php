@@ -1570,27 +1570,30 @@ class ChatbotService
             ->limit(4)->get();
         $fmt = fn (float $v, int $d = 0): string => number_format($v, $d, ',', '.');
 
-        $cards = [
-            [
-                'title' => $isEn ? "Electricity Total ({$periodLabel})" : "Total Listrik ({$periodLabel})",
-                'badge' => $fmt($t['electricity_kwh']).' kWh',
-                'badge_tone' => 'teal',
-                'meta' => 'LWBP: '.$fmt($t['lwbp_kwh']).' kWh • WBP: '.$fmt($t['wbp_kwh']).' kWh',
-            ],
-            [
-                'title' => $isEn ? "Water Consumption ({$periodLabel})" : "Total Pemakaian Air ({$periodLabel})",
-                'badge' => $fmt($t['water_m3'], 1).' m³',
-                'badge_tone' => 'emerald',
-                'meta' => ($isEn ? 'Source' : 'Sumber').": pomec_records ({$periodLabel})",
-            ],
-        ];
-        foreach ($latestRecords as $rec) {
-            $cards[] = [
-                'title' => $rec->meter_name.' ('.$rec->reading_date->format('d M Y').')',
-                'badge' => $fmt((float) $rec->total_usage, $rec->utility_type === 'water' ? 1 : 0).' '.PomecRecord::unitFor($rec->utility_type),
-                'badge_tone' => 'slate',
-                'meta' => $rec->notes ?: ucfirst($rec->utility_type),
+        $cards = [];
+        if ($t['readings'] > 0) {
+            $cards = [
+                [
+                    'title' => $isEn ? "Electricity Total ({$periodLabel})" : "Total Listrik ({$periodLabel})",
+                    'badge' => $fmt($t['electricity_kwh']).' kWh',
+                    'badge_tone' => 'teal',
+                    'meta' => 'LWBP: '.$fmt($t['lwbp_kwh']).' kWh • WBP: '.$fmt($t['wbp_kwh']).' kWh',
+                ],
+                [
+                    'title' => $isEn ? "Water Consumption ({$periodLabel})" : "Total Pemakaian Air ({$periodLabel})",
+                    'badge' => $fmt($t['water_m3'], 1).' m³',
+                    'badge_tone' => 'emerald',
+                    'meta' => ($isEn ? 'Source' : 'Sumber').": pomec_records ({$periodLabel})",
+                ],
             ];
+            foreach ($latestRecords as $rec) {
+                $cards[] = [
+                    'title' => $rec->meter_name.' ('.$rec->reading_date->format('d M Y').')',
+                    'badge' => $fmt((float) $rec->total_usage, $rec->utility_type === 'water' ? 1 : 0).' '.PomecRecord::unitFor($rec->utility_type),
+                    'badge_tone' => 'slate',
+                    'meta' => $rec->notes ?: ucfirst($rec->utility_type),
+                ];
+            }
         }
 
         $latest = $latestRecords->first();
@@ -2500,7 +2503,7 @@ class ChatbotService
         $pct = fn (?float $p): string => $p === null ? '—' : (($p > 0 ? '+' : '').number_format($p, 1, ',', '.').'%');
         $parts = [];
 
-        if ($corr['pomec']) {
+        if ($corr['pomec'] && ($corr['pomec']['current']['readings'] ?? 0) > 0) {
             $p = $corr['pomec'];
             $parts[] = ($isEn ? "**POMEC Utilities ({$periodLabel}):**" : "**Utilitas POMEC ({$periodLabel}):**")
                 ."\n- ".($isEn ? 'Electricity' : 'Listrik').': **'.$fmt($p['current']['electricity_kwh']).' kWh** ('.$pct($p['electricity_change_pct']).')'

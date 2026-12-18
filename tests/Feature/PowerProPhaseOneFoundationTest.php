@@ -318,7 +318,7 @@ class PowerProPhaseOneFoundationTest extends TestCase
         $this->assertSame([], $gm->uploadablePowerProReportTypes());
         $this->assertSame([PowerProReportType::Drr, PowerProReportType::Rs], $gm->reviewablePowerProReportTypes());
         $this->assertTrue(Gate::forUser($gm)->allows('review', $rsWaiting));
-        $this->assertCount(3, $itAdmin->uploadablePowerProReportTypes());
+        $this->assertCount(count(PowerProReportType::cases()), $itAdmin->uploadablePowerProReportTypes());
         $this->assertCount(3, ReportUpload::visibleTo($itAdmin)->get());
 
         // Izin departemen tambahan: staf F&B diberi input FO -> bisa impor Room Statistic Report.

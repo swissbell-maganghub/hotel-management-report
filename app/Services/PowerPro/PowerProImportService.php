@@ -10,8 +10,13 @@ use App\Exceptions\PowerProImportException;
 use App\Models\AuditLog;
 use App\Models\Department;
 use App\Models\PowerProDailyMetric;
+use App\Models\PowerProFnbSalesRow;
+use App\Models\PowerProForecastRow;
+use App\Models\PowerProMarketSegment;
+use App\Models\PowerProPnlRow;
 use App\Models\PowerProReceivingLine;
 use App\Models\ReportMetric;
+use App\Models\ReportPeriodLock;
 use App\Models\ReportTypeSetting;
 use App\Models\ReportUpload;
 use App\Models\ReportUploadBatch;
@@ -24,6 +29,7 @@ class PowerProImportService
 {
     public function __construct(
         private readonly DrrRsParserService $parser,
+        private readonly PowerProReconciliationService $reconciliation,
     ) {}
 
     /**
@@ -44,6 +50,15 @@ class PowerProImportService
             );
         }
 
+        $slotMonth = ReportPeriodLock::monthFrom($parsed['report_date'] ?? $parsed['period_start']);
+        if ($slotMonth !== null && ReportPeriodLock::isLocked($slotMonth)) {
+            throw new PowerProImportException(
+                "Periode {$slotMonth} sudah dikunci (Tutup Buku). Buka kunci periode terlebih dahulu sebelum mengunggah atau mengganti laporan.",
+                'period_locked',
+                ['report_type' => $reportType->value, 'period_month' => $slotMonth]
+            );
+        }
+
         $department = $this->resolveDepartment($reportType);
         $slot = [$reportType, $parsed['report_date'], $parsed['period_start'], $parsed['period_end']];
 
@@ -51,12 +66,26 @@ class PowerProImportService
             ->orderByDesc('version')
             ->get(['id', 'version', 'status', 'original_filename', 'file_hash']);
 
+        $hasApproved = $existingInSlot->contains(
+            fn (ReportUpload $item): bool => $item->status === ReportUploadStatus::Approved
+        );
+
+        if ($hasApproved && ! $user->isItAdmin()) {
+            throw new PowerProImportException(
+                'Dokumen untuk tanggal/periode ini sudah terbit. Penggantian dokumen terbit hanya dapat dilakukan oleh IT Admin.',
+                'approved_replace_admin_only',
+                ['report_type' => $reportType->value]
+            );
+        }
+
         $sameHashExists = ReportUpload::query()
             ->where('file_hash', $parsed['file_hash'])
             ->where('status', '!=', ReportUploadStatus::Superseded->value)
             ->exists();
 
         $locale = session('locale', $user->locale ?: 'id');
+
+        $validation = $this->reconciliation->validate($parsed);
 
         return [
             'original_filename' => $originalFilename,
@@ -78,11 +107,25 @@ class PowerProImportService
                 fn (ReportUpload $item): bool => $item->status === ReportUploadStatus::Approved
             ),
             'duplicate_hash_warning' => $sameHashExists,
+            'validation' => $validation,
             'summary' => $parsed['summary'],
             'highlights' => $reportType->highlights($parsed['summary'], $locale),
-            'metrics_count' => count($parsed['metrics']) + count($parsed['lines']),
+            'layout' => $reportType->layout(),
+            'metrics_count' => count($parsed['metrics'])
+                + count($parsed['lines'])
+                + count($parsed['forecast_rows'])
+                + count($parsed['market_segments'])
+                + count($parsed['fnb_sales_rows'])
+                + count($parsed['pnl_rows']),
             'metrics' => array_map(self::previewMetricRow(...), $parsed['metrics']),
             'lines' => array_map(self::previewLineRow(...), $parsed['lines']),
+            'forecast_rows' => $parsed['forecast_rows'],
+            'market_segments' => $parsed['market_segments'],
+            'fnb_sales_rows' => array_values(array_filter(
+                $parsed['fnb_sales_rows'],
+                fn (array $row): bool => $row['period_scope'] === 'today'
+            )),
+            'pnl_rows' => $parsed['pnl_rows'],
         ];
     }
 
@@ -178,6 +221,39 @@ class PowerProImportService
                 );
             }
 
+            $slotMonth = ReportPeriodLock::monthFrom($parsed['report_date'] ?? $parsed['period_start']);
+            if ($slotMonth !== null && ReportPeriodLock::isLocked($slotMonth)) {
+                throw new PowerProImportException(
+                    "Periode {$slotMonth} sudah dikunci (Tutup Buku). Buka kunci periode terlebih dahulu sebelum mengunggah atau mengganti laporan.",
+                    'period_locked',
+                    ['report_type' => $reportType->value, 'period_month' => $slotMonth, 'filename' => $entry['original_filename']]
+                );
+            }
+
+            $hasApprovedInSlot = ReportUpload::sameSlot(
+                $reportType,
+                $parsed['report_date'],
+                $parsed['period_start'],
+                $parsed['period_end']
+            )->where('status', ReportUploadStatus::Approved->value)->exists();
+
+            if ($hasApprovedInSlot && ! $user->isItAdmin()) {
+                throw new PowerProImportException(
+                    'Dokumen '.$reportType->label().' untuk tanggal/periode ini sudah terbit. Penggantian dokumen terbit hanya dapat dilakukan oleh IT Admin.',
+                    'approved_replace_admin_only',
+                    ['report_type' => $reportType->value, 'filename' => $entry['original_filename']]
+                );
+            }
+
+            $slotMonth = ReportPeriodLock::monthFrom($parsed['report_date'] ?? $parsed['period_start']);
+            if ($slotMonth !== null && ReportPeriodLock::isLocked($slotMonth)) {
+                throw new PowerProImportException(
+                    "Periode {$slotMonth} sudah dikunci (Tutup Buku). Buka kunci periode terlebih dahulu sebelum mengunggah atau mengganti laporan.",
+                    'period_locked',
+                    ['report_type' => $reportType->value, 'period_month' => $slotMonth]
+                );
+            }
+
             $department = $this->resolveDepartment($reportType);
             $departmentIds[$department->id] = true;
 
@@ -216,7 +292,8 @@ class PowerProImportService
                     $slot = [$reportType, $parsed['report_date'], $parsed['period_start'], $parsed['period_end']];
                     $slotDate = (string) ($parsed['report_date'] ?? $parsed['period_start']);
                     $dateSubdir = str_replace('-', '/', substr($slotDate, 0, 7));
-                    $safeName = Str::uuid()->toString().'.xls';
+                    $ext = $parsed['detected_format'] === 'XLSX' ? 'xlsx' : 'xls';
+                    $safeName = Str::uuid()->toString().".{$ext}";
                     $storedPath = "{$basePath}/{$reportType->value}/{$dateSubdir}/{$safeName}";
 
                     $rawContent = file_get_contents($item['source_path']);
@@ -229,6 +306,9 @@ class PowerProImportService
 
                     $version = ReportUpload::nextVersionFor(...$slot);
                     $initialStatus = $this->initialStatus($user, $reportType);
+
+                    $summaryWithValidation = $parsed['summary'];
+                    $summaryWithValidation['validation'] = $this->reconciliation->validate($parsed);
 
                     $upload = ReportUpload::create([
                         'batch_id' => $batch->id,
@@ -243,7 +323,7 @@ class PowerProImportService
                         'version' => $version,
                         'status' => ReportUploadStatus::WaitingApproval,
                         'parse_status' => ReportParseStatus::Completed,
-                        'parsed_summary' => $parsed['summary'],
+                        'parsed_summary' => $summaryWithValidation,
                         'uploaded_by' => $user->id,
                     ]);
 
@@ -260,7 +340,29 @@ class PowerProImportService
                         $rowCount += count($chunk);
                     }
 
-                    ReportMetric::register($reportType, $parsed['metrics']);
+                    foreach (array_chunk($parsed['forecast_rows'], 100) as $chunk) {
+                        PowerProForecastRow::insert(array_map(fn (array $r): array => $r + $stamp, $chunk));
+                        $rowCount += count($chunk);
+                    }
+
+                    foreach (array_chunk($parsed['market_segments'], 100) as $chunk) {
+                        PowerProMarketSegment::insert(array_map(fn (array $r): array => $r + $stamp, $chunk));
+                        $rowCount += count($chunk);
+                    }
+
+                    foreach (array_chunk($parsed['fnb_sales_rows'], 100) as $chunk) {
+                        PowerProFnbSalesRow::insert(array_map(fn (array $r): array => $r + $stamp, $chunk));
+                        $rowCount += count($chunk);
+                    }
+
+                    foreach (array_chunk($parsed['pnl_rows'], 100) as $chunk) {
+                        PowerProPnlRow::insert(array_map(fn (array $r): array => $r + $stamp, $chunk));
+                        $rowCount += count($chunk);
+                    }
+
+                    if ($parsed['metrics'] !== []) {
+                        ReportMetric::register($reportType, $parsed['metrics']);
+                    }
 
                     if ($initialStatus === ReportUploadStatus::Approved) {
                         $upload->approveBy($user);

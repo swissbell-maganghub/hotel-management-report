@@ -106,13 +106,14 @@
         <div class="p-5 space-y-5">
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-center">
                 @php
+                    $hasLatency = ($ins['p50_ms'] ?? 0) > 0 || ($ins['p95_ms'] ?? 0) > 0;
                     $stats = [
                         [$isEn ? 'Questions' : 'Pertanyaan', number_format($ins['total'])],
                         [$isEn ? 'Helpful' : 'Membantu', number_format($ins['up'])],
                         [$isEn ? 'Not helpful' : 'Kurang tepat', number_format($ins['down'])],
-                        [$isEn ? 'AI fallback' : 'Fallback AI', $ins['fallback_pct'].'%'],
-                        ['p50', number_format($ins['p50_ms'] / 1000, 1).' s'],
-                        ['p95', number_format($ins['p95_ms'] / 1000, 1).' s'],
+                        [$isEn ? 'AI fallback' : 'Fallback AI', $ins['total'] > 0 ? $ins['fallback_pct'].'%' : '–'],
+                        ['p50', $hasLatency ? number_format($ins['p50_ms'] / 1000, 1).' s' : '–'],
+                        ['p95', $hasLatency ? number_format($ins['p95_ms'] / 1000, 1).' s' : '–'],
                     ];
                 @endphp
                 @foreach ($stats as [$label, $value])
@@ -136,7 +137,13 @@
                                 </button>
                             </li>
                         @empty
-                            <li class="px-3 py-4 text-center text-slate-400">{{ $isEn ? 'None — every question was recognised.' : 'Tidak ada — semua pertanyaan dikenali.' }}</li>
+                            <li class="px-3 py-4 text-center text-slate-400">
+                                @if ($ins['total'] === 0)
+                                    {{ $isEn ? 'No questions recorded yet.' : 'Belum ada percakapan tercatat.' }}
+                                @else
+                                    {{ $isEn ? 'None — every question was recognised.' : 'Tidak ada — semua pertanyaan dikenali.' }}
+                                @endif
+                            </li>
                         @endforelse
                     </ul>
                 </div>
@@ -193,7 +200,7 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                    @foreach ($kb as $k)
+                    @forelse ($kb as $k)
                         <tr class="hover:bg-slate-50/70">
                             <td class="py-3 px-4 font-medium text-navy">{{ $k->title }}</td>
                             <td class="py-3 px-4">{{ $typeLabel[$k->type] ?? $k->type }}</td>
@@ -207,7 +214,13 @@
                                 <button type="button" data-kb-delete="{{ $k->id }}" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-crimson hover:text-white text-crimson-dark font-semibold transition cursor-pointer">{{ $isEn ? 'Del' : 'Hapus' }}</button>
                             </td>
                         </tr>
-                    @endforeach
+                    @empty
+                        <tr>
+                            <td colspan="6" class="py-8 text-center text-xs text-slate-400">
+                                {{ $isEn ? 'No knowledge base articles yet.' : 'Belum ada artikel knowledge base.' }}
+                            </td>
+                        </tr>
+                    @endforelse
                 </tbody>
             </table>
         </div>

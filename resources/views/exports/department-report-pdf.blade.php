@@ -47,23 +47,23 @@
             <td class="label">Kode Laporan</td>
             <td>{{ $report->report_code }}</td>
             <td class="label">Departemen</td>
-            <td>{{ $report->department->name }} ({{ $report->department->code }})</td>
+            <td>{{ $report->department?->name ?? '-' }}{{ $report->department?->code ? ' ('.$report->department->code.')' : '' }}</td>
         </tr>
         <tr>
             <td class="label">Template</td>
-            <td>{{ $report->template->name }}</td>
+            <td>{{ $report->template?->name ?? '-' }}</td>
             <td class="label">Periode</td>
-            <td>{{ strtoupper($report->period_type) }} — {{ $report->period_date->format('d M Y') }} <span style="color:#64748b;">(Dicetak: {{ now()->timezone('Asia/Makassar')->format('d M Y H:i:s') }} WITA)</span></td>
+            <td>{{ strtoupper((string) $report->period_type) }} — {{ $report->period_date?->format('d M Y') ?? '-' }} <span style="color:#64748b;">(Dicetak: {{ now()->timezone('Asia/Makassar')->format('d M Y H:i:s') }} WITA)</span></td>
         </tr>
         <tr>
             <td class="label">Status</td>
-            <td>{{ strtoupper($report->status) }}</td>
+            <td>{{ strtoupper((string) $report->status) }}</td>
             <td class="label">Disusun / Direview</td>
-            <td>{{ $report->creator->name }} / {{ $report->reviewer?->name ?? '-' }}</td>
+            <td>{{ $report->creator?->name ?? '-' }} / {{ $report->reviewer?->name ?? '-' }}</td>
         </tr>
     </table>
 
-    @php $columns = $report->template->columns_schema ?? []; @endphp
+    @php $columns = $report->template?->columns_schema ?? []; @endphp
     <table class="data">
         <thead>
             <tr>
@@ -76,7 +76,7 @@
             </tr>
         </thead>
         <tbody>
-            @foreach ($report->rows_data ?? [] as $idx => $row)
+            @forelse ($report->rows_data ?? [] as $idx => $row)
                 <tr>
                     <td>{{ $idx + 1 }}</td>
                     @foreach ($columns as $col)
@@ -95,7 +95,11 @@
                         </td>
                     @endforeach
                 </tr>
-            @endforeach
+            @empty
+                <tr>
+                    <td colspan="{{ count($columns) + 1 }}" style="text-align: center; color: #64748b; padding: 12px;">Belum ada baris data pada laporan ini.</td>
+                </tr>
+            @endforelse
         </tbody>
     </table>
 

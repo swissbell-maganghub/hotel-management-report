@@ -100,10 +100,13 @@ class MetricCatalogTest extends TestCase
             ->assertJsonPath('reports.0.report_label', 'Daily Revenue Report')
             ->assertJsonPath('reports.0.published_count', 1)
             ->assertJsonPath('reports.0.date_from', '2026-11-01')
-            ->assertJsonPath('reports.0.dates', ['2026-11-01'])
-            ->assertJsonPath('reports.2.dates', [])
-            ->assertJsonPath('reports.2.report_label', 'Receiving Report')
-            ->assertJsonPath('reports.2.published_count', 0);
+            ->assertJsonPath('reports.0.dates', ['2026-11-01']);
+
+        $receivingMeta = collect($reports->json('reports'))->firstWhere('report_type', 'RECEIVING');
+        $this->assertNotNull($receivingMeta);
+        $this->assertSame('Receiving Report', $receivingMeta['report_label']);
+        $this->assertSame([], $receivingMeta['dates']);
+        $this->assertSame(0, $receivingMeta['published_count']);
 
         // Master Metrik: grand total tanpa section blok terakhir, bersatuan, dan metrik utama ditandai.
         $metrics = collect($reports->json('reports.0.metrics'))->keyBy('key');
@@ -253,7 +256,8 @@ class MetricCatalogTest extends TestCase
             ->assertOk()
             ->assertSee('data-figure="RS:room_sold"', false)
             ->assertSee('Rp 139.704.820')
-            ->assertSee(route('data-explorer', ['m' => 'RS:room_sold']))
+            ->assertSee(route('pms-report.latest', ['reportType' => 'RS']))
+            ->assertDontSee(route('data-explorer'))
             // Tidak ada kartu tetap di luar pilihan IT Admin.
             ->assertDontSee('Total pendapatan hari ini')
             ->assertDontSee('Atur angka')

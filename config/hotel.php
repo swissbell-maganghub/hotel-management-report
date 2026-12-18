@@ -24,6 +24,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Legacy Receiving Analysis Tab & Executive Placeholders
+    |--------------------------------------------------------------------------
+    | Receiving Report sekarang terpusat di PMS Report (Data Hub). Tab lama
+    | Receiving Analysis serta 3 menu placeholder eksekutif disembunyikan secara
+    | default agar navigasi tidak duplikat/kosong.
+    */
+    'legacy_receiving_tab' => (bool) env('HOTEL_LEGACY_RECEIVING_TAB', false),
+    'executive_placeholders' => (bool) env('HOTEL_EXECUTIVE_PLACEHOLDERS', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | POMEC Temporary Preview Retention (Hours)
     |--------------------------------------------------------------------------
     */

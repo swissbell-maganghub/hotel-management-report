@@ -61,13 +61,19 @@ class ReportUploadPolicy
     }
 
     /**
-     * IT Admin: semua upload. HOD (laporan yang perlu approval di departemennya): semua status.
-     * Pengunggah: hanya Draft / Perlu Revisi miliknya sendiri.
+     * Ketentuan khusus:
+     * - Dokumen yang sudah terbit (Approved / Superseded): HANYA IT Admin yang boleh menghapus.
+     * - WaitingApproval: IT Admin atau HOD departemen terkait.
+     * - Draft / Perlu Revisi: IT Admin, HOD, atau pengunggah aslinya.
      */
     public function delete(User $user, ReportUpload $upload): bool
     {
         if ($user->isItAdmin()) {
             return true;
+        }
+
+        if (in_array($upload->status->value, ['approved', 'superseded'], true)) {
+            return false;
         }
 
         if ($user->canReviewDepartment($upload->department_id) && $user->canReviewPowerPro($upload->report_type)) {

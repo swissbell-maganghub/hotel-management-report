@@ -130,6 +130,7 @@ class HotelManagementReportTest extends TestCase
             ->assertStatus(403);
 
         // Schema validation rejects invalid select option / non-numeric field
+        $engTemplate->update(['is_active' => true]);
         $this->actingAs($staffEng)
             ->postJson('/reports', [
                 'report_template_id' => $engTemplate->id,
@@ -472,6 +473,7 @@ class HotelManagementReportTest extends TestCase
         $hodFo = User::where('email', 'hod.fo@swissbel.local')->firstOrFail();
         $staffEng = User::where('email', 'staff.eng@swissbel.local')->firstOrFail();
         $foTemplate = ReportTemplate::where('code', 'FO-OCCUPANCY')->firstOrFail();
+        $foTemplate->update(['is_active' => true]);
 
         $attachment = UploadedFile::fake()->create('night_audit.pdf', 120, 'application/pdf');
 
@@ -602,15 +604,15 @@ class HotelManagementReportTest extends TestCase
         $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
         $staffFnb = User::where('email', 'staff.fnb@swissbel.local')->firstOrFail();
 
-        // GM/IT Admin: semua modul sejajar di kelompok Operasional.
+        // GM/IT Admin: modul operasional lapangan sejajar di kelompok Operasional; Receiving terpusat di PMS Report.
         $this->actingAs($itAdmin)->get('/?tab=wastage')
             ->assertOk()
             ->assertSeeInOrder([
                 'Operasional', 'data-tab="pomec"', 'data-tab="wastage"',
-                'data-tab="lost_breakage"', 'data-tab="receiving"', 'data-tab="regional"',
-                'data-tab="whatsapp"', 'data-tab="online"', 'data-nav-group="2"',
+                'data-tab="lost_breakage"', 'data-nav-group="2"',
             ], false)
-            ->assertDontSee('data-tab="reports"', false);
+            ->assertDontSee('data-tab="reports"', false)
+            ->assertDontSee('data-tab="receiving"', false);
 
         // Staf F&B (satu departemen): menu datar, Wastage langsung jadi menu utama tanpa submenu departemen.
         $this->actingAs($staffFnb)->get('/?tab=dashboard')
@@ -619,11 +621,11 @@ class HotelManagementReportTest extends TestCase
             ->assertDontSee('data-tab="reports"', false)
             ->assertDontSee('data-tab="pomec"', false);
 
-        // Staf Finance: Receiving adalah halaman laporannya.
+        // Staf Finance: tab legacy Receiving disembunyikan default (Receiving sudah di PMS Report).
         $this->actingAs(User::where('email', 'staff.fin@swissbel.local')->firstOrFail())->get('/?tab=dashboard')
             ->assertOk()
             ->assertDontSee('data-tab="reports"', false)
-            ->assertSee('data-tab="receiving"', false);
+            ->assertDontSee('data-tab="receiving"', false);
     }
 
     public function test_pomec_views_follow_flow_staff_input_hod_approves_gm_sees_all_statuses(): void
@@ -981,10 +983,9 @@ class HotelManagementReportTest extends TestCase
             ->assertOk()
             ->assertSee('"activeTab":"home"', false)
             ->assertSee('tab-panel-home', false)
-            ->assertSee('main-nav-dial', false)
+            ->assertSee('data-main-nav', false)
             ->assertSee("openDeptModule('topology')", false)
             ->assertSee("openDeptModule('pomec')", false)
-            ->assertSee("openDeptModule('receiving')", false)
             ->assertDontSee('selectReportDepartment', false)
             ->assertDontSee("openDeptModule('audit')", false);
 
@@ -1004,6 +1005,7 @@ class HotelManagementReportTest extends TestCase
 
     public function test_regional_and_revenue_modules_are_gm_and_it_admin_only(): void
     {
+        config(['hotel.executive_placeholders' => true]);
         $gm = User::where('email', 'gm@swissbel.local')->firstOrFail();
         $itAdmin = User::where('email', 'it.admin@swissbel.local')->firstOrFail();
         $hodFo = User::where('email', 'hod.fo@swissbel.local')->firstOrFail();
@@ -1054,7 +1056,6 @@ class HotelManagementReportTest extends TestCase
                 ->get('/?tab=dashboard')
                 ->assertOk()
                 ->assertSee('System Control Center')
-                ->assertSee('data-tab="regional"', false)
                 ->assertSee('Sistem &amp; Teknis IT', false)
                 ->assertSee('data-tab="executive"', false)
                 ->assertSee('data-tab="topology"', false)
@@ -1069,8 +1070,10 @@ class HotelManagementReportTest extends TestCase
                 ->assertSee('General Manager Executive View')
                 ->assertSee('gm-wita-live-clock')
                 ->assertSee('Menunggu persetujuan')
-                ->assertSee('id="exec-chart-fo"', false)
-                ->assertSee('id="exec-chart-sls"', false)
+                ->assertSee('id="exec-departments"', false)
+                ->assertSee('Matriks Kepatuhan')
+                ->assertSee('data-dept-month="FO ', false)
+                ->assertSee('data-dept-month="SLS ', false)
                 // Data contoh tanpa wastage/penerimaan: judulnya tetap ada dengan keterangan kosong.
                 ->assertSee('Wastage F&amp;B', false)
                 ->assertSee('Penerimaan Barang')
@@ -1213,6 +1216,7 @@ class HotelManagementReportTest extends TestCase
         $hkTemplate = ReportTemplate::where('code', 'HK-STATUS')->firstOrFail();
         $fnbTemplate = ReportTemplate::where('code', 'FNB-OUTLET')->firstOrFail();
         $foTemplate = ReportTemplate::where('code', 'FO-OCCUPANCY')->firstOrFail();
+        $foTemplate->update(['is_active' => true]);
 
         $hkReport = DepartmentReport::where('report_code', 'RPT-HK-202611-004')->firstOrFail();
         $hrReport = DepartmentReport::where('report_code', 'RPT-HR-202611-006')->firstOrFail();
@@ -1256,6 +1260,7 @@ class HotelManagementReportTest extends TestCase
             ->assertStatus(403);
 
         // 2. Input on FNB: CAN create & submit FNB report, CANNOT review FNB report
+        $fnbTemplate->update(['is_active' => true]);
         $fnbRes = $this->actingAs($hodFo)
             ->postJson('/reports', [
                 'report_template_id' => $fnbTemplate->id,

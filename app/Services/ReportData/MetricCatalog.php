@@ -6,6 +6,9 @@ use App\Enums\PowerProReportType;
 use App\Enums\ReportUploadStatus;
 use App\Models\Department;
 use App\Models\PowerProDailyMetric;
+use App\Models\PowerProFnbSalesRow;
+use App\Models\PowerProForecastRow;
+use App\Models\PowerProPnlRow;
 use App\Models\PowerProReceivingLine;
 use App\Models\ReportMetric;
 use App\Models\ReportUpload;
@@ -39,6 +42,41 @@ class MetricCatalog
         'item_count' => ['id' => 'Jumlah baris item', 'en' => 'Item line count'],
     ];
 
+    /** @var array<string, array{id: string, en: string}> */
+    public const FORECAST_METRICS = [
+        'occ_exc_pct' => ['id' => 'Okupansi Proyeksi (%)', 'en' => 'Forecast Occupancy (%)'],
+        'occ_inc_pct' => ['id' => 'Okupansi incl. Comp/HU (%)', 'en' => 'Occupancy incl. Comp/HU (%)'],
+        'room_sold' => ['id' => 'Kamar Terjual (Proyeksi)', 'en' => 'Forecast Room Sold'],
+        'avg_room_rate' => ['id' => 'Average Room Rate (ARR)', 'en' => 'Average Room Rate (ARR)'],
+        'net_room_revenue' => ['id' => 'Net Room Revenue (Proyeksi)', 'en' => 'Forecast Net Room Revenue'],
+    ];
+
+    /** @var array<string, array{id: string, en: string}> */
+    public const MARKET_SEGMENT_METRICS = [
+        'mtd_room_revenue' => ['id' => 'Total Room Revenue (MTD)', 'en' => 'Total Room Revenue (MTD)'],
+        'mtd_room_nights' => ['id' => 'Total Room Nights (MTD)', 'en' => 'Total Room Nights (MTD)'],
+        'mtd_pax' => ['id' => 'Total Tamu / Pax (MTD)', 'en' => 'Total Guests / Pax (MTD)'],
+    ];
+
+    /** @var array<string, array{id: string, en: string}> */
+    public const FNB_SALES_METRICS = [
+        'gross_sales' => ['id' => 'Gross Sales F&B', 'en' => 'F&B Gross Sales'],
+        'food_sales' => ['id' => 'Penjualan Food (Nett)', 'en' => 'Food Sales (Nett)'],
+        'beverage_sales' => ['id' => 'Penjualan Beverage (Nett)', 'en' => 'Beverage Sales (Nett)'],
+        'covers' => ['id' => 'Jumlah Covers (Tamu)', 'en' => 'Guest Covers'],
+        'bills' => ['id' => 'Jumlah Bills (Transaksi)', 'en' => 'Bills Count'],
+    ];
+
+    /** @var array<string, array{id: string, en: string}> */
+    public const PNL_METRICS = [
+        'net_revenue_with_service_charge' => ['id' => 'Net Revenue (w/ SC)', 'en' => 'Net Revenue (w/ SC)'],
+        'total_departmental_income' => ['id' => 'Total Departmental Income', 'en' => 'Total Departmental Income'],
+        'gross_operating_profit' => ['id' => 'Gross Operating Profit (GOP)', 'en' => 'Gross Operating Profit (GOP)'],
+        'gop_pct' => ['id' => 'Persentase GOP (%)', 'en' => '% GOP'],
+        'nett_operating_profit' => ['id' => 'Nett Operating Profit', 'en' => 'Nett Operating Profit'],
+        'owners_profit_loss' => ['id' => "Owner's Profit / (Loss)", 'en' => "Owner's Profit / (Loss)"],
+    ];
+
     /**
      * Daftar laporan yang punya data terbit beserta rentang tanggal dan metriknya (Jelajah Data).
      *
@@ -59,9 +97,12 @@ class MetricCatalog
                 : (clone $published)->max('report_date');
 
             // Tanggal yang benar-benar punya data: Jelajah Data hanya menawarkan ini.
-            $dates = $type->isPeriodic()
-                ? PowerProReceivingLine::approved()->toBase()->distinct()->orderBy('document_date')->pluck('document_date')
-                : (clone $published)->toBase()->distinct()->orderBy('report_date')->pluck('report_date');
+            $dates = match ($type) {
+                PowerProReportType::Receiving => PowerProReceivingLine::approved()->toBase()->distinct()->orderBy('document_date')->pluck('document_date'),
+                PowerProReportType::Forecast => PowerProForecastRow::approved()->where('is_total', false)->whereNotNull('forecast_date')->toBase()->distinct()->orderBy('forecast_date')->pluck('forecast_date'),
+                PowerProReportType::MarketSegment, PowerProReportType::PnlCombine => (clone $published)->toBase()->distinct()->orderBy('period_start')->pluck('period_start'),
+                default => (clone $published)->toBase()->distinct()->orderBy('report_date')->pluck('report_date'),
+            };
 
             $catalog[] = [
                 'report_type' => $type->value,
@@ -240,6 +281,19 @@ class MetricCatalog
             return $this->receivingSeries($metricKey, $measure, $from, $to);
         }
 
+        if (in_array($type, [PowerProReportType::Forecast, PowerProReportType::MarketSegment, PowerProReportType::FnbSales, PowerProReportType::PnlCombine], true)) {
+            $rows = $this->reportRows($type, [$metricKey], $from, $to)[$metricKey] ?? [];
+            $series = [];
+            foreach ($rows as $date => $cols) {
+                $val = $cols[$measure] ?? null;
+                if ($val !== null) {
+                    $series[] = ['date' => $date, 'value' => (float) $val];
+                }
+            }
+
+            return $series;
+        }
+
         return PowerProDailyMetric::approved()
             ->ofType($type)
             ->where('metric_key', $metricKey)
@@ -259,16 +313,27 @@ class MetricCatalog
      */
     private function metricsFor(PowerProReportType $type, string $locale): array
     {
-        if ($type === PowerProReportType::Receiving) {
+        $staticMap = match ($type) {
+            PowerProReportType::Receiving => ['Receiving', self::RECEIVING_METRICS],
+            PowerProReportType::Forecast => ['Forecast', self::FORECAST_METRICS],
+            PowerProReportType::MarketSegment => ['Market Segment', self::MARKET_SEGMENT_METRICS],
+            PowerProReportType::FnbSales => ['F&B Sales', self::FNB_SALES_METRICS],
+            PowerProReportType::PnlCombine => ['P&L Combine', self::PNL_METRICS],
+            default => null,
+        };
+
+        if ($staticMap !== null) {
+            [$section, $definitions] = $staticMap;
+
             return array_map(
                 fn (string $key): array => [
                     'key' => $key,
-                    'label' => self::RECEIVING_METRICS[$key][$locale === 'en' ? 'en' : 'id'],
-                    'section' => 'Receiving',
+                    'label' => $definitions[$key][$locale === 'en' ? 'en' : 'id'],
+                    'section' => $section,
                     'unit' => $type->metricUnit($key, ''),
                     'featured' => in_array($key, $type->featuredMetrics(), true),
                 ],
-                array_keys(self::RECEIVING_METRICS)
+                array_keys($definitions)
             );
         }
 
@@ -298,14 +363,22 @@ class MetricCatalog
     public function explore(array $metrics, string $from, string $to, string $locale = 'id'): array
     {
         // Label dan nilai diambil sekali per jenis laporan, bukan per metrik.
-        $catalog = $rows = [];
+        $catalog = $rows = $momRows = $yoyRows = [];
+        $momFrom = Carbon::parse($from)->subMonthNoOverflow()->toDateString();
+        $momTo = Carbon::parse($to)->subMonthNoOverflow()->toDateString();
+        $yoyFrom = Carbon::parse($from)->subYearNoOverflow()->toDateString();
+        $yoyTo = Carbon::parse($to)->subYearNoOverflow()->toDateString();
+
         foreach (collect($metrics)->groupBy(fn (array $metric): string => $metric['type']->value) as $typeValue => $typeMetrics) {
             $type = PowerProReportType::from($typeValue);
+            $keys = $typeMetrics->pluck('key')->all();
             $catalog[$typeValue] = collect($this->metricsFor($type, $locale))->keyBy('key');
-            $rows[$typeValue] = $this->reportRows($type, $typeMetrics->pluck('key')->all(), $from, $to);
+            $rows[$typeValue] = $this->reportRows($type, $keys, $from, $to);
+            $momRows[$typeValue] = $this->reportRows($type, $keys, $momFrom, $momTo);
+            $yoyRows[$typeValue] = $this->reportRows($type, $keys, $yoyFrom, $yoyTo);
         }
 
-        return ['series' => array_map(function (array $metric) use ($catalog, $rows, $locale): array {
+        return ['series' => array_map(function (array $metric) use ($catalog, $rows, $momRows, $yoyRows, $locale): array {
             ['type' => $type, 'key' => $key] = $metric;
             $meta = $catalog[$type->value]->get($key);
 
@@ -317,6 +390,8 @@ class MetricCatalog
                 'section' => $meta['section'] ?? '',
                 'unit' => $meta['unit'] ?? $type->metricUnit($key, ''),
                 'rows' => $rows[$type->value][$key] ?? [],
+                'mom_rows' => $momRows[$type->value][$key] ?? [],
+                'yoy_rows' => $yoyRows[$type->value][$key] ?? [],
             ];
         }, $metrics)];
     }
@@ -328,15 +403,32 @@ class MetricCatalog
      * @param  list<string>  $ids  "JENIS:kunci_metrik"
      * @return list<array{id: string, label: string, report_type: string, report_label: string, section: string, unit: string, date: ?string, values: array<string, ?float>, trend: list<array{date: string, value: float}>}>
      */
-    public function executiveFigures(array $ids, string $locale = 'id'): array
+    public function executiveFigures(array $ids, string $locale = 'id', ?string $asOfDate = null): array
     {
         $figures = [];
 
         foreach (collect($ids)->map(fn (string $id): array => explode(':', $id, 2))->groupBy(0) as $typeValue => $pairs) {
             $type = PowerProReportType::from($typeValue);
-            $latest = $type === PowerProReportType::Receiving
-                ? PowerProReceivingLine::approved()->max('document_date')
-                : PowerProDailyMetric::approved()->ofType($type)->max('report_date');
+            $latest = match ($type) {
+                PowerProReportType::Receiving => PowerProReceivingLine::approved()
+                    ->when($asOfDate !== null, fn (Builder $q) => $q->whereDate('document_date', '<=', $asOfDate))
+                    ->max('document_date'),
+                PowerProReportType::Forecast => PowerProForecastRow::approved()
+                    ->where('is_total', false)
+                    ->when($asOfDate !== null, fn (Builder $q) => $q->whereDate('forecast_date', '<=', $asOfDate))
+                    ->max('forecast_date'),
+                PowerProReportType::MarketSegment, PowerProReportType::PnlCombine => ReportUpload::approved()
+                    ->ofType($type)
+                    ->when($asOfDate !== null, fn (Builder $q) => $q->whereDate('period_start', '<=', $asOfDate))
+                    ->max('period_start'),
+                PowerProReportType::FnbSales => PowerProFnbSalesRow::approved()
+                    ->when($asOfDate !== null, fn (Builder $q) => $q->whereDate('report_date', '<=', $asOfDate))
+                    ->max('report_date'),
+                default => PowerProDailyMetric::approved()
+                    ->ofType($type)
+                    ->when($asOfDate !== null, fn (Builder $q) => $q->whereDate('report_date', '<=', $asOfDate))
+                    ->max('report_date'),
+            };
             $date = Carbon::parse($latest ?? now());
             $metrics = $pairs->map(fn (array $pair): array => ['type' => $type, 'key' => $pair[1]])->all();
 
@@ -372,6 +464,123 @@ class MetricCatalog
                     // Penjumlahan float bisa menyisakan ekor (…,58000001): bulatkan ke sen.
                     $rows[$key][$point['date']] = ['today_val' => round($point['value'], 2)] + array_fill_keys(self::FILE_COLUMNS, null);
                 }
+            }
+
+            return $rows;
+        }
+
+        if ($type === PowerProReportType::Forecast) {
+            $allowed = array_intersect($keys, array_keys(self::FORECAST_METRICS));
+            if ($allowed === []) {
+                return [];
+            }
+
+            $records = PowerProForecastRow::approved()
+                ->forDateRange($from, $to)
+                ->orderBy('forecast_date')
+                ->get(['forecast_date', ...$allowed]);
+
+            foreach ($records as $record) {
+                $day = $record->forecast_date?->toDateString();
+                if ($day === null) {
+                    continue;
+                }
+                foreach ($allowed as $key) {
+                    $rows[$key][$day] = ['today_val' => round((float) $record->{$key}, 2)] + array_fill_keys(self::FILE_COLUMNS, null);
+                }
+            }
+
+            return $rows;
+        }
+
+        if ($type === PowerProReportType::MarketSegment) {
+            $uploads = ReportUpload::approved()
+                ->ofType($type)
+                ->whereDate('period_start', '>=', $from)
+                ->whereDate('period_start', '<=', $to)
+                ->orderBy('period_start')
+                ->get(['id', 'period_start', 'parsed_summary']);
+
+            foreach ($uploads as $upload) {
+                $day = $upload->period_start?->toDateString();
+                if ($day === null) {
+                    continue;
+                }
+                $summary = $upload->parsed_summary ?? [];
+                foreach ($keys as $key) {
+                    if (isset($summary[$key])) {
+                        $val = round((float) $summary[$key], 2);
+                        $rows[$key][$day] = ['today_val' => $val, 'mtd_val' => $val] + array_fill_keys(self::FILE_COLUMNS, null);
+                    }
+                }
+            }
+
+            return $rows;
+        }
+
+        if ($type === PowerProReportType::FnbSales) {
+            $allowed = array_intersect($keys, array_keys(self::FNB_SALES_METRICS));
+            if ($allowed === []) {
+                return [];
+            }
+
+            $records = PowerProFnbSalesRow::approved()
+                ->where('row_type', 'grand_total')
+                ->forDateRange($from, $to)
+                ->orderBy('report_date')
+                ->get(['report_date', 'period_scope', ...$allowed]);
+
+            foreach ($records as $record) {
+                $day = $record->report_date?->toDateString();
+                if ($day === null) {
+                    continue;
+                }
+                $col = match ($record->period_scope) {
+                    'mtd' => 'mtd_val',
+                    'ytd' => 'ytd_val',
+                    default => 'today_val',
+                };
+                foreach ($allowed as $key) {
+                    $rows[$key][$day] ??= array_fill_keys(self::FILE_COLUMNS, null);
+                    $rows[$key][$day][$col] = round((float) $record->{$key}, 2);
+                }
+            }
+
+            return $rows;
+        }
+
+        if ($type === PowerProReportType::PnlCombine) {
+            $uploads = ReportUpload::approved()
+                ->ofType($type)
+                ->whereDate('period_start', '>=', $from)
+                ->whereDate('period_start', '<=', $to)
+                ->orderBy('period_start')
+                ->get(['id', 'period_start']);
+
+            if ($uploads->isEmpty()) {
+                return [];
+            }
+
+            $datesById = $uploads->mapWithKeys(fn (ReportUpload $u): array => [$u->id => $u->period_start?->toDateString()]);
+            $pnlRecords = PowerProPnlRow::query()
+                ->whereIn('report_upload_id', $uploads->pluck('id'))
+                ->whereIn('metric_key', $keys)
+                ->get(['report_upload_id', 'metric_key', 'mtd_actual', 'mtd_budget', 'mtd_variance_pct', 'ytd_actual', 'ytd_budget', 'ytd_variance_pct']);
+
+            foreach ($pnlRecords as $record) {
+                $day = $datesById->get($record->report_upload_id);
+                if (! is_string($day)) {
+                    continue;
+                }
+                $rows[$record->metric_key][$day] = [
+                    'today_val' => $record->mtd_actual === null ? null : (float) $record->mtd_actual,
+                    'mtd_val' => $record->mtd_actual === null ? null : (float) $record->mtd_actual,
+                    'mtd_budget' => $record->mtd_budget === null ? null : (float) $record->mtd_budget,
+                    'mtd_var_pct' => $record->mtd_variance_pct === null ? null : (float) $record->mtd_variance_pct,
+                    'ytd_val' => $record->ytd_actual === null ? null : (float) $record->ytd_actual,
+                    'ytd_budget' => $record->ytd_budget === null ? null : (float) $record->ytd_budget,
+                    'ytd_var_pct' => $record->ytd_variance_pct === null ? null : (float) $record->ytd_variance_pct,
+                ];
             }
 
             return $rows;

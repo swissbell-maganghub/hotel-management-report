@@ -92,12 +92,12 @@ class PowerProDrrRsParserTest extends TestCase
         $this->assertEquals(5418188, $first['amount']);
     }
 
-    public function test_file_detector_rejects_non_biff4_formats(): void
+    public function test_file_detector_rejects_corrupt_and_invalid_formats(): void
     {
-        // Magic bytes ZIP (.xlsx), OLE2 (.xls 97-2003), dan bytes acak harus ditolak.
+        // File XLSX/OLE2 korup dan bytes acak harus ditolak dengan error code yang jelas.
         $cases = [
-            "PK\x03\x04".str_repeat('A', 32) => 'unsupported_xlsx_format',
-            "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".str_repeat('B', 32) => 'unsupported_ole2_format',
+            "PK\x03\x04".str_repeat('A', 32) => 'xlsx_read_error',
+            "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".str_repeat('B', 32) => 'ole2_read_error',
             'RANDOM-CORRUPT-DATA-PAYLOAD' => 'invalid_magic_bytes',
         ];
 

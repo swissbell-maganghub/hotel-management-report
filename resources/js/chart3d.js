@@ -174,6 +174,7 @@ function drawDiscDepth(chart, meta, dataset) {
     const first = meta.data.find(Boolean);
     if (!first) return;
     const { x, y, outerRadius } = first.getProps(['x', 'y', 'outerRadius'], true);
+    if (!outerRadius || outerRadius <= 0) return;
     const depth = Math.max(12, Math.min(20, Math.round(outerRadius * 0.24)));
 
     // Bayangan lantai 3D di bawah cakram miring.

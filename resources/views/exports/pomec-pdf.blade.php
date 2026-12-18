@@ -69,8 +69,9 @@
                     <th>Catatan</th>
                 </tr>
             </thead>
+            @php($colCount = 4 + ($utilityType === 'electricity' ? 3 : 1) + ($type['cost'] ? 1 : 0) + ($utilityType === 'gas' ? 4 : 0))
             <tbody>
-                @foreach ($records as $rec)
+                @forelse ($records as $rec)
                     <tr>
                         <td>{{ $rec->reading_date->format('d M Y') }}</td>
                         <td>{{ $rec->meter_name }}</td>
@@ -92,7 +93,11 @@
                         <td>{{ $rec->import?->batch_code }}</td>
                         <td>{{ $rec->notes }}</td>
                     </tr>
-                @endforeach
+                @empty
+                    <tr>
+                        <td colspan="{{ $colCount }}" style="text-align: center; color: #64748b; padding: 12px;">Belum ada data untuk periode ini.</td>
+                    </tr>
+                @endforelse
             </tbody>
         </table>
         </div>

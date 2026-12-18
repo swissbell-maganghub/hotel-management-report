@@ -93,7 +93,66 @@
 @section('title', $tabLabels[$activeTab] ?? 'Dashboard')
 
 @section('body')
-<div class="flex-1 flex min-h-0 relative">
+@php
+    // GM menggunakan Top Bar bersih + App Switcher (tanpa sidebar kiri) agar layar penuh & minim klik.
+    // IT Admin / HOD / Staf tetap menggunakan sidebar karena memiliki banyak menu teknis/departemen.
+    $useTopNav = $user->isGm();
+
+    // Menu dikelompokkan per fungsi; modul departemen adalah menu biasa, tanpa sub-menu.
+    // Staf/HOD satu departemen: menu datar; tiap departemen melapor lewat modulnya.
+    $flatNav = ($accessibleDepts ?? collect())->count() === 1 && ($user->isStaff() || $user->isHod());
+    $ownCode = $flatNav ? $accessibleDepts->first()->code : '';
+    $ownModuleTabs = array_values(array_intersect(
+        ['ENG' => ['pomec'], 'FNB' => ['wastage', 'lost_breakage'], 'FIN' => ['receiving']][$ownCode] ?? [],
+        $allowedTabs
+    ));
+    $badgeTab = $ownModuleTabs[0] ?? null;
+
+    if ($user->canViewExecutiveDashboard()) {
+        $headedTabs = [
+            ($isEn ? 'Main' : 'Utama') => ['home', 'executive', 'data_hub'],
+            ($isEn ? 'Operations' : 'Operasional') => ['pomec', 'wastage', 'lost_breakage', 'receiving', 'regional', 'whatsapp', 'online'],
+            ($isEn ? 'IT System & Technical' : 'Sistem & Teknis IT') => ['dashboard', 'topology', 'admin', 'audit', 'chatbot'],
+        ];
+    } else {
+        $roleHeading = $user->isHod()
+            ? ($isEn ? 'Department Supervision' : 'Supervisi Departemen')
+            : ($isEn ? 'Staff Workspace' : 'Ruang Kerja Staf');
+        $headedTabs = [
+            $roleHeading => $flatNav
+                ? array_merge(['home', 'data_hub', 'dashboard'], $ownModuleTabs)
+                : $allowedTabs,
+        ];
+    }
+
+    // [DATA-HUB] PMS Report = dashboard semua laporan; sub menunya satu halaman per laporan.
+    $hubWaiting = (int) ($dataHubWaitingCount ?? 0);
+    $hubCanManage = config('powerpro.department_access') && ($powerProCapabilities['can_manage_access'] ?? false) === true;
+    $pmsSubnav = collect(($canDataHub ?? false) ? $user->allowedPowerProReportTypes() : [])->map(fn (\App\Enums\PowerProReportType $type) => [
+        'key' => $type->value,
+        'label' => $type->label($locale),
+        'icon' => $type->icon(),
+        'url' => route('workspace.index', ['tab' => 'data_hub', 'report' => $type->value]),
+        'waiting' => (int) ($dataHubWaitingByType[$type->value] ?? 0),
+    ])->values()->all();
+    if ($hubCanManage) {
+        $pmsSubnav[] = ['key' => 'access', 'label' => $isEn ? 'Upload Access' : 'Hak Unggah', 'icon' => 'shield-check', 'url' => route('workspace.index', ['tab' => 'data_hub', 'view' => 'access']), 'waiting' => 0];
+    }
+    $pmsCurrent = $pmsType?->value ?? (request()->query('view') === 'access' ? 'access' : '');
+
+    $navGroups = [];
+    foreach ($headedTabs as $heading => $tabs) {
+        $tabs = array_values(array_intersect($tabs, $allowedTabs));
+        if ($tabs !== []) {
+            $navGroups[] = ['heading' => $heading, 'tabs' => $tabs];
+        }
+    }
+
+    $gmOpsTabs = array_values(array_intersect(['pomec', 'wastage', 'lost_breakage', 'receiving', 'regional', 'whatsapp', 'online'], $allowedTabs));
+    $gmOpsActive = in_array($activeTab, $gmOpsTabs, true);
+@endphp
+<div class="flex-1 flex min-h-0 relative" @if ($useTopNav) data-nav-mode="topnav" @endif>
+    @unless ($useTopNav)
     <!-- Mobile Sidebar Backdrop -->
     <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-xs hidden lg:hidden"></div>
 
@@ -124,58 +183,6 @@
 
             <!-- Navigation Links -->
             <div class="flex-1 overflow-y-auto px-3 py-4 space-y-4">
-                @php
-                    // Menu dikelompokkan per fungsi; modul departemen adalah menu biasa, tanpa sub-menu.
-                    // Staf/HOD satu departemen: menu datar; tiap departemen melapor lewat modulnya.
-                    $flatNav = ($accessibleDepts ?? collect())->count() === 1 && ($user->isStaff() || $user->isHod());
-                    $ownCode = $flatNav ? $accessibleDepts->first()->code : '';
-                    $ownModuleTabs = array_values(array_intersect(
-                        ['ENG' => ['pomec'], 'FNB' => ['wastage', 'lost_breakage'], 'FIN' => ['receiving']][$ownCode] ?? [],
-                        $allowedTabs
-                    ));
-                    $badgeTab = $ownModuleTabs[0] ?? null;
-
-                    if ($user->canViewExecutiveDashboard()) {
-                        $headedTabs = [
-                            ($isEn ? 'Main' : 'Utama') => ['home', 'executive', 'data_hub'],
-                            ($isEn ? 'Operations' : 'Operasional') => ['pomec', 'wastage', 'lost_breakage', 'receiving', 'regional', 'whatsapp', 'online'],
-                            ($isEn ? 'IT System & Technical' : 'Sistem & Teknis IT') => ['dashboard', 'topology', 'admin', 'audit', 'chatbot'],
-                        ];
-                    } else {
-                        $roleHeading = $user->isHod()
-                            ? ($isEn ? 'Department Supervision' : 'Supervisi Departemen')
-                            : ($isEn ? 'Staff Workspace' : 'Ruang Kerja Staf');
-                        $headedTabs = [
-                            $roleHeading => $flatNav
-                                ? array_merge(['home', 'data_hub', 'dashboard'], $ownModuleTabs)
-                                : $allowedTabs,
-                        ];
-                    }
-
-                    // [DATA-HUB] PMS Report = dashboard semua laporan; sub menunya satu halaman per laporan.
-                    $hubWaiting = (int) ($dataHubWaitingCount ?? 0);
-                    $hubCanManage = config('powerpro.department_access') && ($powerProCapabilities['can_manage_access'] ?? false) === true;
-                    $pmsSubnav = collect(($canDataHub ?? false) ? $user->allowedPowerProReportTypes() : [])->map(fn (\App\Enums\PowerProReportType $type) => [
-                        'key' => $type->value,
-                        'label' => $type->label($locale),
-                        'icon' => $type->icon(),
-                        'url' => route('workspace.index', ['tab' => 'data_hub', 'report' => $type->value]),
-                        'waiting' => (int) ($dataHubWaitingByType[$type->value] ?? 0),
-                    ])->values()->all();
-                    if ($hubCanManage) {
-                        $pmsSubnav[] = ['key' => 'access', 'label' => $isEn ? 'Upload Access' : 'Hak Unggah', 'icon' => 'shield-check', 'url' => route('workspace.index', ['tab' => 'data_hub', 'view' => 'access']), 'waiting' => 0];
-                    }
-                    $pmsCurrent = $pmsType?->value ?? (request()->query('view') === 'access' ? 'access' : '');
-
-                    $navGroups = [];
-                    foreach ($headedTabs as $heading => $tabs) {
-                        $tabs = array_values(array_intersect($tabs, $allowedTabs));
-                        if ($tabs !== []) {
-                            $navGroups[] = ['heading' => $heading, 'tabs' => $tabs];
-                        }
-                    }
-                @endphp
-
                 @foreach ($navGroups as $gIdx => $navGroup)
                     <div class="space-y-1.5 {{ $gIdx > 0 ? 'pt-3 border-t border-slate-100' : '' }}" data-nav-group="{{ $gIdx }}">
                         <div class="sidebar-text px-3 pb-0.5 text-2xs font-semibold uppercase tracking-wider text-slate-400">
@@ -218,7 +225,7 @@
                                         <script>try { if (localStorage.getItem('sbwm_pms_menu') === '0') { document.currentScript.parentElement.classList.add('is-closed'); document.getElementById('pms-subnav-toggle').setAttribute('aria-expanded', 'false'); } } catch (_) {}</script>
                                     @endunless
                                     <div>
-                                        <div class="pms-subnav-list mt-1 ml-6 border-l border-slate-200 dark:border-white/10">
+                                        <div class="pms-subnav-list mt-1 ml-6 max-h-64 overflow-y-auto border-l border-slate-200 dark:border-white/10">
                                             @foreach ($pmsSubnav as $item)
                                                 <a href="{{ $item['url'] }}" data-pms-nav="{{ $item['key'] }}" title="{{ $item['label'] }}" @if ($item['key'] === $pmsCurrent) aria-current="page" @endif
                                                     class="-ml-px flex items-center gap-2 pl-4 pr-2 py-2 border-l-2 border-transparent rounded-r-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-navy dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-white/5 aria-[current=page]:border-crimson aria-[current=page]:bg-crimson/[0.06] aria-[current=page]:text-crimson-dark dark:aria-[current=page]:text-rose-300 aria-[current=page]:font-semibold">
@@ -254,33 +261,143 @@
             </div>
         </div>
     </aside>
+    @endunless
 
     <!-- Right Workspace Column (Topbar + Content + Footer) -->
     <div class="flex-1 min-w-0 flex flex-col min-h-screen">
         <!-- Sticky Executive Topbar + Internal Hospitality Navigation Tabs -->
-        <header class="sticky top-0 z-20 bg-white border-b border-slate-200/80 shrink-0">
-            <div class="h-16 px-4 sm:px-6 flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-                <!-- Mobile Drawer Trigger -->
-                <button type="button" id="sidebar-mobile-open" class="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:text-navy hover:bg-slate-50 cursor-pointer" aria-label="Open menu">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
-                </button>
+        <header class="sticky top-0 z-20 bg-white dark:bg-[#161F2E] border-b border-slate-200/80 dark:border-white/10 shrink-0">
+            <div class="h-16 px-4 sm:px-6 {{ $useTopNav ? 'max-w-7xl w-full mx-auto' : '' }} flex items-center justify-between gap-3">
+            @if ($useTopNav)
+                {{-- GM Top Bar: App Switcher (9-titik) + Brand 1-Klik + Menu Utama 1-Baris (Tanpa Sidebar) --}}
+                <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                    <div class="relative" data-gm-menu-wrap>
+                        <button type="button" id="gm-app-switcher-btn" data-gm-menu-trigger="app-switcher" aria-expanded="false" aria-controls="gm-app-switcher-panel"
+                            title="{{ $isEn ? 'All modules' : 'Semua modul' }}"
+                            class="w-9 h-9 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 hover:text-navy dark:hover:text-white flex items-center justify-center transition cursor-pointer">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/>
+                                <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
+                                <circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/>
+                            </svg>
+                        </button>
 
-                <!-- Desktop Collapse Toggle -->
-                <button type="button" id="sidebar-collapse-btn" title="{{ $isEn ? 'Toggle sidebar' : 'Ciutkan / Lebarkan sidebar' }}"
-                    class="hidden lg:inline-flex p-2 rounded-xl border border-slate-200 text-slate-500 hover:text-navy hover:bg-slate-50 transition cursor-pointer">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h16"/></svg>
-                </button>
-
-                <div class="min-w-0">
-                    <div class="text-2xs font-medium text-slate-400 truncate">
-                        Hotel Management Report System
+                        <div id="gm-app-switcher-panel" data-gm-menu-panel="app-switcher"
+                            class="hidden absolute left-0 mt-2 w-[22rem] sm:w-[26rem] max-w-[calc(100vw-2rem)] bg-white dark:bg-[#161F2E] border border-slate-200/90 dark:border-white/10 rounded-2xl shadow-[0_18px_48px_rgba(15,41,66,0.16)] p-4 z-50 space-y-4 max-h-[75vh] overflow-y-auto">
+                            @foreach ($navGroups as $gIdx => $navGroup)
+                                <div class="space-y-2 {{ $gIdx > 0 ? 'pt-3 border-t border-slate-100 dark:border-white/10' : '' }}">
+                                    <div class="px-1 text-2xs font-bold uppercase tracking-wider text-slate-400">
+                                        {{ $navGroup['heading'] }}
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-1.5">
+                                        @foreach ($navGroup['tabs'] as $tabKey)
+                                            @php $isActive = $activeTab === $tabKey; @endphp
+                                            <button type="button" data-tab="{{ $tabKey }}"
+                                                onclick="{{ $tabKey === 'data_hub' ? "window.location.assign('".route('workspace.index', ['tab' => 'data_hub'])."')" : "switchWorkspaceTab('{$tabKey}')" }}"
+                                                class="flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-left transition cursor-pointer {{ $isActive ? 'bg-navy text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/10' }}">
+                                                <span class="nav-ico w-5 h-5 shrink-0" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $tabKey])</span>
+                                                <span class="truncate">{{ $tabLabels[$tabKey] }}</span>
+                                            </button>
+                                        @endforeach
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
                     </div>
-                    <h1 id="topbar-page-title" class="text-sm sm:text-base font-heading font-extrabold text-navy leading-tight truncate">
-                        {{ $tabLabels[$activeTab] ?? 'Dashboard' }}
-                    </h1>
+
+                    <button type="button" onclick="switchWorkspaceTab('executive')" class="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer" title="Executive Dashboard">
+                        <img src="{{ asset('images/swissbel-icon.png') }}" alt="Swiss-Belhotel" class="w-8 h-8 rounded-xl shadow-2xs shrink-0 object-cover">
+                        <div class="min-w-0">
+                            <div class="text-xs font-heading font-extrabold text-navy dark:text-white leading-tight truncate group-hover:text-crimson-dark transition">Swiss-Belhotel</div>
+                            <div class="text-2xs text-slate-400 truncate hidden sm:block">Waterfront Makassar</div>
+                        </div>
+                    </button>
+                    <h1 id="topbar-page-title" class="sr-only">{{ $tabLabels[$activeTab] ?? 'Executive Dashboard' }}</h1>
+
+                    <nav class="hidden lg:flex items-center gap-1 ml-3 pl-3 border-l border-slate-200/80 dark:border-white/10" aria-label="{{ $isEn ? 'Primary navigation' : 'Navigasi utama' }}">
+                        <button type="button" onclick="switchWorkspaceTab('executive')"
+                            class="px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer {{ $activeTab === 'executive' ? 'bg-navy text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-navy dark:hover:text-white' }}">
+                            Executive
+                        </button>
+
+                        @if ($canDataHub ?? false)
+                            <div class="relative" data-gm-menu-wrap>
+                                <button type="button" id="gm-pms-menu-btn" data-gm-menu-trigger="pms" aria-expanded="false" aria-controls="gm-pms-menu-panel"
+                                    class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer {{ $activeTab === 'data_hub' ? 'bg-navy text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-navy dark:hover:text-white' }}">
+                                    <span>{{ $isEn ? 'PMS Reports' : 'Laporan PMS' }}</span>
+                                    @if (($dataHubWaitingCount ?? 0) > 0)
+                                        <span data-pp-badge="DATA_HUB" class="font-mono-num px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-white leading-none">{{ $dataHubWaitingCount }}</span>
+                                    @endif
+                                    <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <div id="gm-pms-menu-panel" data-gm-menu-panel="pms"
+                                    class="hidden absolute left-0 mt-2 w-64 bg-white dark:bg-[#161F2E] border border-slate-200/90 dark:border-white/10 rounded-2xl shadow-[0_16px_40px_rgba(15,41,66,0.14)] p-1.5 z-50 text-xs">
+                                    <a href="{{ route('workspace.index', ['tab' => 'data_hub']) }}"
+                                        class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl font-semibold text-navy dark:text-white hover:bg-slate-100/80 dark:hover:bg-white/10 transition">
+                                        <span>{{ $isEn ? 'All PMS Reports' : 'Semua Laporan PMS' }}</span>
+                                        <span class="text-2xs text-slate-400">&rarr;</span>
+                                    </a>
+                                    @if ($pmsSubnav !== [])
+                                        <div class="my-1 border-t border-slate-100 dark:border-white/10"></div>
+                                        @foreach ($pmsSubnav as $item)
+                                            <a href="{{ $item['url'] }}" data-pms-nav="{{ $item['key'] }}"
+                                                class="flex items-center gap-2 px-3 py-2 rounded-xl font-medium transition {{ $item['key'] === $pmsCurrent ? 'bg-crimson/10 text-crimson-dark dark:text-rose-300 font-semibold' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/10' }}">
+                                                <span class="nav-ico w-4 h-4 shrink-0" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $item['icon']])</span>
+                                                <span class="truncate">{{ $item['label'] }}</span>
+                                                @if ($item['waiting'] > 0)
+                                                    <span class="ml-auto font-mono-num px-1.5 py-0.5 rounded-full text-[10px] bg-amber-500 text-white leading-none">{{ $item['waiting'] }}</span>
+                                                @endif
+                                            </a>
+                                        @endforeach
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
+
+                        @if ($gmOpsTabs !== [])
+                            <div class="relative" data-gm-menu-wrap>
+                                <button type="button" id="gm-ops-menu-btn" data-gm-menu-trigger="ops" aria-expanded="false" aria-controls="gm-ops-menu-panel"
+                                    class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer {{ $gmOpsActive ? 'bg-navy text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-navy dark:hover:text-white' }}">
+                                    <span>{{ $isEn ? 'Operations' : 'Operasional' }}</span>
+                                    <svg class="w-3.5 h-3.5 opacity-70" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <div id="gm-ops-menu-panel" data-gm-menu-panel="ops"
+                                    class="hidden absolute left-0 mt-2 w-56 bg-white dark:bg-[#161F2E] border border-slate-200/90 dark:border-white/10 rounded-2xl shadow-[0_16px_40px_rgba(15,41,66,0.14)] p-1.5 z-50 text-xs">
+                                    @foreach ($gmOpsTabs as $opKey)
+                                        <button type="button" onclick="switchWorkspaceTab('{{ $opKey }}')"
+                                            class="w-full flex items-center gap-2 px-3 py-2 rounded-xl font-medium text-left transition cursor-pointer {{ $activeTab === $opKey ? 'bg-navy text-white font-semibold' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/80 dark:hover:bg-white/10' }}">
+                                            <span class="nav-ico w-4 h-4 shrink-0" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $opKey])</span>
+                                            <span class="truncate">{{ $tabLabels[$opKey] }}</span>
+                                        </button>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
+                    </nav>
                 </div>
-            </div>
+            @else
+                <div class="flex items-center gap-3 min-w-0">
+                    <!-- Mobile Drawer Trigger -->
+                    <button type="button" id="sidebar-mobile-open" class="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:text-navy hover:bg-slate-50 cursor-pointer" aria-label="Open menu">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                    </button>
+
+                    <!-- Desktop Collapse Toggle -->
+                    <button type="button" id="sidebar-collapse-btn" title="{{ $isEn ? 'Toggle sidebar' : 'Ciutkan / Lebarkan sidebar' }}"
+                        class="hidden lg:inline-flex p-2 rounded-xl border border-slate-200 text-slate-500 hover:text-navy hover:bg-slate-50 transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h16"/></svg>
+                    </button>
+
+                    <div class="min-w-0">
+                        <div class="text-2xs font-medium text-slate-400 truncate">
+                            Hotel Management Report System
+                        </div>
+                        <h1 id="topbar-page-title" class="text-sm sm:text-base font-heading font-extrabold text-navy leading-tight truncate">
+                            {{ $tabLabels[$activeTab] ?? 'Dashboard' }}
+                        </h1>
+                    </div>
+                </div>
+            @endif
 
             <!-- Right Controls -->
             <div class="flex items-center gap-2.5 shrink-0">
@@ -412,7 +529,7 @@
                 ];
             @endphp
 
-            @if ($headerCoreTabs !== [] || $headerRevenueTabs !== [])
+            @if (! $useTopNav && ($headerCoreTabs !== [] || $headerRevenueTabs !== []))
                 <nav id="workspace-header-tabs"
                     aria-label="{{ $isEn ? 'Hospitality module navigation' : 'Navigasi modul perhotelan' }}"
                     class="border-t border-slate-100 bg-slate-50/70 px-4 sm:px-6 py-2">
@@ -550,7 +667,7 @@
         </main>
 
         <!-- Executive Footer -->
-        <footer class="mt-auto bg-white border-t border-slate-200/80 px-4 sm:px-6 py-4 pb-20 sm:pb-4 lg:pr-64">
+        <footer class="mt-auto bg-white border-t border-slate-200/80 px-4 sm:px-6 py-4 {{ $useTopNav ? 'pb-24 lg:pb-4' : 'pb-20 sm:pb-4 lg:pr-64' }}">
             <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span class="font-semibold text-navy">Swiss-Belhotel Waterfront Makassar</span>
@@ -573,6 +690,51 @@
         </footer>
     </div>
 </div>
+
+@if ($useTopNav)
+    {{-- GM Mobile / Tablet Bottom Navigation Bar (1-Klik di Ibu Jari) --}}
+    <nav id="gm-mobile-bottom-nav" aria-label="{{ $isEn ? 'Mobile navigation' : 'Navigasi seluler' }}"
+        class="exec-no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#161F2E]/95 backdrop-blur border-t border-slate-200/80 dark:border-white/10 px-2 py-1.5">
+        <div class="grid grid-cols-4 gap-1 max-w-md mx-auto">
+            <button type="button" onclick="switchWorkspaceTab('executive')"
+                class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer {{ $activeTab === 'executive' ? 'text-navy dark:text-white bg-slate-100 dark:bg-white/10' : 'text-slate-500 dark:text-slate-400' }}">
+                <span class="nav-ico w-5 h-5" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'executive'])</span>
+                <span>Executive</span>
+            </button>
+
+            @if ($canDataHub ?? false)
+                <a href="{{ route('workspace.index', ['tab' => 'data_hub']) }}"
+                    class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition {{ $activeTab === 'data_hub' ? 'text-navy dark:text-white bg-slate-100 dark:bg-white/10' : 'text-slate-500 dark:text-slate-400' }}">
+                    <span class="nav-ico w-5 h-5" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'data_hub'])</span>
+                    <span>PMS</span>
+                </a>
+            @else
+                <button type="button" onclick="switchWorkspaceTab('home')"
+                    class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer {{ $activeTab === 'home' ? 'text-navy dark:text-white bg-slate-100 dark:bg-white/10' : 'text-slate-500 dark:text-slate-400' }}">
+                    <span class="nav-ico w-5 h-5" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => 'home'])</span>
+                    <span>{{ $isEn ? 'Home' : 'Beranda' }}</span>
+                </button>
+            @endif
+
+            @php $firstOpsTab = $gmOpsTabs[0] ?? 'home'; @endphp
+            <button type="button" onclick="switchWorkspaceTab('{{ $firstOpsTab }}')"
+                class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold transition cursor-pointer {{ $gmOpsActive ? 'text-navy dark:text-white bg-slate-100 dark:bg-white/10' : 'text-slate-500 dark:text-slate-400' }}">
+                <span class="nav-ico w-5 h-5" aria-hidden="true">@include('workspace.partials.nav-icon', ['key' => $firstOpsTab])</span>
+                <span>{{ $isEn ? 'Ops' : 'Operasional' }}</span>
+            </button>
+
+            <button type="button" data-gm-menu-trigger="app-switcher"
+                class="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-navy transition cursor-pointer">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/>
+                    <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
+                    <circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/>
+                </svg>
+                <span>Menu</span>
+            </button>
+        </div>
+    </nav>
+@endif
 
 <!-- Modals & Floating AI Assistant -->
 @include('workspace.partials.modals')

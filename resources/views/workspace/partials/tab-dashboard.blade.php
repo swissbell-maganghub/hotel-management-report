@@ -31,21 +31,28 @@
         $btnSecondary = 'px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer';
 
         // Cincin kesehatan: proporsi healthy / warning / degraded dalam satu conic-gradient.
-        $topoTotal = max(1, (int) ($topo['total'] ?? 0));
+        $rawTopoTotal = (int) ($topo['total'] ?? 0);
+        $topoTotal = max(1, $rawTopoTotal);
         $pctHealthy = round(($topo['healthy'] ?? 0) / $topoTotal * 100);
         $pctWarning = round(($topo['warning'] ?? 0) / $topoTotal * 100);
-        $ringStops = "#059669 0 {$pctHealthy}%, #d97706 {$pctHealthy}% ".($pctHealthy + $pctWarning)."%, #e11d48 ".($pctHealthy + $pctWarning).'% 100%';
-        $overall = ($topo['degraded'] ?? 0) > 0 ? 'degraded' : (($topo['warning'] ?? 0) > 0 ? 'warning' : 'healthy');
+        $ringStops = $rawTopoTotal === 0
+            ? '#cbd5e1 0 100%'
+            : "#059669 0 {$pctHealthy}%, #d97706 {$pctHealthy}% ".($pctHealthy + $pctWarning)."%, #e11d48 ".($pctHealthy + $pctWarning).'% 100%';
+        $overall = $rawTopoTotal === 0
+            ? 'empty'
+            : (($topo['degraded'] ?? 0) > 0 ? 'degraded' : (($topo['warning'] ?? 0) > 0 ? 'warning' : 'healthy'));
 
         $statusUi = [
             'healthy' => ['dot' => 'bg-emerald-500', 'pill' => 'bg-emerald-50 text-emerald-700 border-emerald-200', 'label' => $isEn ? 'Healthy' : 'Sehat'],
             'warning' => ['dot' => 'bg-amber-500', 'pill' => 'bg-amber-50 text-amber-800 border-amber-200', 'label' => 'Warning'],
             'degraded' => ['dot' => 'bg-rose-500', 'pill' => 'bg-rose-50 text-crimson-dark border-rose-200', 'label' => 'Degraded'],
+            'empty' => ['dot' => 'bg-slate-400', 'pill' => 'bg-slate-100 text-slate-600 border-slate-200', 'label' => $isEn ? 'No data' : 'Belum ada data'],
         ];
         $overallText = [
             'healthy' => $isEn ? 'All systems operational' : 'Semua sistem berjalan normal',
             'warning' => $isEn ? 'Some components need attention' : 'Beberapa komponen perlu perhatian',
             'degraded' => $isEn ? 'Service disruption detected' : 'Ada gangguan layanan',
+            'empty' => $isEn ? 'No infrastructure components configured yet' : 'Belum ada komponen infrastruktur terkonfigurasi',
         ][$overall];
 
         // Diagram alur jaringan: zona diurutkan dari luar (perimeter) ke dalam (backup); zona lain ditaruh di akhir.
@@ -82,7 +89,7 @@
                     {{ $isEn ? 'Infrastructure & Security' : 'Infrastruktur & Keamanan' }}
                 </h2>
                 <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
-                    <span class="inline-flex items-center gap-1.5 font-semibold {{ $overall === 'healthy' ? 'text-emerald-700' : ($overall === 'warning' ? 'text-amber-700' : 'text-crimson-dark') }}">
+                    <span class="inline-flex items-center gap-1.5 font-semibold {{ $overall === 'healthy' ? 'text-emerald-700' : ($overall === 'warning' ? 'text-amber-700' : ($overall === 'empty' ? 'text-slate-500' : 'text-crimson-dark')) }}">
                         <span class="w-2 h-2 rounded-full {{ $statusUi[$overall]['dot'] }}"></span>{{ $overallText }}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -202,7 +209,7 @@
             </div>
 
             <div class="flex flex-col lg:flex-row lg:items-stretch gap-2">
-                @foreach ($zones as $zone => $nodes)
+                @forelse ($zones as $zone => $nodes)
                     @php
                         [$zTitle, $zSub] = $zoneLabel[$zone] ?? [$zone, ''];
                         $zState = $nodes->contains('status', 'degraded') ? 'degraded' : ($nodes->contains('status', 'warning') ? 'warning' : 'healthy');
@@ -239,7 +246,11 @@
                             </div>
                         @endforeach
                     </div>
-                @endforeach
+                @empty
+                    <p class="w-full py-6 text-center text-xs text-slate-400">
+                        {{ $isEn ? 'No infrastructure zones or components have been registered yet.' : 'Belum ada zona atau komponen infrastruktur yang terdaftar.' }}
+                    </p>
+                @endforelse
             </div>
         </section>
 
@@ -412,8 +423,12 @@
                         <span class="px-2 py-0.5 rounded-full text-2xs font-mono-num font-bold {{ $returnedTotal > 0 ? 'bg-rose-50 text-crimson-dark' : ($staffActionReports->isNotEmpty() ? 'bg-slate-100 text-navy' : 'bg-emerald-50 text-emerald-700') }}">{{ $staffActionReports->count() }}</span>
                     </div>
                     @if ($staffActionReports->isEmpty())
-                        <p class="text-xs font-medium text-emerald-700">
-                            {{ $isEn ? 'All submitted reports are on track — no revisions or unsent drafts.' : 'Semua laporan sudah terkirim — tidak ada revisi atau draft tertunda.' }}
+                        <p class="text-xs font-medium {{ $reports->isEmpty() ? 'text-slate-500' : 'text-emerald-700' }}">
+                            @if ($reports->isEmpty())
+                                {{ $isEn ? 'No department reports submitted yet.' : 'Belum ada laporan departemen yang dibuat.' }}
+                            @else
+                                {{ $isEn ? 'All submitted reports are on track — no revisions or unsent drafts.' : 'Semua laporan sudah terkirim — tidak ada revisi atau draft tertunda.' }}
+                            @endif
                         </p>
                     @endif
                 </div>
@@ -460,8 +475,12 @@
                             </span>
                         @endif
                     </div>
-                    <p id="hod-queue-empty" class="{{ $hodQueue->isEmpty() ? '' : 'hidden' }} text-xs font-medium text-emerald-700">
-                        {{ $isEn ? 'All staff submissions have been verified.' : 'Semua laporan kiriman staf sudah diperiksa.' }}
+                    <p id="hod-queue-empty" class="{{ $hodQueue->isEmpty() ? '' : 'hidden' }} text-xs font-medium {{ $reports->isEmpty() ? 'text-slate-500' : 'text-emerald-700' }}">
+                        @if ($reports->isEmpty())
+                            {{ $isEn ? 'No department reports submitted yet.' : 'Belum ada laporan departemen yang dikirim.' }}
+                        @else
+                            {{ $isEn ? 'All staff submissions have been verified.' : 'Semua laporan kiriman staf sudah diperiksa.' }}
+                        @endif
                     </p>
                     @if ($hodQueue->isNotEmpty())
                         <p class="w-full text-xs text-slate-500">{{ $isEn ? 'Oldest first. Verify completeness & accuracy before forwarding to the General Manager, or return to staff for correction.' : 'Terlama di atas. Periksa kelengkapan & kesesuaian angka sebelum diteruskan ke General Manager, atau kembalikan ke staf untuk revisi.' }}</p>
@@ -616,6 +635,12 @@
                     </div>
                     <div class="relative h-64 w-full">
                         <canvas id="dash-pomec-trend-chart" role="img"></canvas>
+                        <div id="dash-pomec-empty" class="hidden absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-4">
+                            <p class="text-xs text-slate-400">{{ $isEn ? 'No POMEC utility cost data recorded yet.' : 'Belum ada data biaya utilitas POMEC tercatat.' }}</p>
+                            <button type="button" onclick="switchWorkspaceTab('pomec')" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-navy text-xs font-semibold transition cursor-pointer">
+                                {{ $isEn ? 'Open POMEC Control' : 'Buka POMEC Control' }}
+                            </button>
+                        </div>
                     </div>
                 </section>
 

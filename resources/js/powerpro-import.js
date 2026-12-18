@@ -558,15 +558,39 @@
         }
     });
 
+    const CELL_HIGHLIGHT_CLASSES = ['ring-2', 'ring-navy', 'dark:ring-white'];
+
     const modules = moduleRoots.map((root) => ({
         root,
         type: String(root.dataset.reportType || 'DRR').toUpperCase(),
+        viewedDay: root.dataset.viewedDay || '',
+        selectedUploadDay: root.dataset.uploadDay || '',
         previewToken: null,
         previewItems: [],
         previewStates: {},
         selectedIds: new Set(),
         q: (role) => root.querySelector(`[data-pp-role="${role}"]`),
     }));
+
+    const highlightCalendarDays = (mod, days) => {
+        const targets = new Set((Array.isArray(days) ? days : [days]).filter(Boolean));
+        mod.root.querySelectorAll('[data-cell]').forEach((cell) => {
+            const active = targets.has(cell.dataset.cell);
+            CELL_HIGHLIGHT_CLASSES.forEach((cls) => cell.classList.toggle(cls, active));
+            if (active) {
+                cell.setAttribute('aria-current', 'date');
+            } else {
+                cell.removeAttribute('aria-current');
+            }
+        });
+    };
+
+    const syncUploadHighlight = (mod) => {
+        const previewDays = mod.previewItems
+            .filter((item) => item.ok && item.report_date)
+            .map((item) => String(item.report_date).slice(0, 10));
+        highlightCalendarDays(mod, previewDays.length > 0 ? previewDays : mod.selectedUploadDay);
+    };
 
     const switchSubtab = (mod, subtabKey) => {
         mod.root.querySelectorAll('.pp-subtab-panel').forEach((panel) => {
@@ -577,9 +601,18 @@
             btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
 
-        // `view` hanya untuk membuka halaman: kalau ditinggal, refresh melempar kembali ke tab lama.
+        if (subtabKey === 'upload') {
+            syncUploadHighlight(mod);
+        } else {
+            highlightCalendarDays(mod, mod.viewedDay);
+        }
+
+        // `view` dan `date` hanya untuk membuka halaman: kalau ditinggal, refresh melempar kembali ke tab lama.
         const url = new URL(window.location.href);
         url.searchParams.delete('view');
+        if (subtabKey !== 'upload') {
+            url.searchParams.delete('date');
+        }
         window.history.replaceState(window.history.state, '', url);
     };
 
@@ -666,10 +699,24 @@
         if (!tbody) return;
 
         if (historyItems.length === 0) {
+            const hasFilter = Boolean(
+                mod.q('filter-type')?.value
+                || mod.q('filter-status')?.value
+                || mod.q('filter-search')?.value.trim()
+            );
+            const canUpload = Boolean(mod.root.querySelector('[data-pp-tab="upload"]'));
             tbody.innerHTML = `
                 <tr>
                     <td colspan="6" class="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                        ${t('Belum ada riwayat unggah yang cocok dengan filter.', 'No uploads match the selected filters.')}
+                        <div>${hasFilter
+                            ? t('Belum ada riwayat unggah yang cocok dengan filter.', 'No uploads match the selected filters.')
+                            : t('Belum ada riwayat unggah Power Pro.', 'No Power Pro uploads yet.')}</div>
+                        ${!hasFilter && canUpload ? `
+                            <button type="button" data-pp-tab="upload"
+                                class="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-crimson-dark hover:bg-crimson text-white text-xs font-semibold cursor-pointer">
+                                ${t('Unggah Laporan Pertama', 'Upload First Report')}
+                            </button>
+                        ` : ''}
                     </td>
                 </tr>
             `;
@@ -874,6 +921,25 @@
                             ${item.duplicate_hash_warning ? ' ' + t('(Hash file identik dengan unggahan sebelumnya.)', '(Identical file SHA-256 hash detected.)') : ''}
                         </div>
                     ` : ''}
+
+                    ${item.validation && item.validation.checked_count > 0 ? (item.validation.status === 'matched' ? `
+                        <div class="rounded-lg bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-400/25 px-3 py-2 text-2xs text-emerald-800 dark:text-emerald-200 font-medium flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0" aria-hidden="true"></span>
+                            <span>${t(`Validasi Data: ${item.validation.checked_count} pengecekan total sesuai dengan file sumber.`, `Data Validation: ${item.validation.checked_count} total check(s) matched the source file.`)}</span>
+                        </div>
+                    ` : `
+                        <div class="rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-400/30 px-3 py-2.5 text-2xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                            <div class="font-bold flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
+                                <span>${t(`Validasi Data: Terdeteksi ${item.validation.warning_count} selisih antara total sumber dan hasil impor.`, `Data Validation: ${item.validation.warning_count} discrepancy(ies) detected between source total and imported sum.`)}</span>
+                            </div>
+                            <ul class="space-y-0.5 pl-4 list-disc">
+                                ${(item.validation.checks || []).filter((c) => !c.matched).map((c) => `
+                                    <li>${escapeHtml(IS_EN ? c.label_en : c.label_id)}: ${t('Sumber', 'Source')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.source_total) : fmtNum(c.source_total, 2)}</span> vs ${t('Hasil impor', 'Imported')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.imported_total) : fmtNum(c.imported_total, 2)}</span> (${t('selisih', 'diff')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.variance) : fmtNum(c.variance, 2)}</span>)</li>
+                                `).join('')}
+                            </ul>
+                        </div>
+                    `) : ''}
 
                     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                         ${kpis.map((kpi) => `
@@ -1110,6 +1176,7 @@
             mod.previewItems = Array.isArray(data.items) ? data.items : [];
             mod.previewStates = {};
             renderPreviewItems(mod);
+            syncUploadHighlight(mod);
 
             if (!res.ok) {
                 toast(data.message || t('File ditolak saat validasi.', 'Files rejected during validation.'), 'error');
@@ -1294,6 +1361,9 @@
         mod.root.addEventListener('click', (e) => {
             const openUpload = e.target?.closest?.('[data-pp-open-upload]');
             if (openUpload) {
+                if (openUpload.dataset.cell) {
+                    mod.selectedUploadDay = openUpload.dataset.cell;
+                }
                 const radio = mod.root.querySelector(`[data-pp-report-type][value="${openUpload.dataset.ppOpenUpload}"]`);
                 if (radio) {
                     radio.checked = true;
@@ -1358,6 +1428,7 @@
             mod.previewItems = [];
             mod.previewStates = {};
             renderPreviewItems(mod);
+            syncUploadHighlight(mod);
         });
 
         mod.q('commit-publish')?.addEventListener('click', () => commitPreview(mod));
@@ -1433,6 +1504,33 @@
                 toast(t('Gagal terhubung ke server.', 'Network error.'), 'error');
             } finally {
                 row.querySelectorAll('select').forEach((el) => { el.disabled = false; });
+            }
+        });
+    });
+
+    // Period Locking (Tutup Buku): IT Admin & GM
+    document.querySelectorAll('[data-pp-period-lock]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const month = btn.dataset.ppPeriodLock;
+            const isLocked = btn.dataset.ppLocked === '1';
+            const promptMsg = isLocked
+                ? t(`Buka kunci periode ${month}? Unggah/ganti/hapus laporan di bulan ini akan diizinkan kembali.`, `Unlock period ${month}? Uploading, replacing, and deleting reports in this month will be allowed again.`)
+                : t(`Kunci periode ${month} (Tutup Buku)? Laporan di bulan ini tidak dapat ditimpa atau dihapus sampai kunci dibuka.`, `Lock period ${month} (Close Books)? Reports in this month cannot be overwritten or deleted until unlocked.`);
+            if (!window.confirm(promptMsg)) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch(isLocked ? btn.dataset.ppUnlockUrl : btn.dataset.ppLockUrl, {
+                    method: isLocked ? 'DELETE' : 'POST',
+                    headers: { 'X-CSRF-TOKEN': csrf, 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: isLocked ? undefined : JSON.stringify({ period_month: month }),
+                });
+                const data = await res.json().catch(() => ({}));
+                toast(data.message || (res.ok ? t('Status kunci periode diperbarui.', 'Period lock updated.') : t('Gagal memperbarui kunci periode.', 'Could not update period lock.')), res.ok ? 'success' : 'error');
+                if (res.ok) window.location.reload();
+            } catch (_) {
+                toast(t('Gagal terhubung ke server.', 'Network error.'), 'error');
+            } finally {
+                btn.disabled = false;
             }
         });
     });

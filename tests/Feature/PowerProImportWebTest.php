@@ -104,6 +104,36 @@ class PowerProImportWebTest extends TestCase
         $this->actingAs($itAdmin)->get('/pms-report/latest/RS')->assertRedirect('/?tab=data_hub&report=RS&view=upload');
     }
 
+    public function test_upload_target_date_highlights_selected_missing_calendar_cell(): void
+    {
+        $this->travelTo('2026-11-06 10:00:00');
+        $itAdmin = $this->user('it.admin@swissbel.local');
+        ReportUpload::factory()->drr()->approved($itAdmin)->create(['report_date' => '2026-11-03']);
+
+        // Dashboard: tanggal kosong membawa parameter date agar langsung tersorot di halaman unggah.
+        $this->actingAs($itAdmin)->get('/?tab=data_hub')
+            ->assertOk()
+            ->assertSee(route('workspace.index', ['tab' => 'data_hub', 'report' => 'DRR', 'view' => 'upload', 'date' => '2026-11-05']));
+
+        // Halaman laporan dengan view=upload&date=2026-11-05: tanggal 5 tersorot, bukan tanggal 3.
+        $uploadHtml = $this->actingAs($itAdmin)->get('/?tab=data_hub&report=DRR&view=upload&date=2026-11-05')
+            ->assertOk()
+            ->assertSee('data-viewed-day="2026-11-03"', false)
+            ->assertSee('data-upload-day="2026-11-05"', false)
+            ->getContent();
+
+        $this->assertMatchesRegularExpression('/data-cell="2026-11-05"[^>]*aria-current="date"/', $uploadHtml);
+        $this->assertDoesNotMatchRegularExpression('/data-cell="2026-11-03"[^>]*aria-current="date"/', $uploadHtml);
+
+        // Halaman laporan default (tab Data): tanggal 3 (data yang dibuka) tetap tersorot.
+        $dataHtml = $this->actingAs($itAdmin)->get('/?tab=data_hub&report=DRR')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertMatchesRegularExpression('/data-cell="2026-11-03"[^>]*aria-current="date"/', $dataHtml);
+        $this->assertDoesNotMatchRegularExpression('/data-cell="2026-11-05"[^>]*aria-current="date"/', $dataHtml);
+    }
+
     public function test_upload_history_is_paginated_and_filtered_on_the_server(): void
     {
         $itAdmin = $this->user('it.admin@swissbel.local');

@@ -21,6 +21,7 @@ class ReceivingAnalysisTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['hotel.legacy_receiving_tab' => true]);
         $this->seed(DatabaseSeeder::class);
     }
 

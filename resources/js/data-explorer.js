@@ -2,10 +2,38 @@
 // ganti tanggal. Susunannya mengikuti file Excel Power Pro
 // (per laporan, urut seperti di file; Hari ini, Bulan berjalan, Tahun berjalan, Budget, Var) dan angkanya persis
 // dari file, tanpa hitungan aplikasi. Data hanya dari unggahan terbit (endpoint report-data.explore).
-import { BarController, BarElement, CategoryScale, Chart, Legend, LinearScale, Tooltip } from 'chart.js';
+import {
+    ArcElement,
+    BarController,
+    BarElement,
+    CategoryScale,
+    Chart,
+    DoughnutController,
+    Filler,
+    Legend,
+    LinearScale,
+    LineController,
+    LineElement,
+    PointElement,
+    Tooltip,
+} from 'chart.js';
 import chart3d from './chart3d';
 
-Chart.register(BarController, BarElement, CategoryScale, LinearScale, Legend, Tooltip, chart3d);
+Chart.register(
+    BarController,
+    BarElement,
+    LineController,
+    LineElement,
+    PointElement,
+    Filler,
+    DoughnutController,
+    ArcElement,
+    CategoryScale,
+    LinearScale,
+    Legend,
+    Tooltip,
+    chart3d,
+);
 
 const root = document.querySelector('[data-explorer-page]');
 
@@ -55,9 +83,11 @@ if (root) {
 
     const urlParams = new URLSearchParams(window.location.search);
     const wanted = urlParams.get('measure');
+    const wantedChart = urlParams.get('chart') || localStorage.getItem('explorer_chart_type') || 'bar';
     const state = {
         measure: Object.hasOwn(PERIODS, wanted) ? wanted : 'today_val',
         date: urlParams.get('date') || '',
+        chartType: ['bar', 'line', 'area', 'doughnut'].includes(wantedChart) ? wantedChart : 'bar',
     };
 
     const metrics = new Map();
@@ -211,6 +241,54 @@ if (root) {
         let caption = receiving ? t('Diterima pada tanggal ini', 'Received on this date') : t('Hari ini', 'Today');
         if (!row) caption = t('Belum ada data pada tanggal ini', 'No data on this date');
 
+        const shiftDate = (iso, monthsBack, yearsBack = 0) => {
+            const [y, m, d] = iso.split('-').map(Number);
+            const dt = new Date(y - yearsBack, m - 1 - monthsBack, 1);
+            const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+            const day = Math.min(d, lastDay);
+            return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        };
+        const deltaChip = (label, prevVal) => {
+            if (value === null || value === undefined || prevVal === null || prevVal === undefined || Math.abs(prevVal) < 0.0001) return '';
+            const pct = Math.round(((value - prevVal) / Math.abs(prevVal)) * 1000) / 10;
+            const cls = pct > 0 ? 'text-emerald-700 dark:text-emerald-300' : (pct < 0 ? 'text-crimson-dark dark:text-rose-300' : 'text-slate-400');
+            return `<span class="font-mono-num font-semibold ${cls}" title="${escapeHtml(label)}: ${format(prevVal, s.unit)}">${pct > 0 ? '+' : ''}${numberFmt.format(pct)}% ${escapeHtml(label)}</span>`;
+        };
+        const momVal = s.mom_rows?.[shiftDate(state.date, 1)]?.today_val ?? null;
+        const yoyVal = s.yoy_rows?.[shiftDate(state.date, 0, 1)]?.today_val ?? null;
+        const compBadges = [deltaChip(t('vs bln lalu', 'vs prev mo'), momVal), deltaChip(t('vs thn lalu', 'vs last yr'), yoyVal)].filter(Boolean).join(' · ');
+
+        const isHero = series.length === 1;
+        if (isHero) {
+            return `
+                <article class="bg-white dark:bg-[#161F2E] border border-slate-200/80 dark:border-white/10 rounded-2xl p-5 sm:p-6 min-w-0 shadow-[0_6px_18px_-14px_rgba(15,41,66,0.35)]">
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                        <div class="lg:col-span-5 min-w-0">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <p class="text-2xs font-bold uppercase tracking-wider text-slate-400">${escapeHtml(sectionName(metrics.get(s.id).section))}</p>
+                                    <h3 class="mt-0.5 text-lg font-heading font-extrabold text-navy dark:text-white truncate" title="${escapeHtml(nameOf(s.id))}">${escapeHtml(nameOf(s.id))}</h3>
+                                </div>
+                                ${canPick ? `<button type="button" data-remove="${escapeHtml(s.id)}" aria-label="${t('Hapus', 'Remove')} ${escapeHtml(nameOf(s.id))}" class="shrink-0 w-7 h-7 rounded-md text-slate-300 hover:text-navy hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer print:hidden">&times;</button>` : ''}
+                            </div>
+                            <p class="mt-2.5 text-3xl sm:text-4xl leading-tight font-mono-num font-extrabold text-navy dark:text-white truncate" title="${format(value, s.unit)}">${format(value, s.unit)}</p>
+                            <div class="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                                <span class="text-slate-500 dark:text-slate-400">${caption} · ${dateLabel(state.date, true)}</span>
+                                ${compBadges ? `<span class="text-slate-300 dark:text-slate-600">•</span><span>${compBadges}</span>` : ''}
+                            </div>
+                        </div>
+                        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4 lg:border-l lg:border-slate-100 lg:dark:border-white/10 lg:pl-6">
+                            ${row && receiving
+                                ? `<p class="sm:col-span-2 text-xs text-slate-500 dark:text-slate-400">${t('Dijumlah dari baris item di file Receiving.', 'Added up from the item lines in the Receiving file.')}</p>`
+                                : (row
+                                    ? `<div class="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-slate-200/60 dark:border-white/10 p-3.5">${periodBlock(s, i, 'mtd_val')}</div>
+                                       <div class="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-slate-200/60 dark:border-white/10 p-3.5">${periodBlock(s, i, 'ytd_val')}</div>`
+                                    : `<p class="sm:col-span-2 text-xs text-slate-400">${t('Belum ada ringkasan MTD/YTD pada tanggal ini.', 'No MTD/YTD summary on this date.')}</p>`)}
+                        </div>
+                    </div>
+                </article>`;
+        }
+
         let details = '';
         if (row && receiving) {
             details = `<p class="text-xs text-slate-500 dark:text-slate-400">${t('Dijumlah dari baris item di file Receiving.', 'Added up from the item lines in the Receiving file.')}</p>`;
@@ -229,6 +307,7 @@ if (root) {
                 </div>
                 <p class="mt-3 text-[1.6rem] leading-tight font-mono-num font-extrabold text-navy dark:text-white truncate" title="${format(value, s.unit)}">${format(value, s.unit)}</p>
                 <p class="text-xs text-slate-400">${caption}</p>
+                ${compBadges ? `<p class="mt-1 text-2xs">${compBadges}</p>` : ''}
                 ${details ? `<div class="mt-3 pt-3 border-t border-slate-100 dark:border-white/10 space-y-3">${details}</div>` : ''}
             </article>`;
     };
@@ -240,15 +319,16 @@ if (root) {
     /** Satu bagian per laporan, kartunya urut seperti di file. */
     const renderReports = () => {
         const groups = groupBy(series.map((s, i) => ({ s, i })), ({ s }) => s.report_type);
+        const fullWidthSingle = series.length === 1;
         el('reports').innerHTML = [...groups].map(([type, items]) => `
-            <section class="space-y-3 min-w-0 ${SECTION_SPAN[Math.min(items.length, 3)]}">
+            <section class="space-y-3 min-w-0 ${fullWidthSingle ? 'col-span-full' : SECTION_SPAN[Math.min(items.length, 3)]}">
                 <div class="flex items-center justify-between gap-2">
                     <h2 class="flex items-center gap-2 min-w-0 text-sm font-heading font-extrabold text-navy dark:text-white">
                         ${icon(type, '!w-8 !h-8')}<span class="truncate">${escapeHtml(items[0].s.report_label)}</span>
                     </h2>
-                    ${items.some(({ s }) => s.rows[state.date]) ? `<a href="${escapeHtml(`${root.dataset.reportUrl}/${type}?date=${state.date}`)}" class="shrink-0 text-xs font-bold text-crimson-dark dark:text-rose-300 hover:underline print:hidden">${t('Lihat laporan', 'Open report')} &rarr;</a>` : ''}
+                    ${items.some(({ s }) => s.rows[state.date]) ? `<a href="${escapeHtml(`${root.dataset.reportUrl}/${type}?date=${state.date}`)}" class="shrink-0 text-xs font-bold text-crimson-dark dark:text-rose-300 hover:underline print:hidden">${t('Lihat laporan lengkap', 'Open full report')} &rarr;</a>` : ''}
                 </div>
-                <div class="grid gap-3 ${CARD_COLUMNS[Math.min(items.length, 3)]}">${items.map(({ s, i }) => cardHtml(s, i)).join('')}</div>
+                <div class="grid gap-3 ${fullWidthSingle ? 'grid-cols-1' : CARD_COLUMNS[Math.min(items.length, 3)]}">${items.map(({ s, i }) => cardHtml(s, i)).join('')}</div>
             </section>`).join('');
     };
 
@@ -269,51 +349,275 @@ if (root) {
     const renderCharts = () => {
         destroyCharts();
         const list = charted();
-        el('panels').className = `grid gap-3 ${CARD_COLUMNS[Math.min(list.length, 3)]}`;
-        el('panels').innerHTML = list.map(({ s }) => `
-            <article class="bg-white dark:bg-[#161F2E] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 min-w-0">
-                <h3 class="text-sm font-bold text-navy dark:text-white truncate">${escapeHtml(nameOf(s.id))}</h3>
-                <div class="relative mt-2 h-52"><canvas role="img" aria-label="${escapeHtml(nameOf(s.id))}"></canvas></div>
-            </article>`).join('');
+        const isDark = document.documentElement.classList.contains('dark');
+        const gridColor = isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.07)';
+        const tickColor = isDark ? '#94A3B8' : '#64748B';
+        const chartHeight = list.length === 1 ? 'h-80' : 'h-64';
+
+        el('panels').className = `grid gap-4 ${CARD_COLUMNS[Math.min(list.length, 3)]}`;
+        el('panels').innerHTML = list.map(({ s, i, days }) => {
+            const nums = days.map((d) => ({ d, v: valueAt(i, d, state.measure) })).filter((p) => p.v !== null);
+            const avg = nums.length ? nums.reduce((acc, p) => acc + p.v, 0) / nums.length : null;
+            const peak = nums.length ? nums.reduce((best, p) => (p.v > best.v ? p : best), nums[0]) : null;
+            const low = nums.length ? nums.reduce((best, p) => (p.v < best.v ? p : best), nums[0]) : null;
+            const curVal = valueAt(i, state.date, state.measure);
+            const color = REPORT_COLORS[s.report_type] || '#1E6B7B';
+
+            return `
+            <article class="bg-white dark:bg-[#161F2E] border border-slate-200/80 dark:border-white/10 rounded-2xl p-4 sm:p-5 min-w-0 shadow-[0_6px_18px_-14px_rgba(15,41,66,0.35)]">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${color}" aria-hidden="true"></span>
+                            <h3 class="text-sm font-heading font-extrabold text-navy dark:text-white truncate">${escapeHtml(nameOf(s.id))}</h3>
+                        </div>
+                        <p class="mt-0.5 text-2xs text-slate-400">${escapeHtml(s.report_label)} · ${escapeHtml(PERIODS[state.measure])} · ${days.length} ${t('hari tercatat', 'recorded days')}</p>
+                    </div>
+                    ${nums.length ? `
+                        <dl class="flex flex-wrap items-center gap-2 text-2xs">
+                            ${curVal !== null ? `
+                                <div class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200/70 dark:border-rose-400/20">
+                                    <dt class="text-slate-500 dark:text-slate-400">${dateLabel(state.date)}</dt>
+                                    <dd class="font-mono-num font-bold text-crimson-dark dark:text-rose-300">${format(curVal, s.unit)}</dd>
+                                </div>
+                            ` : ''}
+                            <div class="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10">
+                                <dt class="text-slate-400">${t('Rata-rata', 'Average')}</dt>
+                                <dd class="font-mono-num font-bold text-navy dark:text-slate-100">${format(avg, s.unit)}</dd>
+                            </div>
+                            ${peak ? `
+                                <div class="px-2.5 py-1 rounded-lg bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-400/20">
+                                    <dt class="text-emerald-700/80 dark:text-emerald-300/80">${t('Tertinggi', 'Peak')} (${dateLabel(peak.d)})</dt>
+                                    <dd class="font-mono-num font-bold text-emerald-700 dark:text-emerald-300">${format(peak.v, s.unit)}</dd>
+                                </div>
+                            ` : ''}
+                            ${low && nums.length > 1 ? `
+                                <div class="px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/10">
+                                    <dt class="text-slate-400">${t('Terendah', 'Low')} (${dateLabel(low.d)})</dt>
+                                    <dd class="font-mono-num font-bold text-slate-600 dark:text-slate-300">${format(low.v, s.unit)}</dd>
+                                </div>
+                            ` : ''}
+                        </dl>
+                    ` : ''}
+                </div>
+                <div class="relative mt-4 ${chartHeight}"><canvas role="img" aria-label="${escapeHtml(nameOf(s.id))}"></canvas></div>
+            </article>`;
+        }).join('');
 
         el('panels').querySelectorAll('canvas').forEach((canvas, n) => {
             const { s, i, days } = list[n];
-            const color = REPORT_COLORS[s.report_type];
-            const datasets = [{ label: t('Realisasi', 'Actual'), data: days.map((d) => valueAt(i, d, state.measure)), backgroundColor: color, maxBarThickness: 30 }];
+            const color = REPORT_COLORS[s.report_type] || '#1E6B7B';
+            const values = days.map((d) => valueAt(i, d, state.measure));
             const budget = days.map((d) => budgetAt(s, i, d));
-            if (budget.some((v) => v > 0)) datasets.push({ label: 'Budget', data: budget, backgroundColor: `${color}59`, maxBarThickness: 30 });
+            const isLine = state.chartType === 'line' || state.chartType === 'area';
+            const isDonut = state.chartType === 'doughnut';
+
+            if (isDonut) {
+                const DONUT_PALETTE = ['#8E1B2A', '#1E6B7B', '#D97706', '#059669', '#6366F1', '#0891B2', '#64748B'];
+                const pairs = days.map((d, idx) => ({ label: dateLabel(d), value: Math.max(0, Number(values[idx] || 0)) })).filter((p) => p.value > 0);
+                charts.push(new Chart(canvas, {
+                    type: 'doughnut',
+                    data: {
+                        labels: pairs.map((p) => p.label),
+                        datasets: [{
+                            data: pairs.map((p) => p.value),
+                            backgroundColor: pairs.map((_, idx) => DONUT_PALETTE[idx % DONUT_PALETTE.length]),
+                            borderColor: isDark ? '#161F2E' : '#FFFFFF',
+                            borderWidth: 2,
+                            hoverOffset: 6,
+                        }],
+                    },
+                    options: {
+                        animation: false,
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '60%',
+                        plugins: {
+                            legend: { position: 'right', labels: { boxWidth: 10, padding: 10, color: tickColor, font: { size: 11 } } },
+                            tooltip: {
+                                backgroundColor: '#0F172A',
+                                padding: 10,
+                                cornerRadius: 10,
+                                callbacks: { label: (item) => ` ${item.label}: ${format(item.raw, s.unit)}` },
+                            },
+                        },
+                    },
+                }));
+                return;
+            }
+
+            const makeAreaGradient = (ctx, chartArea) => {
+                if (!chartArea) return `${color}22`;
+                const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                g.addColorStop(0, state.chartType === 'area' ? `${color}45` : `${color}1C`);
+                g.addColorStop(1, `${color}00`);
+                return g;
+            };
+
+            const activeIdx = days.indexOf(state.date);
+            const datasets = [{
+                label: t('Realisasi', 'Actual'),
+                data: values,
+                backgroundColor: isLine ? (c) => makeAreaGradient(c.chart.ctx, c.chart.chartArea) : color,
+                borderColor: color,
+                borderWidth: isLine ? 2.75 : 0,
+                fill: isLine,
+                tension: isLine ? 0.35 : 0,
+                cubicInterpolationMode: 'monotone',
+                pointRadius: isLine ? days.map((_, idx) => (idx === activeIdx ? 6 : (days.length <= 14 ? 3.5 : 2))) : 0,
+                pointHoverRadius: 6,
+                pointBackgroundColor: isLine ? days.map((_, idx) => (idx === activeIdx ? color : (isDark ? '#161F2E' : '#FFFFFF'))) : color,
+                pointBorderColor: color,
+                pointBorderWidth: isLine ? 2.2 : 0,
+                pointHoverBackgroundColor: color,
+                pointHoverBorderColor: '#FFFFFF',
+                pointHoverBorderWidth: 2,
+                maxBarThickness: 32,
+            }];
+            if (budget.some((v) => v > 0)) {
+                datasets.push({
+                    label: 'Budget',
+                    data: budget,
+                    backgroundColor: isLine ? 'transparent' : `${color}59`,
+                    borderColor: isDark ? '#94A3B8' : '#64748B',
+                    borderWidth: isLine ? 1.8 : 0,
+                    borderDash: isLine ? [6, 4] : undefined,
+                    fill: false,
+                    tension: isLine ? 0.25 : 0,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    maxBarThickness: 32,
+                });
+            }
 
             charts.push(new Chart(canvas, {
-                type: 'bar',
+                type: isLine ? 'line' : 'bar',
                 data: { labels: days.map((d) => dateLabel(d)), datasets },
                 options: {
                     animation: false,
                     responsive: true,
                     maintainAspectRatio: false,
                     interaction: { mode: 'index', intersect: false },
-                    layout: { padding: { top: 10, right: 14 } },
+                    layout: { padding: { top: 12, right: 16, left: 4, bottom: 2 } },
+                    onHover: (e, els) => { e.native.target.style.cursor = els.length ? 'pointer' : 'default'; },
+                    onClick: (_, els) => {
+                        const hit = els[0];
+                        if (!hit) return;
+                        const picked = days[hit.index];
+                        if (picked && picked !== state.date) {
+                            state.date = picked;
+                            load();
+                        }
+                    },
                     scales: {
-                        x: { grid: { display: false }, border: { display: false }, ticks: { font: { size: 11 }, maxTicksLimit: 8, maxRotation: 0 } },
-                        y: { beginAtZero: true, border: { display: false }, ticks: { font: { size: 11 }, maxTicksLimit: 4, callback: (v) => (s.unit === 'money' ? compactFmt.format(v) : amount(v, s.unit)) } },
+                        x: {
+                            grid: { display: false },
+                            border: { display: false },
+                            ticks: {
+                                color: tickColor,
+                                font: { size: 11, weight: '500' },
+                                maxTicksLimit: 10,
+                                maxRotation: 0,
+                                padding: 6,
+                            },
+                        },
+                        y: {
+                            beginAtZero: true,
+                            grace: '12%',
+                            border: { display: false },
+                            grid: { color: gridColor, drawTicks: false },
+                            ticks: {
+                                color: tickColor,
+                                font: { size: 11 },
+                                maxTicksLimit: 5,
+                                padding: 8,
+                                callback: (v) => (s.unit === 'money' ? `Rp ${compactFmt.format(v)}` : amount(v, s.unit)),
+                            },
+                        },
                     },
                     plugins: {
-                        legend: { display: datasets.length > 1, position: 'bottom', labels: { usePointStyle: true, boxHeight: 8 } },
-                        tooltip: { callbacks: { label: (item) => ` ${item.dataset.label}: ${format(item.raw, s.unit)}` } },
+                        legend: {
+                            display: datasets.length > 1,
+                            position: 'bottom',
+                            labels: { usePointStyle: true, boxHeight: 8, padding: 14, color: tickColor, font: { size: 11, weight: '600' } },
+                        },
+                        tooltip: {
+                            backgroundColor: '#0F172A',
+                            titleColor: '#F8FAFC',
+                            bodyColor: '#E2E8F0',
+                            borderColor: 'rgba(255,255,255,0.1)',
+                            borderWidth: 1,
+                            padding: 10,
+                            cornerRadius: 10,
+                            displayColors: true,
+                            callbacks: {
+                                title: (items) => (items.length ? dateLabel(days[items[0].dataIndex], true) : ''),
+                                label: (item) => ` ${item.dataset.label}: ${format(item.raw, s.unit)}`,
+                            },
+                        },
                     },
                 },
             }));
         });
+        root.querySelectorAll('[data-chart-type]').forEach((btn) => {
+            btn.setAttribute('aria-pressed', String(btn.dataset.chartType === state.chartType));
+        });
     };
 
     const renderTable = () => {
-        const columns = charted().flatMap(({ s, i }) => [
+        const list = charted();
+        const th = 'bg-slate-50 dark:bg-[#1B2638] py-2.5 px-4 text-xs font-bold whitespace-nowrap';
+        const sticky = 'sticky left-0 text-left';
+
+        // Jika hanya 1 metrik (bukan Receiving): tampilkan rincian lengkap per hari (Harian, Δ vs Kemarin, MTD, Budget MTD, Var %).
+        if (list.length === 1 && list[0].s.report_type !== 'RECEIVING') {
+            const { s, i } = list[0];
+            const rows = monthDates().filter((d) => valueAt(i, d, 'today_val') !== null || valueAt(i, d, 'mtd_val') !== null);
+            el('table').classList.toggle('hidden', rows.length === 0);
+            const hasMtdBudget = rows.some((d) => (valueAt(i, d, 'mtd_budget') ?? 0) > 0);
+
+            el('table').innerHTML = `
+                <table class="w-full border-collapse text-sm">
+                    <thead class="sticky top-0 z-10"><tr>
+                        <th class="${th} ${sticky} z-10 text-slate-600 dark:text-slate-300">${t('Tanggal', 'Date')}</th>
+                        <th class="${th} text-right text-slate-600 dark:text-slate-300">${t('Harian (Actual)', 'Daily (Actual)')}</th>
+                        <th class="${th} text-right text-slate-500 dark:text-slate-400">${t('vs Kemarin', 'vs Prev Day')}</th>
+                        <th class="${th} text-right text-slate-600 dark:text-slate-300">${t('Bulan Berjalan (MTD)', 'Month to Date')}</th>
+                        ${hasMtdBudget ? `<th class="${th} text-right text-slate-400">Budget MTD</th><th class="${th} text-right text-slate-500 dark:text-slate-400">Var</th>` : ''}
+                    </tr></thead>
+                    <tbody>${rows.map((d, idx) => {
+                        const active = d === state.date;
+                        const rowBg = active ? 'bg-rose-50 dark:bg-[#2A1F2A]' : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.03]';
+                        const today = valueAt(i, d, 'today_val');
+                        const prevToday = idx > 0 ? valueAt(i, rows[idx - 1], 'today_val') : null;
+                        let diffHtml = '<span class="text-slate-300 dark:text-slate-600">–</span>';
+                        if (today !== null && prevToday !== null && Math.abs(prevToday) > 0.0001) {
+                            const pct = Math.round(((today - prevToday) / Math.abs(prevToday)) * 1000) / 10;
+                            const cls = pct > 0 ? 'text-emerald-700 dark:text-emerald-300' : (pct < 0 ? 'text-crimson-dark dark:text-rose-300' : 'text-slate-400');
+                            diffHtml = `<span class="${cls} font-semibold">${pct > 0 ? '+' : ''}${numberFmt.format(pct)}%</span>`;
+                        }
+                        const mtd = valueAt(i, d, 'mtd_val');
+                        const bud = valueAt(i, d, 'mtd_budget');
+                        const varVal = valueAt(i, d, 'mtd_var_pct');
+                        const varCls = varVal === null ? 'text-slate-300 dark:text-slate-600' : (varVal < 0 ? 'text-crimson-dark dark:text-rose-300 font-bold' : (s.report_type === 'DRR' && varVal > 0 ? 'text-emerald-700 dark:text-emerald-300 font-bold' : 'text-slate-500'));
+                        return `
+                        <tr data-table-date="${d}" class="border-t border-slate-100 dark:border-white/5 cursor-pointer transition-colors ${rowBg}">
+                            <td class="py-3 px-4 font-mono-num whitespace-nowrap ${sticky} ${active ? 'bg-rose-50 dark:bg-[#2A1F2A] font-bold text-crimson-dark dark:text-rose-300' : 'bg-white dark:bg-[#161F2E] text-navy dark:text-slate-200'}">${dateLabel(d, true)}</td>
+                            <td class="py-3 px-4 font-mono-num whitespace-nowrap text-right font-bold text-navy dark:text-white">${format(today, s.unit)}</td>
+                            <td class="py-3 px-4 font-mono-num whitespace-nowrap text-right text-xs">${diffHtml}</td>
+                            <td class="py-3 px-4 font-mono-num whitespace-nowrap text-right font-semibold text-slate-700 dark:text-slate-200">${format(mtd, s.unit)}</td>
+                            ${hasMtdBudget ? `<td class="py-3 px-4 font-mono-num whitespace-nowrap text-right text-slate-400">${format(bud, s.unit)}</td><td class="py-3 px-4 font-mono-num whitespace-nowrap text-right text-xs ${varCls}">${variance(varVal, s.report_type)}</td>` : ''}
+                        </tr>`;
+                    }).join('')}</tbody>
+                </table>`;
+            return;
+        }
+
+        const columns = list.flatMap(({ s, i }) => [
             { label: nameOf(s.id), unit: s.unit, value: (d) => valueAt(i, d, state.measure) },
             ...(monthDates().some((d) => budgetAt(s, i, d) > 0) ? [{ label: 'Budget', unit: s.unit, value: (d) => budgetAt(s, i, d), faded: true }] : []),
         ]);
         const rows = monthDates().filter((d) => columns.some((c) => c.value(d) !== null));
-        const th = 'bg-slate-50 dark:bg-[#1B2638] py-2.5 px-3 text-xs font-bold whitespace-nowrap';
-        // Kolom tanggal menempel saat tabel digeser ke samping.
-        const sticky = 'sticky left-0 text-left';
         el('table').classList.toggle('hidden', rows.length === 0);
         el('table').innerHTML = `
             <table class="w-full border-collapse text-sm">
@@ -322,9 +626,9 @@ if (root) {
                     ${columns.map((c) => `<th class="${th} text-right ${c.faded ? 'text-slate-400' : 'text-slate-600 dark:text-slate-300'}">${escapeHtml(c.label)}</th>`).join('')}
                 </tr></thead>
                 <tbody>${rows.map((d) => `
-                    <tr class="border-t border-slate-100 dark:border-white/5">
-                        <td class="py-3 px-3 font-mono-num whitespace-nowrap ${sticky} ${d === state.date ? 'bg-rose-50 dark:bg-[#2A1F2A] font-bold text-crimson-dark dark:text-rose-300' : 'bg-white dark:bg-[#161F2E]'}">${dateLabel(d, true)}</td>
-                        ${columns.map((c) => `<td class="py-3 px-3 font-mono-num whitespace-nowrap text-right ${c.faded ? 'text-slate-400' : 'font-semibold text-navy dark:text-slate-100'} ${d === state.date ? 'bg-rose-50 dark:bg-[#2A1F2A]' : ''}">${format(c.value(d), c.unit)}</td>`).join('')}
+                    <tr data-table-date="${d}" class="border-t border-slate-100 dark:border-white/5 cursor-pointer hover:bg-slate-50/80 dark:hover:bg-white/[0.03]">
+                        <td class="py-3 px-4 font-mono-num whitespace-nowrap ${sticky} ${d === state.date ? 'bg-rose-50 dark:bg-[#2A1F2A] font-bold text-crimson-dark dark:text-rose-300' : 'bg-white dark:bg-[#161F2E]'}">${dateLabel(d, true)}</td>
+                        ${columns.map((c) => `<td class="py-3 px-4 font-mono-num whitespace-nowrap text-right ${c.faded ? 'text-slate-400' : 'font-semibold text-navy dark:text-slate-100'} ${d === state.date ? 'bg-rose-50 dark:bg-[#2A1F2A]' : ''}">${format(c.value(d), c.unit)}</td>`).join('')}
                     </tr>`).join('')}
                 </tbody>
             </table>`;
@@ -535,6 +839,20 @@ if (root) {
             state.measure = button.dataset.measure;
             load();
         }));
+        root.querySelectorAll('[data-chart-type]').forEach((button) => button.addEventListener('click', () => {
+            state.chartType = button.dataset.chartType || 'bar';
+            localStorage.setItem('explorer_chart_type', state.chartType);
+            renderCharts();
+        }));
+        el('table').addEventListener('click', (e) => {
+            const tr = e.target.closest('tr[data-table-date]');
+            if (!tr) return;
+            const picked = tr.dataset.tableDate;
+            if (picked && picked !== state.date) {
+                state.date = picked;
+                load();
+            }
+        });
         el('export').addEventListener('click', exportCsv);
     };
 
@@ -552,6 +870,12 @@ if (root) {
         }));
 
         if (metrics.size === 0) {
+            renderDates();
+            const openBtn = el('open-picker');
+            if (openBtn) openBtn.disabled = true;
+            const dateSelect = el('date');
+            if (dateSelect) dateSelect.disabled = true;
+            root.querySelectorAll('[data-step]').forEach((btn) => { btn.disabled = true; });
             showEmpty(t('Belum ada data terbit. Unggah lewat PMS Report.', 'No published data yet. Upload it in PMS Report.'));
             return;
         }

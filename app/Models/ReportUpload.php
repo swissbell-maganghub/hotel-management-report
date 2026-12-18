@@ -95,6 +95,34 @@ class ReportUpload extends Model
             ->orderBy('id');
     }
 
+    public function forecastRows(): HasMany
+    {
+        return $this->hasMany(PowerProForecastRow::class, 'report_upload_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function marketSegments(): HasMany
+    {
+        return $this->hasMany(PowerProMarketSegment::class, 'report_upload_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function fnbSalesRows(): HasMany
+    {
+        return $this->hasMany(PowerProFnbSalesRow::class, 'report_upload_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    public function pnlRows(): HasMany
+    {
+        return $this->hasMany(PowerProPnlRow::class, 'report_upload_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
     /**
      * Upload lain untuk jenis laporan dan tanggal (harian) atau periode (bulanan) yang sama.
      */

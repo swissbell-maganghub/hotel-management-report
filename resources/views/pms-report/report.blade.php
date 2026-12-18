@@ -2,6 +2,8 @@
 @php
     $isEn = $locale === 'en';
     $type = $upload->report_type;
+    $layout = $type->layout();
+    $isReceiving = $layout === 'receiving';
     $periodic = $type->isPeriodic();
     $label = $type->label($locale);
 
@@ -44,31 +46,43 @@
     $query = array_filter($filters);
     // Receiving yang disaring (mis. satu hari): judul dan angka sampul mengikuti saringan, bukan total sebulan.
     // Angka pertama = angka utama laporan (ditampilkan paling besar).
-    $stats = $type->highlights($periodic && $query ? [
+    $stats = $type->highlights($isReceiving && $query ? [
         'total_amount' => $filteredTotals['amount'],
         'document_count' => $filteredTotals['documents'],
         'item_count' => $filteredTotals['lines'],
         'supplier_count' => $filteredTotals['supplier_count'],
     ] : ($upload->parsed_summary ?? []), $locale);
-    $day = $periodic ? $filters['date'] : '';
+    $day = $isReceiving ? $filters['date'] : '';
     $dayAt = $day !== '' ? $dates->search($day) : false;
     $previousDay = $dayAt !== false ? $dates->get($dayAt - 1) : null;
     $nextDay = $dayAt !== false ? $dates->get($dayAt + 1) : null;
     $shortDay = fn (string $date) => \Illuminate\Support\Carbon::parse($date)->locale($locale)->translatedFormat('d M');
-    // GM datang dari Executive Dashboard dan belum tentu punya akses PMS Report: kembali ke asalnya.
-    $fromHub = auth()->user()->canAccessDataHub();
+    // GM datang dari Executive Dashboard (atau lewat ?from=executive): kembali langsung dalam 1 klik.
+    $fromExecutive = request()->query('from') === 'executive';
+    $fromHub = ! $fromExecutive && auth()->user()->canAccessDataHub();
     $listUrl = $fromHub
         ? route('workspace.index', ['tab' => 'data_hub'])
-        : route('workspace.index', ['tab' => 'executive']);
+        : route('workspace.index', array_filter([
+            'tab' => 'executive',
+            'exec_date' => request()->query('exec_date'),
+        ]));
     $listLabel = $fromHub ? 'PMS Report' : 'Executive Dashboard';
     $backLabel = ($isEn ? 'Back to ' : 'Kembali ke ').$listLabel;
     $canSubmit = auth()->user()->can('submit', $upload);
     $canReview = auth()->user()->can('review', $upload);
     $canDelete = auth()->user()->can('delete', $upload);
 
-    $sections = $periodic ? collect() : $metrics->reject(fn ($m) => $m->row_type->value === 'grand_total')->pluck('section')->unique()->values();
+    $sections = match ($layout) {
+        'metrics' => $metrics->reject(fn ($m) => $m->row_type->value === 'grand_total')->pluck('section')->unique()->values(),
+        'pnl_combine' => $pnlRows->reject(fn ($r) => $r->row_type === 'grand_total')->pluck('section')->unique()->values(),
+        default => collect(),
+    };
     // Hanya bagian yang punya baris rincian yang bisa dilipat.
-    $detailSections = $periodic ? collect() : $metrics->filter(fn ($m) => $m->row_type->value === 'detail')->pluck('section')->unique()->flip();
+    $detailSections = match ($layout) {
+        'metrics' => $metrics->filter(fn ($m) => $m->row_type->value === 'detail')->pluck('section')->unique()->flip(),
+        'pnl_combine' => $pnlRows->filter(fn ($r) => $r->row_type === 'detail')->pluck('section')->unique()->flip(),
+        default => collect(),
+    };
     // Di layout utama halaman punya header sendiri, jadi kepala tabel tidak dibuat menempel.
     $stickyHead = $embedded ? '' : 'lg:sticky lg:top-14 lg:z-10';
     $wrap = $embedded ? 'div' : 'main';
@@ -94,8 +108,20 @@
             </nav>
             @endunless
             <div class="ml-auto flex flex-wrap items-center gap-2">
+                @if (auth()->user()->isItAdmin())
+                    <a href="{{ route('workspace.index', ['tab' => 'data_hub', 'report' => $type->value, 'view' => 'upload', 'replace' => 1] + array_filter(['date' => $upload->report_date?->toDateString()])) }}"
+                        class="{{ $btn }} !border-amber-300 dark:!border-amber-400/30 !text-amber-800 dark:!text-amber-300 hover:!bg-amber-50 dark:hover:!bg-amber-500/10">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        {{ $isEn ? 'Replace File' : 'Ganti File' }}
+                    </a>
+                @endif
                 @if ($canDelete)
-                    <button type="button" data-pms-action="delete" data-confirm="{{ $isEn ? 'Delete this upload permanently, including its data?' : 'Hapus unggahan ini beserta datanya secara permanen?' }}"
+                    @php $isPublishedDoc = $upload->status->value === 'approved'; @endphp
+                    <button type="button" data-pms-action="delete"
+                        data-require-reason="{{ $isPublishedDoc ? '1' : '0' }}"
+                        data-reason-prompt="{{ $isEn ? 'Published document (IT Admin only). Enter deletion reason for Audit Trail (min. 5 characters):' : 'Dokumen sudah terbit (khusus IT Admin). Masukkan alasan penghapusan untuk Audit Trail (min. 5 karakter):' }}"
+                        data-reason-short="{{ $isEn ? 'Please enter a clear deletion reason (at least 5 characters).' : 'Alasan penghapusan wajib diisi minimal 5 karakter.' }}"
+                        data-confirm="{{ $isEn ? 'Delete this upload permanently, including its data?' : 'Hapus unggahan ini beserta datanya secara permanen?' }}"
                         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-crimson-dark dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                         {{ $isEn ? 'Delete' : 'Hapus' }}
@@ -107,6 +133,10 @@
                 <a href="{{ route('pms-report.show', ['upload' => $upload] + $query + ['print' => 1]) }}" target="_blank" class="{{ $btn }}">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>
                     {{ $isEn ? 'Print' : 'Cetak' }}
+                </a>
+                <a href="{{ route('pms-report.pdf', ['upload' => $upload] + $query) }}" class="{{ $btn }}">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                    {{ $isEn ? 'Download PDF' : 'Unduh PDF' }}
                 </a>
                 <a href="{{ route('pms-report.excel', ['upload' => $upload] + $query) }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg exec-brand-btn text-xs font-bold hover:brightness-105">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
@@ -141,8 +171,41 @@
                         <div class="flex flex-wrap items-center gap-2">
                             <h1 class="text-xl font-heading font-extrabold text-navy dark:text-white leading-tight">{{ $label }}</h1>
                             <span class="px-2 py-0.5 rounded-full border text-2xs font-semibold {{ $statusCls }}">{{ $upload->status->label($locale) }}</span>
+                            @if (! empty($validation) && ($validation['checked_count'] ?? 0) > 0)
+                                @php $valOk = ($validation['status'] ?? '') === 'matched'; @endphp
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-2xs font-semibold {{ $valOk ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/25' : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-400/25' }}"
+                                    title="{{ $valOk ? ($isEn ? 'Imported totals match the source file.' : 'Total hasil impor sesuai dengan file sumber.') : ($isEn ? 'Discrepancy detected between source total and imported rows.' : 'Terdeteksi selisih antara total sumber dan baris hasil impor.') }}">
+                                    <span class="w-1.5 h-1.5 rounded-full {{ $valOk ? 'bg-emerald-500' : 'bg-amber-500' }}" aria-hidden="true"></span>
+                                    {{ $valOk ? ($isEn ? 'Validated' : 'Total Valid') : ($isEn ? 'Variance Warning' : 'Ada Selisih') }}
+                                </span>
+                            @endif
                         </div>
                         <p class="mt-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{{ $slot }}</p>
+                        @if (! empty($periodNav['items']) && count($periodNav['items']) > 1 && $day === '')
+                            @php $navGroups = collect($periodNav['items'])->groupBy('group'); @endphp
+                            <nav class="my-2 inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] p-1 print:hidden" aria-label="{{ $isEn ? 'Switch period' : 'Pindah periode laporan' }}">
+                                @if ($periodNav['prev'])
+                                    <a href="{{ $periodNav['prev']['url'] }}" class="px-2.5 h-7 rounded-lg inline-flex items-center gap-1 text-2xs font-semibold text-navy dark:text-slate-200 hover:bg-white dark:hover:bg-white/10 transition" rel="prev">&lsaquo; {{ $periodNav['prev']['short'] }}</a>
+                                @else
+                                    <span class="px-2 h-7 rounded-lg inline-flex items-center text-2xs text-slate-300 dark:text-slate-600" aria-disabled="true">&lsaquo;</span>
+                                @endif
+                                <select onchange="if (this.value) window.location.assign(this.value)" aria-label="{{ $isEn ? 'Choose period' : 'Pilih periode' }}"
+                                    class="h-7 px-2 text-2xs font-mono-num font-bold text-navy dark:text-white bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-white/10 rounded-lg focus:outline-none cursor-pointer">
+                                    @foreach ($navGroups as $grpLabel => $grpItems)
+                                        <optgroup label="{{ $grpLabel }}">
+                                            @foreach ($grpItems as $navItem)
+                                                <option value="{{ $navItem['url'] }}" @selected($navItem['current'])>{{ $navItem['label'] }}</option>
+                                            @endforeach
+                                        </optgroup>
+                                    @endforeach
+                                </select>
+                                @if ($periodNav['next'])
+                                    <a href="{{ $periodNav['next']['url'] }}" class="px-2.5 h-7 rounded-lg inline-flex items-center gap-1 text-2xs font-semibold text-navy dark:text-slate-200 hover:bg-white dark:hover:bg-white/10 transition" rel="next">{{ $periodNav['next']['short'] }} &rsaquo;</a>
+                                @else
+                                    <span class="px-2 h-7 rounded-lg inline-flex items-center text-2xs text-slate-300 dark:text-slate-600" aria-disabled="true">&rsaquo;</span>
+                                @endif
+                            </nav>
+                        @endif
                         @if ($day !== '')
                             <nav class="my-1.5 flex flex-wrap items-center gap-2 print:hidden" aria-label="{{ $isEn ? 'Change day' : 'Pindah hari' }}">
                                 @if ($previousDay)
@@ -172,9 +235,15 @@
 
             {{-- Komposisi --}}
             @if ($breakdown)
-            <aside class="{{ $card }} p-5 min-w-0 print:hidden">
-                <h2 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $breakdown['title'] }}</h2>
-                <ul class="mt-3 space-y-2.5">
+            <aside class="{{ $card }} p-5 min-w-0 print:hidden" data-pms-breakdown-box>
+                <div class="flex items-center justify-between gap-2">
+                    <h2 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $breakdown['title'] }}</h2>
+                    <div class="inline-flex rounded-lg border border-slate-200 dark:border-white/10 p-0.5 bg-slate-50 dark:bg-[#0F172A] text-2xs font-semibold" role="group" aria-label="{{ $isEn ? 'Composition chart type' : 'Model tampilan komposisi' }}">
+                        <button type="button" data-pms-bd-mode="bar" aria-pressed="true" class="px-2 py-0.5 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 aria-pressed:bg-navy aria-pressed:text-white">Bar</button>
+                        <button type="button" data-pms-bd-mode="doughnut" aria-pressed="false" class="px-2 py-0.5 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 aria-pressed:bg-navy aria-pressed:text-white">{{ $isEn ? 'Donut' : 'Donat' }}</button>
+                    </div>
+                </div>
+                <ul data-pms-bd-bars class="mt-3 space-y-2.5">
                     @foreach ($breakdown['items'] as $partIndex => $part)
                         <li>
                             <div class="flex items-baseline justify-between gap-2 text-xs">
@@ -194,29 +263,94 @@
                         </li>
                     @endforeach
                 </ul>
+                <div data-pms-bd-chart-wrap class="hidden relative h-48 mt-3">
+                    <canvas data-pms-breakdown-chart="{{ json_encode($breakdown) }}" role="img" aria-label="{{ $breakdown['title'] }}"></canvas>
+                </div>
             </aside>
             @endif
         </div>
 
+        @if (! empty($trend))
+            <section class="{{ $card }} p-5 min-w-0 print:hidden" data-pms-trend-box>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $trend['title'] }}</h2>
+                        <p class="text-2xs text-slate-500 dark:text-slate-400">{{ $trend['subtitle'] }}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        @if (count($trend['series']) > 1)
+                            <select data-pms-trend-metric class="{{ $field }} !h-8 !text-2xs font-semibold" aria-label="{{ $isEn ? 'Chart indicator' : 'Indikator grafik' }}">
+                                @foreach ($trend['series'] as $sIdx => $sDef)
+                                    <option value="{{ $sIdx }}">{{ $sDef['label'] }}</option>
+                                @endforeach
+                            </select>
+                        @endif
+                        <div class="inline-flex rounded-lg border border-slate-200 dark:border-white/10 p-0.5 bg-slate-50 dark:bg-[#0F172A] text-2xs font-semibold" role="group" aria-label="{{ $isEn ? 'Chart type' : 'Model grafik' }}">
+                            @foreach (['bar' => $isEn ? 'Bar' : 'Batang', 'line' => $isEn ? 'Line' : 'Garis', 'area' => 'Area'] as $cType => $cLabel)
+                                <button type="button" data-pms-chart-type="{{ $cType }}" aria-pressed="{{ $cType === 'bar' ? 'true' : 'false' }}"
+                                    class="px-2.5 py-1 rounded-md cursor-pointer transition text-slate-600 dark:text-slate-300 aria-pressed:bg-navy aria-pressed:text-white">{{ $cLabel }}</button>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
+                <div class="relative h-56 mt-3">
+                    <canvas data-pms-trend-chart="{{ json_encode($trend) }}" role="img" aria-label="{{ $trend['title'] }}"></canvas>
+                </div>
+            </section>
+        @endif
+
         @if ($budgetRows)
             <section class="{{ $card }} p-5 print:hidden">
-                <h2 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $isEn ? 'Month to date vs Budget' : 'Bulan berjalan vs Budget' }}</h2>
-                <ul class="mt-3 space-y-2.5">
-                    @foreach ($budgetRows as $row)
-                        <li class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                            <span class="w-28 text-slate-600 dark:text-slate-300">{{ $row['label'] }}</span>
-                            <span class="order-last w-full sm:order-none sm:w-auto sm:flex-1 h-2 rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden" aria-hidden="true">
-                                <span class="block h-full rounded-full bg-teal" style="width: {{ number_format($row['share'], 2, '.', '') }}%"></span>
-                            </span>
-                            <span class="order-1 w-full sm:order-none sm:w-56 sm:text-right font-mono-num font-semibold text-navy dark:text-white" @if ($row['unit'] === 'money') title="{{ $rp($row['actual']) }} / {{ $rp($row['budget']) }}" @endif>
-                                {{ $figure($row['actual'], $row['unit']) }} <span class="font-normal text-slate-500 dark:text-slate-400">{{ $isEn ? 'of' : 'dari' }} {{ $figure($row['budget'], $row['unit']) }}</span>
-                            </span>
-                            @if ($row['variance'] !== null)
-                                <span class="ml-auto sm:ml-0 w-16 text-right font-mono-num font-bold {{ $tone($row['variance'], true) }}">{{ $num($row['variance'], 2) }}%</span>
-                            @endif
-                        </li>
-                    @endforeach
-                </ul>
+                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                    <h2 class="text-sm font-heading font-bold text-navy dark:text-white">{{ $isEn ? 'Performance Detail (Actual vs Target / MoM / YoY)' : 'Rincian Kinerja (Aktual vs Target / Bulan Lalu / Tahun Lalu)' }}</h2>
+                    <span class="text-2xs text-slate-400">{{ $isEn ? 'Month to date figures' : 'Angka bulan berjalan (MTD)' }}</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                            <tr class="border-b border-slate-200 dark:border-white/10 text-2xs uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                <th class="py-2 pr-3 font-semibold">{{ $isEn ? 'Indicator' : 'Indikator' }}</th>
+                                <th class="py-2 px-3 text-right font-semibold">{{ $isEn ? 'Actual' : 'Aktual' }}</th>
+                                <th class="py-2 px-3 text-right font-semibold">{{ $isEn ? 'Target / Budget' : 'Target / Budget' }}</th>
+                                <th class="py-2 px-3 text-right font-semibold">Var %</th>
+                                <th class="py-2 px-3 text-right font-semibold">{{ $isEn ? 'vs Prev Month' : 'vs Bulan Lalu' }}</th>
+                                <th class="py-2 pl-3 text-right font-semibold">{{ $isEn ? 'vs Last Year' : 'vs Tahun Lalu' }}</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 dark:divide-white/5">
+                            @foreach ($budgetRows as $row)
+                                <tr>
+                                    <td class="py-2.5 pr-3 font-semibold text-navy dark:text-white">{{ $row['label'] }}</td>
+                                    <td class="py-2.5 px-3 text-right font-mono-num font-bold text-navy dark:text-white" @if ($row['unit'] === 'money') title="{{ $rp($row['actual']) }}" @endif>
+                                        {{ $figure($row['actual'], $row['unit']) }}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-right font-mono-num text-slate-500 dark:text-slate-400" @if ($row['unit'] === 'money' && $row['budget'] !== null) title="{{ $rp($row['budget']) }}" @endif>
+                                        {{ $row['budget'] !== null ? $figure($row['budget'], $row['unit']) : '–' }}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-right font-mono-num font-bold {{ $row['variance'] !== null ? $tone($row['variance'], true) : 'text-slate-300 dark:text-slate-600' }}">
+                                        {{ $row['variance'] !== null ? $num($row['variance'], 2).'%' : '–' }}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-right font-mono-num font-semibold {{ $row['mom_pct'] !== null ? $tone($row['mom_pct'], true) : 'text-slate-300 dark:text-slate-600' }}"
+                                        @if ($row['mom_actual'] !== null) title="{{ ($row['mom_label'] ?? '').': '.$figure($row['mom_actual'], $row['unit']) }}" @endif>
+                                        @if ($row['mom_pct'] !== null)
+                                            {{ $row['mom_pct'] > 0 ? '+' : '' }}{{ $num($row['mom_pct'], 1) }}%
+                                        @else
+                                            –
+                                        @endif
+                                    </td>
+                                    <td class="py-2.5 pl-3 text-right font-mono-num font-semibold {{ $row['yoy_pct'] !== null ? $tone($row['yoy_pct'], true) : 'text-slate-300 dark:text-slate-600' }}"
+                                        @if ($row['yoy_actual'] !== null) title="{{ ($row['yoy_label'] ?? '').': '.$figure($row['yoy_actual'], $row['unit']) }}" @endif>
+                                        @if ($row['yoy_pct'] !== null)
+                                            {{ $row['yoy_pct'] > 0 ? '+' : '' }}{{ $num($row['yoy_pct'], 1) }}%
+                                        @else
+                                            –
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
             </section>
         @endif
 
@@ -253,9 +387,15 @@
                 <div class="relative w-72 max-w-full">
                     <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
                     <input type="search" name="q" value="{{ $filters['q'] }}" class="{{ $field }} w-full !pl-9" aria-label="{{ $isEn ? 'Search' : 'Cari' }}"
-                        placeholder="{{ $periodic ? ($isEn ? 'Search document / supplier / item' : 'Cari dokumen / supplier / item') : ($isEn ? 'Search description' : 'Cari deskripsi') }}">
+                        placeholder="{{ match ($layout) {
+                            'receiving' => $isEn ? 'Search document / supplier / item' : 'Cari dokumen / supplier / item',
+                            'forecast' => $isEn ? 'Search date (YYYY-MM-DD)' : 'Cari tanggal (YYYY-MM-DD)',
+                            'market_segment' => $isEn ? 'Search segment code / name' : 'Cari kode / nama segmen',
+                            'fnb_sales' => $isEn ? 'Search outlet / meal period' : 'Cari outlet / sesi makan',
+                            default => $isEn ? 'Search description' : 'Cari deskripsi',
+                        } }}">
                 </div>
-                @if ($periodic)
+                @if ($layout === 'receiving')
                     <select name="supplier" class="{{ $field }} max-w-64" aria-label="Supplier" onchange="this.form.submit()">
                         <option value="">{{ $isEn ? 'All suppliers' : 'Semua supplier' }}</option>
                         @foreach ($suppliers as $supplierName)
@@ -268,7 +408,42 @@
                             <option value="{{ $documentDate }}" @selected($filters['date'] === $documentDate)>{{ \Illuminate\Support\Carbon::parse($documentDate)->locale($locale)->translatedFormat('d M Y') }}</option>
                         @endforeach
                     </select>
-                @else
+                @elseif ($layout === 'market_segment')
+                    <select name="group" class="{{ $field }} max-w-56" aria-label="{{ $isEn ? 'Group' : 'Grup' }}" onchange="this.form.submit()">
+                        <option value="">{{ $isEn ? 'All groups' : 'Semua grup' }}</option>
+                        @foreach ($segmentGroups as $groupName)
+                            <option value="{{ $groupName }}" @selected($filters['group'] === $groupName)>{{ $groupName }}</option>
+                        @endforeach
+                    </select>
+                    <label class="{{ $field }} inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" name="hide_zero" value="1" class="rounded border-slate-300 text-crimson focus:ring-crimson" @checked($filters['hide_zero']) onchange="this.form.submit()">
+                        {{ $isEn ? 'Hide zero rows' : 'Sembunyikan baris 0' }}
+                    </label>
+                @elseif ($layout === 'fnb_sales')
+                    <div class="inline-flex rounded-lg border border-slate-200 dark:border-white/10 p-0.5 bg-slate-50 dark:bg-[#0F172A]">
+                        @foreach (['today' => $isEn ? 'Today' : 'Hari Ini', 'mtd' => 'MTD', 'ytd' => 'YTD'] as $scVal => $scLabel)
+                            <a href="{{ route('pms-report.show', ['upload' => $upload, 'scope' => $scVal] + array_filter(['q' => $filters['q'], 'hide_zero' => $filters['hide_zero'] ? 1 : null])) }}"
+                                class="px-3 py-1.5 rounded-md text-xs font-semibold transition {{ $fnbScope === $scVal ? 'bg-navy text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-navy dark:hover:text-white' }}">{{ $scLabel }}</a>
+                        @endforeach
+                    </div>
+                    <input type="hidden" name="scope" value="{{ $fnbScope }}">
+                    <label class="{{ $field }} inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" name="hide_zero" value="1" class="rounded border-slate-300 text-crimson focus:ring-crimson" @checked($filters['hide_zero']) onchange="this.form.submit()">
+                        {{ $isEn ? 'Hide zero rows' : 'Sembunyikan baris 0' }}
+                    </label>
+                @elseif ($layout === 'pnl_combine')
+                    <div class="inline-flex rounded-lg border border-slate-200 dark:border-white/10 p-0.5 bg-slate-50 dark:bg-[#0F172A]">
+                        @foreach (['mtd' => 'Month-to-Date (MTD)', 'ytd' => 'Year-to-Date (YTD)'] as $scVal => $scLabel)
+                            <a href="{{ route('pms-report.show', ['upload' => $upload, 'scope' => $scVal] + array_filter(['q' => $filters['q'], 'hide_zero' => $filters['hide_zero'] ? 1 : null])) }}"
+                                class="px-3 py-1.5 rounded-md text-xs font-semibold transition {{ $pnlScope === $scVal ? 'bg-navy text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-navy dark:hover:text-white' }}">{{ $scLabel }}</a>
+                        @endforeach
+                    </div>
+                    <input type="hidden" name="scope" value="{{ $pnlScope }}">
+                    <label class="{{ $field }} inline-flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" name="hide_zero" value="1" class="rounded border-slate-300 text-crimson focus:ring-crimson" @checked($filters['hide_zero']) onchange="this.form.submit()">
+                        {{ $isEn ? 'Hide zero rows' : 'Sembunyikan baris 0' }}
+                    </label>
+                @elseif ($layout === 'metrics')
                     <label class="{{ $field }} inline-flex items-center gap-1.5 cursor-pointer">
                         <input type="checkbox" name="hide_zero" value="1" class="rounded border-slate-300 text-crimson focus:ring-crimson" @checked($filters['hide_zero']) onchange="this.form.submit()">
                         {{ $isEn ? 'Hide zero rows' : 'Sembunyikan baris 0' }}
@@ -286,7 +461,7 @@
                 @endif
             </form>
 
-            @if (! $periodic && $sections->count() > 1)
+            @if ($sections->count() > 1)
                 <nav class="print:hidden px-4 py-2.5 flex flex-wrap gap-1.5 border-b border-slate-100 dark:border-white/10" aria-label="{{ $isEn ? 'Jump to section' : 'Lompat ke bagian' }}">
                     @foreach ($sections as $sectionName)
                         <a href="#bagian-{{ \Illuminate\Support\Str::slug($sectionName) }}" class="shrink-0 px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/10 text-2xs font-semibold text-slate-600 dark:text-slate-300 hover:border-crimson hover:text-crimson-dark">{{ $sectionName }}</a>
@@ -297,7 +472,7 @@
             {{-- overflow-clip di layar lebar supaya kepala tabel tetap menempel saat halaman digulir. --}}
             <div class="overflow-x-auto lg:overflow-clip">
                 <table class="w-full border-collapse text-xs">
-                    @if ($periodic)
+                    @if ($layout === 'receiving')
                         <thead class="{{ $stickyHead }} print:static">
                             <tr>
                                 <th class="{{ $th }} text-left w-40">Part Number</th>
@@ -334,7 +509,7 @@
                                     </tr>
                                 @endforeach
                             @empty
-                                <tr><td colspan="6" class="py-12 text-center text-slate-500">{{ $isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.' }}</td></tr>
+                                <tr><td colspan="6" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
                             @endforelse
                         </tbody>
                         <tfoot>
@@ -346,6 +521,218 @@
                                 <td class="py-3 px-3 text-right font-mono-num text-sm whitespace-nowrap">{{ $rp($filteredTotals['amount']) }}</td>
                             </tr>
                         </tfoot>
+                    @elseif ($layout === 'forecast')
+                        <thead class="{{ $stickyHead }} print:static">
+                            <tr>
+                                <th class="{{ $th }} text-left">{{ $isEn ? 'Date' : 'Tanggal' }}</th>
+                                <th class="{{ $th }} text-right">Avail</th>
+                                <th class="{{ $th }} text-right">Saleable</th>
+                                <th class="{{ $th }} text-right">Room Sold</th>
+                                <th class="{{ $th }} text-right">Pax</th>
+                                <th class="{{ $th }} text-right">Comp/HU</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Occ %</th>
+                                <th class="{{ $th }} text-right">Occ Inc %</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">ARR</th>
+                                <th class="{{ $th }} text-right">Net Room Rev</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Arr/Dep</th>
+                                <th class="{{ $th }} text-right">OOO/O.INV</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($forecastRows as $fRow)
+                                <tr class="border-t border-slate-100 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:bg-crimson/[0.03]">
+                                    <td class="py-2 px-3 font-mono-num font-semibold text-navy dark:text-white whitespace-nowrap">{{ $fRow->forecast_date?->locale($locale)->translatedFormat('d M Y') }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num">{{ $num($fRow->available_room) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num">{{ $num($fRow->saleable_room) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num font-semibold text-navy dark:text-white">{{ $num($fRow->room_sold) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num">{{ $num($fRow->room_sold_pax) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num text-slate-500">{{ $num($fRow->comp_room) }} / {{ $num($fRow->hu_room) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num font-bold {{ $groupLine }} bg-teal/[0.05] text-navy dark:text-white">{{ $num($fRow->occ_exc_pct, 2) }}%</td>
+                                    <td class="py-2 px-3 text-right font-mono-num">{{ $num($fRow->occ_inc_pct, 2) }}%</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }}">{{ $rp($fRow->avg_room_rate) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num font-semibold whitespace-nowrap text-navy dark:text-white">{{ $rp($fRow->net_room_revenue) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num text-slate-500 {{ $groupLine }}">{{ $num($fRow->exp_arrival_room) }} / {{ $num($fRow->exp_depart_room) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num text-slate-500">{{ $num($fRow->ooo_room) }} / {{ $num($fRow->oinv_room) }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="12" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
+                            @endforelse
+                        </tbody>
+                        @if ($forecastTotal)
+                            <tfoot>
+                                <tr class="border-t-2 border-navy/20 dark:border-white/20 bg-navy/[0.06] dark:bg-white/10 font-extrabold text-navy dark:text-white">
+                                    <td class="py-3 px-3">Total / AVG</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->available_room) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->saleable_room) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->room_sold) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->room_sold_pax) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->comp_room) }} / {{ $num($forecastTotal->hu_room) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num {{ $groupLine }}">{{ $num($forecastTotal->occ_exc_pct, 2) }}%</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->occ_inc_pct, 2) }}%</td>
+                                    <td class="py-3 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }}">{{ $rp($forecastTotal->avg_room_rate) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num whitespace-nowrap">{{ $rp($forecastTotal->net_room_revenue) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num {{ $groupLine }}">{{ $num($forecastTotal->exp_arrival_room) }} / {{ $num($forecastTotal->exp_depart_room) }}</td>
+                                    <td class="py-3 px-3 text-right font-mono-num">{{ $num($forecastTotal->ooo_room) }} / {{ $num($forecastTotal->oinv_room) }}</td>
+                                </tr>
+                            </tfoot>
+                        @endif
+                    @elseif ($layout === 'market_segment')
+                        <thead class="{{ $stickyHead }} print:static">
+                            <tr>
+                                <th rowspan="2" class="{{ $th }} text-left w-20">Code</th>
+                                <th rowspan="2" class="{{ $th }} text-left">Segment</th>
+                                <th rowspan="2" class="{{ $th }} text-left">Group</th>
+                                <th colspan="4" class="{{ $th }} {{ $groupLine }} text-center !border-b-0 !pb-1">Month to Date (MTD)</th>
+                                <th colspan="3" class="{{ $th }} {{ $groupLine }} text-center !border-b-0 !pb-1">Year to Date (YTD)</th>
+                            </tr>
+                            <tr>
+                                <th class="{{ $th }} {{ $groupLine }} text-right !pt-1">Nights</th>
+                                <th class="{{ $th }} text-right !pt-1">Pax</th>
+                                <th class="{{ $th }} text-right !pt-1">Avg Rev</th>
+                                <th class="{{ $th }} text-right !pt-1">Room Revenue</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right !pt-1">Nights</th>
+                                <th class="{{ $th }} text-right !pt-1">Pax</th>
+                                <th class="{{ $th }} text-right !pt-1">Avg Rev</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($marketSegments as $seg)
+                                <tr class="border-t border-slate-100 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:bg-crimson/[0.03]">
+                                    <td class="py-2 px-3 font-mono-num font-bold text-navy dark:text-white">{{ $seg->segment_code }}</td>
+                                    <td class="py-2 px-3 font-semibold text-navy dark:text-slate-100">{{ $seg->segment_name }}</td>
+                                    <td class="py-2 px-3 text-slate-500 dark:text-slate-400">{{ $seg->group_name ?? '–' }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $groupLine }} {{ $tone($seg->mtd_room_nights) }}">{{ $num($seg->mtd_room_nights) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $tone($seg->mtd_pax) }}">{{ $num($seg->mtd_pax) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($seg->mtd_avg_room_revenue) }}">{{ $rp($seg->mtd_avg_room_revenue) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num font-semibold whitespace-nowrap bg-teal/[0.05] {{ $tone($seg->mtd_room_revenue) }}">{{ $rp($seg->mtd_room_revenue) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $groupLine }} {{ $tone($seg->ytd_room_nights) }}">{{ $num($seg->ytd_room_nights) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $tone($seg->ytd_pax) }}">{{ $num($seg->ytd_pax) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($seg->ytd_avg_room_revenue) }}">{{ $rp($seg->ytd_avg_room_revenue) }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="10" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
+                            @endforelse
+                        </tbody>
+                        <tfoot>
+                            <tr class="border-t-2 border-navy/20 dark:border-white/20 bg-navy/[0.06] dark:bg-white/10 font-extrabold text-navy dark:text-white">
+                                <td colspan="3" class="py-3 px-3 text-right">Total ({{ $marketSegments->count() }} {{ $isEn ? 'segments' : 'segmen' }})</td>
+                                <td class="py-3 px-3 text-right font-mono-num {{ $groupLine }}">{{ $num($marketSegments->sum('mtd_room_nights')) }}</td>
+                                <td class="py-3 px-3 text-right font-mono-num">{{ $num($marketSegments->sum('mtd_pax')) }}</td>
+                                <td class="py-3 px-3 text-right font-mono-num">–</td>
+                                <td class="py-3 px-3 text-right font-mono-num whitespace-nowrap">{{ $rp($marketSegments->sum('mtd_room_revenue')) }}</td>
+                                <td class="py-3 px-3 text-right font-mono-num {{ $groupLine }}">{{ $num($marketSegments->sum('ytd_room_nights')) }}</td>
+                                <td class="py-3 px-3 text-right font-mono-num">{{ $num($marketSegments->sum('ytd_pax')) }}</td>
+                                <td class="py-3 px-3 text-right font-mono-num">–</td>
+                            </tr>
+                        </tfoot>
+                    @elseif ($layout === 'fnb_sales')
+                        <thead class="{{ $stickyHead }} print:static">
+                            <tr>
+                                <th class="{{ $th }} text-left min-w-52">Outlet / Shift</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Gross Sales</th>
+                                <th class="{{ $th }} text-right">Food</th>
+                                <th class="{{ $th }} text-right">Beverage</th>
+                                <th class="{{ $th }} text-right">Other</th>
+                                <th class="{{ $th }} text-right">Service Charge</th>
+                                <th class="{{ $th }} text-right">Tax</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Covers</th>
+                                <th class="{{ $th }} text-right">Bills</th>
+                                <th class="{{ $th }} text-right">Avg Food/Cov</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @php $fnbOutlet = null; @endphp
+                            @forelse ($fnbRows as $fnb)
+                                @if ($fnb->row_type !== 'grand_total' && $fnb->outlet_name !== $fnbOutlet)
+                                    @php $fnbOutlet = $fnb->outlet_name; @endphp
+                                    <tr>
+                                        <th colspan="10" class="pt-4 pb-1.5 px-3 text-left text-2xs font-extrabold uppercase tracking-wider text-navy dark:text-white">{{ $fnbOutlet }}</th>
+                                    </tr>
+                                @endif
+                                <tr class="border-t break-inside-avoid {{ match ($fnb->row_type) {
+                                    'grand_total' => 'border-navy/20 dark:border-white/20 bg-navy/[0.06] dark:bg-white/10 font-extrabold text-navy dark:text-white',
+                                    'subtotal' => 'border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] font-bold text-navy dark:text-slate-100',
+                                    default => 'border-slate-100 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:bg-crimson/[0.03]',
+                                } }}">
+                                    <td class="py-2 pr-3 {{ $fnb->row_type === 'detail' ? 'pl-6' : 'pl-3' }}">
+                                        {{ $fnb->row_type === 'detail' ? $fnb->meal_period : ($fnb->row_type === 'subtotal' ? 'Total '.$fnb->outlet_name : 'Grand Total') }}
+                                    </td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }} bg-teal/[0.05] {{ $tone($fnb->gross_sales) }}">{{ $rp($fnb->gross_sales) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->food_sales) }}">{{ $rp($fnb->food_sales) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->beverage_sales) }}">{{ $rp($fnb->beverage_sales) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->other_sales) }}">{{ $rp($fnb->other_sales) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->service_charge) }}">{{ $rp($fnb->service_charge) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->tax_amount) }}">{{ $rp($fnb->tax_amount) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $groupLine }} {{ $tone($fnb->covers) }}">{{ $num($fnb->covers) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num {{ $tone($fnb->bills) }}">{{ $num($fnb->bills) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($fnb->avg_food_per_cover) }}">{{ $rp($fnb->avg_food_per_cover) }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="10" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
+                            @endforelse
+                        </tbody>
+                    @elseif ($layout === 'pnl_combine')
+                        @php $pPrefix = $pnlScope === 'ytd' ? 'ytd' : 'mtd'; @endphp
+                        <thead class="{{ $stickyHead }} print:static">
+                            <tr>
+                                <th class="{{ $th }} text-left min-w-60">{{ $isEn ? 'Description' : 'Deskripsi' }} ({{ strtoupper($pPrefix) }})</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Actual</th>
+                                <th class="{{ $th }} text-right">%</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Budget</th>
+                                <th class="{{ $th }} text-right">%</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Variance</th>
+                                <th class="{{ $th }} text-right">Var %</th>
+                                <th class="{{ $th }} {{ $groupLine }} text-right">Last Year</th>
+                                <th class="{{ $th }} text-right">%</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @php $pnlSection = null; @endphp
+                            @forelse ($pnlRows as $pRow)
+                                @if ($pRow->row_type !== 'grand_total' && $pRow->section !== $pnlSection)
+                                    @php $pnlSection = $pRow->section; @endphp
+                                    <tr>
+                                        <th colspan="9" class="pt-4 pb-1.5 px-3 text-left">
+                                            <div id="bagian-{{ \Illuminate\Support\Str::slug($pnlSection) }}" class="scroll-mt-36 text-2xs font-extrabold uppercase tracking-wider text-navy dark:text-white">
+                                                @if ($detailSections->has($pnlSection))
+                                                    <button type="button" data-pms-section="{{ \Illuminate\Support\Str::slug($pnlSection) }}" aria-expanded="true" class="group w-full flex items-center gap-1.5 uppercase tracking-wider text-left cursor-pointer">
+                                                        <svg class="w-3.5 h-3.5 text-slate-400 transition-transform group-aria-expanded:rotate-90 print:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7"/></svg>
+                                                        {{ $pnlSection }}
+                                                    </button>
+                                                @else
+                                                    {{ $pnlSection }}
+                                                @endif
+                                            </div>
+                                        </th>
+                                    </tr>
+                                @endif
+                                @php
+                                    $fmtPnl = function ($val) use ($pRow, $cell, $num) {
+                                        if ($val === null) return '–';
+                                        if ($pRow->value_unit === 'percent') return $num($val, 2).'%';
+                                        if ($pRow->value_unit === 'currency_usd') return '$'.$num($val, 2);
+                                        return $cell($val);
+                                    };
+                                @endphp
+                                <tr @if ($pRow->row_type === 'detail') data-pms-detail="{{ \Illuminate\Support\Str::slug($pRow->section) }}" @endif class="border-t break-inside-avoid {{ match ($pRow->row_type) {
+                                    'grand_total' => 'border-navy/20 dark:border-white/20 bg-navy/[0.06] dark:bg-white/10 font-extrabold text-navy dark:text-white',
+                                    'subtotal' => 'border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] font-bold text-navy dark:text-slate-100',
+                                    default => 'border-slate-100 dark:border-white/5 text-slate-700 dark:text-slate-300 hover:bg-crimson/[0.03]',
+                                } }}">
+                                    <td class="py-2 pr-3 {{ $pRow->row_type === 'detail' ? 'pl-6' : 'pl-3' }}">{{ $pRow->description }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }} bg-teal/[0.05] {{ $tone($pRow->{$pPrefix.'_actual'}) }}">{{ $fmtPnl($pRow->{$pPrefix.'_actual'}) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap text-slate-500">{{ $pRow->{$pPrefix.'_actual_pct'} === null ? '–' : $num($pRow->{$pPrefix.'_actual_pct'}, 2).'%' }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }} {{ $tone($pRow->{$pPrefix.'_budget'}) }}">{{ $fmtPnl($pRow->{$pPrefix.'_budget'}) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap text-slate-500">{{ $pRow->{$pPrefix.'_budget_pct'} === null ? '–' : $num($pRow->{$pPrefix.'_budget_pct'}, 2).'%' }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }} {{ $tone($pRow->{$pPrefix.'_variance'}, true) }}">{{ $fmtPnl($pRow->{$pPrefix.'_variance'}) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $tone($pRow->{$pPrefix.'_variance_pct'}, true) }}">{{ $pRow->{$pPrefix.'_variance_pct'} === null ? '–' : $num($pRow->{$pPrefix.'_variance_pct'}, 2).'%' }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap {{ $groupLine }} {{ $tone($pRow->{$pPrefix.'_last_year'}) }}">{{ $fmtPnl($pRow->{$pPrefix.'_last_year'}) }}</td>
+                                    <td class="py-2 px-3 text-right font-mono-num whitespace-nowrap text-slate-500">{{ $pRow->{$pPrefix.'_last_year_pct'} === null ? '–' : $num($pRow->{$pPrefix.'_last_year_pct'}, 2).'%' }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="9" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
+                            @endforelse
+                        </tbody>
                     @else
                         <thead class="{{ $stickyHead }} print:static">
                             <tr>
@@ -395,7 +782,7 @@
                                     @endforeach
                                 </tr>
                             @empty
-                                <tr><td colspan="8" class="py-12 text-center text-slate-500">{{ $isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.' }}</td></tr>
+                                <tr><td colspan="8" class="py-12 text-center text-slate-500">{{ $query ? ($isEn ? 'Nothing matches the filters.' : 'Tidak ada data yang cocok dengan filter.') : ($isEn ? 'No data rows in this report.' : 'Belum ada baris data pada laporan ini.') }}</td></tr>
                             @endforelse
                         </tbody>
                     @endif
@@ -438,4 +825,80 @@
             @endif
         </section>
     </{{ $wrap }}>
+
+    @if ($canDelete)
+        @php
+            $isPublishedDoc = $upload->status->value === 'approved';
+            $quickReasons = $isEn
+                ? ['Wrong Power Pro export', 'Night Audit correction', 'Duplicate upload']
+                : ['Salah ekspor Power Pro', 'Koreksi Night Audit', 'Data duplikat'];
+        @endphp
+        <div data-pms-delete-modal class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs print:hidden" role="dialog" aria-modal="true" aria-labelledby="pms-del-title">
+            <div class="w-full max-w-md rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#161F2E] shadow-2xl overflow-hidden">
+                <div class="p-5 space-y-4">
+                    <div class="flex items-start gap-3.5">
+                        <span class="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-rose-50 text-crimson-dark dark:bg-rose-500/15 dark:text-rose-300" aria-hidden="true">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                        </span>
+                        <div class="min-w-0 flex-1">
+                            <h3 id="pms-del-title" class="text-sm font-heading font-extrabold text-navy dark:text-white">
+                                {{ $isPublishedDoc
+                                    ? ($isEn ? 'Delete Published Document' : 'Hapus Dokumen Terbit')
+                                    : ($isEn ? 'Delete Upload' : 'Hapus Unggahan') }}
+                            </h3>
+                            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                {{ $isEn
+                                    ? 'This action permanently removes the file and all parsed rows from the database.'
+                                    : 'Tindakan ini menghapus file dan seluruh data hasil parsing secara permanen.' }}
+                            </p>
+                        </div>
+                        <button type="button" data-pms-del-close class="p-1 rounded-lg text-slate-400 hover:text-navy dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer" aria-label="Close">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-3.5 py-2.5 text-xs space-y-0.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-navy dark:text-white truncate">{{ $label }}</span>
+                            <span class="font-mono-num text-2xs px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-white/10 text-slate-600 dark:text-slate-300">v{{ $upload->version }}</span>
+                        </div>
+                        <p class="text-2xs text-slate-500 dark:text-slate-400 truncate">{{ $slot }} · {{ $upload->original_filename }}</p>
+                    </div>
+
+                    @if ($isPublishedDoc)
+                        <div class="space-y-2">
+                            <label for="pms-del-reason" class="flex items-center justify-between text-xs font-semibold text-navy dark:text-slate-200">
+                                <span>{{ $isEn ? 'Reason for Audit Trail' : 'Alasan Penghapusan (Audit Trail)' }} <span class="text-crimson">*</span></span>
+                                <span class="text-2xs font-normal text-slate-400">{{ $isEn ? 'IT Admin only' : 'Khusus IT Admin' }}</span>
+                            </label>
+                            <div class="flex flex-wrap gap-1.5">
+                                @foreach ($quickReasons as $qr)
+                                    <button type="button" data-pms-quick-reason="{{ $qr }}"
+                                        class="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-2xs font-medium text-slate-600 dark:text-slate-300 hover:border-crimson/50 hover:text-crimson-dark dark:hover:text-rose-300 cursor-pointer transition">
+                                        {{ $qr }}
+                                    </button>
+                                @endforeach
+                            </div>
+                            <textarea id="pms-del-reason" data-pms-del-reason rows="2"
+                                placeholder="{{ $isEn ? 'Enter deletion reason (min. 5 characters)...' : 'Tulis alasan penghapusan (min. 5 karakter)...' }}"
+                                class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-crimson/25 focus:border-crimson resize-none"></textarea>
+                            <p data-pms-del-error class="hidden text-2xs font-semibold text-crimson-dark dark:text-rose-300"></p>
+                        </div>
+                    @endif
+                </div>
+
+                <div class="px-5 py-3.5 bg-slate-50/80 dark:bg-white/[0.02] border-t border-slate-100 dark:border-white/10 flex items-center justify-end gap-2">
+                    <button type="button" data-pms-del-close class="{{ $btn }}">
+                        {{ $isEn ? 'Cancel' : 'Batal' }}
+                    </button>
+                    <button type="button" data-pms-del-confirm
+                        data-require-reason="{{ $isPublishedDoc ? '1' : '0' }}"
+                        data-reason-short="{{ $isEn ? 'Please enter at least 5 characters.' : 'Alasan wajib diisi minimal 5 karakter.' }}"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-crimson hover:bg-crimson-dark text-white text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                        {{ $isEn ? 'Delete Permanently' : 'Hapus Permanen' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    @endif
 </div>

@@ -13,6 +13,7 @@ use App\Http\Requests\ReviewPowerProUploadRequest;
 use App\Http\Requests\UpdateImportAccessRequest;
 use App\Models\AuditLog;
 use App\Models\Department;
+use App\Models\ReportPeriodLock;
 use App\Models\ReportTypeSetting;
 use App\Models\ReportUpload;
 use App\Models\ReportUploadBatch;
@@ -112,7 +113,8 @@ class PowerProImportController extends Controller
                     );
                 }
 
-                $tmpPath = "{$tmpDir}/{$idx}_".Str::uuid()->toString().'.xls';
+                $tmpExt = ($preview['detected_format'] ?? '') === 'XLSX' ? 'xlsx' : 'xls';
+                $tmpPath = "{$tmpDir}/{$idx}_".Str::uuid()->toString().".{$tmpExt}";
                 $rawContent = file_get_contents($realPath);
                 if ($rawContent === false) {
                     throw new PowerProImportException('Gagal membaca file sementara.', 'temp_read_error');
@@ -352,13 +354,85 @@ class PowerProImportController extends Controller
         ]);
     }
 
+    /** Kunci periode bulan (Tutup Buku): hanya IT Admin atau GM. */
+    public function lockPeriod(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        abort_unless($user->isItAdmin() || $user->isGm(), 403);
+
+        $validated = $request->validate([
+            'period_month' => ['required', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $lock = ReportPeriodLock::updateOrCreate(
+            ['period_month' => $validated['period_month']],
+            [
+                'locked_by' => $user->id,
+                'locked_at' => now(),
+                'note' => $validated['note'] ?? null,
+            ],
+        );
+
+        AuditLog::record(
+            $user,
+            'data_hub.period.locked',
+            'PowerPro',
+            sprintf('Periode %s dikunci (Tutup Buku).', $lock->period_month),
+            ['period_month' => $lock->period_month, 'note' => $lock->note],
+        );
+
+        return response()->json([
+            'message' => $this->t("Periode {$lock->period_month} berhasil dikunci.", "Period {$lock->period_month} has been locked."),
+            'period_month' => $lock->period_month,
+            'locked' => true,
+        ]);
+    }
+
+    /** Buka kunci periode bulan: hanya IT Admin atau GM. */
+    public function unlockPeriod(Request $request, string $month): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        abort_unless($user->isItAdmin() || $user->isGm(), 403);
+        abort_unless(preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) === 1, 422);
+
+        ReportPeriodLock::query()->where('period_month', $month)->delete();
+
+        AuditLog::record(
+            $user,
+            'data_hub.period.unlocked',
+            'PowerPro',
+            sprintf('Kunci periode %s dibuka kembali.', $month),
+            ['period_month' => $month],
+        );
+
+        return response()->json([
+            'message' => $this->t("Kunci periode {$month} telah dibuka.", "Period {$month} has been unlocked."),
+            'period_month' => $month,
+            'locked' => false,
+        ]);
+    }
+
     public function destroy(Request $request, ReportUpload $upload): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
         Gate::forUser($user)->authorize('delete', $upload);
 
-        $this->deleteUpload($upload, $user);
+        $slotMonth = ReportPeriodLock::monthFrom($upload->report_date?->toDateString() ?? $upload->period_start?->toDateString());
+        if ($slotMonth !== null && ReportPeriodLock::isLocked($slotMonth)) {
+            return response()->json([
+                'message' => $this->t(
+                    "Periode {$slotMonth} sudah dikunci (Tutup Buku). Buka kunci periode terlebih dahulu sebelum menghapus laporan.",
+                    "Period {$slotMonth} is locked (closed). Unlock the period before deleting reports."
+                ),
+            ], 422);
+        }
+
+        $reason = trim((string) $request->input('reason', ''));
+        $this->deleteUpload($upload, $user, $reason !== '' ? $reason : null);
 
         return response()->json([
             'message' => $this->t('Laporan berhasil dihapus.', 'Report deleted successfully.'),
@@ -380,7 +454,8 @@ class PowerProImportController extends Controller
         $skippedCount = count($ids) - $uploads->count();
 
         foreach ($uploads as $upload) {
-            if (! $user->can('delete', $upload)) {
+            $slotMonth = ReportPeriodLock::monthFrom($upload->report_date?->toDateString() ?? $upload->period_start?->toDateString());
+            if (! $user->can('delete', $upload) || ($slotMonth !== null && ReportPeriodLock::isLocked($slotMonth))) {
                 $skippedCount++;
 
                 continue;
@@ -421,7 +496,7 @@ class PowerProImportController extends Controller
     }
 
     /** Hapus record laporan, metrik (cascade), file XLS tersimpan, dan batch kosong. */
-    private function deleteUpload(ReportUpload $upload, User $user): void
+    private function deleteUpload(ReportUpload $upload, User $user, ?string $reason = null): void
     {
         $diskName = (string) config('powerpro.storage_disk', 'local');
         $storedPath = $upload->stored_path;
@@ -438,11 +513,17 @@ class PowerProImportController extends Controller
             ReportUploadBatch::query()->whereKey($batchId)->delete();
         }
 
+        $description = "Hapus laporan {$label}.";
+        if ($reason !== null) {
+            $description .= " Alasan: {$reason}";
+        }
+
         AuditLog::record(
             $user,
             'powerpro.deleted',
             'PowerPro',
-            "Hapus unggahan {$label}."
+            $description,
+            array_filter(['report_upload_id' => $upload->id, 'reason' => $reason], fn (mixed $v): bool => $v !== null)
         );
     }
 

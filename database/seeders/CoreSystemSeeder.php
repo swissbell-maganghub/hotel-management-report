@@ -137,6 +137,8 @@ class CoreSystemSeeder extends Seeder
                 'default_rows' => [
                     ['outlet' => 'Swiss-Café Restaurant', 'session' => 'Breakfast', 'covers' => 0, 'food_rev' => 0, 'bev_rev' => 0, 'notes' => ''],
                 ],
+                // F&B sudah melapor lewat F&B Sales Report di PMS Report.
+                'is_active' => false,
             ],
             'FO-OCCUPANCY' => [
                 'department_id' => $departments['FO']->id,
@@ -155,6 +157,8 @@ class CoreSystemSeeder extends Seeder
                 'default_rows' => [
                     ['room_type' => 'Deluxe Waterfront', 'available' => 0, 'occupied' => 0, 'arrivals' => 0, 'departures' => 0, 'vip_notes' => ''],
                 ],
+                // Front Office sudah melapor lewat Room Statistic Report di PMS Report.
+                'is_active' => false,
             ],
             'HK-STATUS' => [
                 'department_id' => $departments['HK']->id,

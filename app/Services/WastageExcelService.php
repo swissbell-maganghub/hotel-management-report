@@ -600,13 +600,20 @@ class WastageExcelService
             $row++;
         }
         $last = $row - 1;
-        $ws->setCellValue("A{$row}", 'TOTAL');
-        if ($records->isNotEmpty()) {
-            foreach ([...$fieldCols, 'K', 'L'] as $col) {
-                $ws->setCellValue("{$col}{$row}", "=SUM({$col}4:{$col}{$last})");
-            }
-            $ws->setCellValue("O{$row}", "=IF(L{$row}=0,0,K{$row}/L{$row})");
+        if ($records->isEmpty()) {
+            $ws->mergeCells("A{$row}:P{$row}");
+            $ws->setCellValue("A{$row}", 'Belum ada data wastage untuk periode ini.');
+            $ws->getStyle("A{$row}")->getFont()->setItalic(true)->getColor()->setRGB('64748B');
+            $ws->getStyle("A{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            $ws->getStyle("A2:P{$row}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+
+            return $spreadsheet;
         }
+        $ws->setCellValue("A{$row}", 'TOTAL');
+        foreach ([...$fieldCols, 'K', 'L'] as $col) {
+            $ws->setCellValue("{$col}{$row}", "=SUM({$col}4:{$col}{$last})");
+        }
+        $ws->setCellValue("O{$row}", "=IF(L{$row}=0,0,K{$row}/L{$row})");
         $ws->getStyle("A{$row}:P{$row}")->getFont()->setBold(true);
         $ws->getStyle("A2:P{$row}")->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
         $ws->getStyle("O4:O{$row}")->getNumberFormat()->setFormatCode('0.0000');
