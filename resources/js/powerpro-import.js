@@ -852,12 +852,47 @@
         scope.querySelector('[data-filter-empty]')?.classList.toggle('hidden', visible > 0);
     };
 
+    const syncUploadStepUi = (mod) => {
+        const hasPreview = mod.previewItems.length > 0;
+        const dropzone = mod.q('dropzone');
+        const step1 = mod.root.querySelector('[data-pp-step="1"]');
+        const step2 = mod.root.querySelector('[data-pp-step="2"]');
+
+        // Saat pratinjau tampil, sembunyikan dropzone besar agar pengguna langsung fokus ke hasil validasi & tombol terbitkan.
+        dropzone?.classList.toggle('hidden', hasPreview);
+
+        if (step1) {
+            step1.className = hasPreview
+                ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 transition'
+                : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy text-white transition';
+            const num1 = step1.querySelector('[data-pp-step-num]');
+            if (num1) num1.textContent = hasPreview ? '✓' : '1';
+        }
+        if (step2) {
+            step2.className = hasPreview
+                ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy text-white transition'
+                : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-white/5 text-slate-400 transition';
+        }
+    };
+
+    const syncPublishButton = (mod) => {
+        const publishBtn = mod.q('commit-publish');
+        if (!publishBtn) return;
+        const checkedCount = mod.root.querySelectorAll('.pp-preview-check:checked').length;
+        publishBtn.disabled = checkedCount === 0;
+        publishBtn.textContent = checkedCount > 0
+            ? t(`Terbitkan (${checkedCount} File)`, `Publish (${checkedCount} File${checkedCount > 1 ? 's' : ''})`)
+            : t('Pilih File Dulu', 'Select a File');
+    };
+
     const renderPreviewItems = (mod) => {
         const area = mod.q('preview-area');
         const listEl = mod.q('preview-list');
         const metaEl = mod.q('preview-meta');
         const commitBar = mod.q('commit-bar');
         if (!area || !listEl || !metaEl || !commitBar) return;
+
+        syncUploadStepUi(mod);
 
         if (mod.previewItems.length === 0) {
             area.classList.add('hidden');
@@ -869,9 +904,9 @@
 
         area.classList.remove('hidden');
         metaEl.textContent = t(
-            `${validItems.length} file siap. Yang dicentang akan diterbitkan.`,
-            `${validItems.length} file(s) ready. Ticked files will be published.`
-        ) + (errorItems.length ? t(` ${errorItems.length} file ditolak.`, ` ${errorItems.length} rejected.`) : '');
+            `${validItems.length} file siap diterbitkan`,
+            `${validItems.length} file(s) ready to publish`
+        ) + (errorItems.length ? t(` · ${errorItems.length} ditolak`, ` · ${errorItems.length} rejected`) : '');
         commitBar.classList.toggle('hidden', validItems.length === 0 || !mod.previewToken);
 
         listEl.innerHTML = mod.previewItems.map((item) => {
@@ -935,7 +970,7 @@
                             </div>
                             <ul class="space-y-0.5 pl-4 list-disc">
                                 ${(item.validation.checks || []).filter((c) => !c.matched).map((c) => `
-                                    <li>${escapeHtml(IS_EN ? c.label_en : c.label_id)}: ${t('Sumber', 'Source')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.source_total) : fmtNum(c.source_total, 2)}</span> vs ${t('Hasil impor', 'Imported')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.imported_total) : fmtNum(c.imported_total, 2)}</span> (${t('selisih', 'diff')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.variance) : fmtNum(c.variance, 2)}</span>)</li>
+                                    <li>${escapeHtml(isEn ? c.label_en : c.label_id)}: ${t('Sumber', 'Source')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.source_total) : fmtNum(c.source_total, 2)}</span> vs ${t('Hasil impor', 'Imported')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.imported_total) : fmtNum(c.imported_total, 2)}</span> (${t('selisih', 'diff')} <span class="font-mono-num font-bold">${c.unit === 'money' ? fmtRp(c.variance) : fmtNum(c.variance, 2)}</span>)</li>
                                 `).join('')}
                             </ul>
                         </div>
@@ -1122,6 +1157,10 @@
             });
 
             listEl.addEventListener('change', (e) => {
+                if (e.target?.classList?.contains('pp-preview-check')) {
+                    syncPublishButton(mod);
+                    return;
+                }
                 const hz = e.target?.closest?.('[data-pp-preview-hidezero]');
                 if (!hz) return;
                 const idx = hz.dataset.ppPreviewHidezero;
@@ -1145,6 +1184,15 @@
                 getPreviewState(idx).search = input.value || '';
                 renderPreviewTableFor(idx);
             });
+        }
+        syncPublishButton(mod);
+
+        // Bila hanya 1 file valid, langsung buka tabel pratinjaunya agar pengguna tidak perlu 1 klik tambahan.
+        if (validItems.length === 1) {
+            const firstIdx = validItems[0].index;
+            const autoToggle = listEl.querySelector(`[data-pp-preview-toggle="${firstIdx}"]`)
+                || listEl.querySelector(`[data-pp-lines-toggle="${firstIdx}"]`);
+            autoToggle?.click();
         }
     };
 
@@ -1209,7 +1257,10 @@
         }
 
         const publishBtn = mod.q('commit-publish');
-        if (publishBtn) publishBtn.disabled = true;
+        if (publishBtn) {
+            publishBtn.disabled = true;
+            publishBtn.textContent = t('Menerbitkan...', 'Publishing...');
+        }
 
         try {
             const res = await fetch(routes.commit, {
@@ -1240,7 +1291,7 @@
         } catch (_) {
             toast(t('Gagal menyimpan laporan.', 'Network error while saving reports.'), 'error');
         } finally {
-            if (publishBtn) publishBtn.disabled = false;
+            syncPublishButton(mod);
         }
     };
 
@@ -1423,10 +1474,20 @@
             });
         });
 
+        mod.q('add-more-files')?.addEventListener('click', () => {
+            const fi = mod.q('file-input');
+            if (fi) {
+                fi.value = '';
+                fi.click();
+            }
+        });
+
         mod.q('clear-preview')?.addEventListener('click', () => {
             mod.previewToken = null;
             mod.previewItems = [];
             mod.previewStates = {};
+            const fi = mod.q('file-input');
+            if (fi) fi.value = '';
             renderPreviewItems(mod);
             syncUploadHighlight(mod);
         });
@@ -1504,33 +1565,6 @@
                 toast(t('Gagal terhubung ke server.', 'Network error.'), 'error');
             } finally {
                 row.querySelectorAll('select').forEach((el) => { el.disabled = false; });
-            }
-        });
-    });
-
-    // Period Locking (Tutup Buku): IT Admin & GM
-    document.querySelectorAll('[data-pp-period-lock]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const month = btn.dataset.ppPeriodLock;
-            const isLocked = btn.dataset.ppLocked === '1';
-            const promptMsg = isLocked
-                ? t(`Buka kunci periode ${month}? Unggah/ganti/hapus laporan di bulan ini akan diizinkan kembali.`, `Unlock period ${month}? Uploading, replacing, and deleting reports in this month will be allowed again.`)
-                : t(`Kunci periode ${month} (Tutup Buku)? Laporan di bulan ini tidak dapat ditimpa atau dihapus sampai kunci dibuka.`, `Lock period ${month} (Close Books)? Reports in this month cannot be overwritten or deleted until unlocked.`);
-            if (!window.confirm(promptMsg)) return;
-            btn.disabled = true;
-            try {
-                const res = await fetch(isLocked ? btn.dataset.ppUnlockUrl : btn.dataset.ppLockUrl, {
-                    method: isLocked ? 'DELETE' : 'POST',
-                    headers: { 'X-CSRF-TOKEN': csrf, 'Content-Type': 'application/json', Accept: 'application/json' },
-                    body: isLocked ? undefined : JSON.stringify({ period_month: month }),
-                });
-                const data = await res.json().catch(() => ({}));
-                toast(data.message || (res.ok ? t('Status kunci periode diperbarui.', 'Period lock updated.') : t('Gagal memperbarui kunci periode.', 'Could not update period lock.')), res.ok ? 'success' : 'error');
-                if (res.ok) window.location.reload();
-            } catch (_) {
-                toast(t('Gagal terhubung ke server.', 'Network error.'), 'error');
-            } finally {
-                btn.disabled = false;
             }
         });
     });

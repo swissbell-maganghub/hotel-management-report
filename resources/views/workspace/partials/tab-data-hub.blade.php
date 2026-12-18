@@ -152,13 +152,29 @@
                         </span>
                     @endif
                     @if ($canTogglePeriodLock)
+                        @php
+                            $lockedAtWita = $periodLock?->locked_at
+                                ? $periodLock->locked_at->copy()->timezone('Asia/Makassar')->locale($locale ?? 'id')->translatedFormat('d M Y, H:i').' WITA'
+                                : '';
+                        @endphp
                         <button type="button"
                             data-pp-period-lock="{{ $dataCompleteness['month'] }}"
+                            data-pp-period-label="{{ $dataCompleteness['month_label'] }}"
                             data-pp-locked="{{ $isPeriodLocked ? '1' : '0' }}"
+                            data-pp-locked-by="{{ $periodLock?->locker?->name ?? '' }}"
+                            data-pp-locked-at="{{ $lockedAtWita }}"
+                            data-pp-lock-note="{{ $periodLock?->note ?? '' }}"
                             data-pp-lock-url="{{ route('data-hub.period-locks.lock') }}"
                             data-pp-unlock-url="{{ route('data-hub.period-locks.unlock', ['month' => $dataCompleteness['month']]) }}"
-                            class="h-8 px-2.5 rounded-lg border text-2xs font-semibold cursor-pointer transition {{ $isPeriodLocked ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300' : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-navy dark:hover:border-white/30' }}">
-                            {{ $isPeriodLocked ? ($isEn ? 'Unlock Period' : 'Buka Kunci') : ($isEn ? 'Lock Period' : 'Kunci Periode') }}
+                            class="h-8 px-2.5 rounded-lg border text-2xs font-semibold cursor-pointer transition inline-flex items-center gap-1.5 {{ $isPeriodLocked ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300' : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-navy dark:hover:border-white/30' }}">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                @if ($isPeriodLocked)
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z"/>
+                                @else
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                                @endif
+                            </svg>
+                            <span>{{ $isPeriodLocked ? ($isEn ? 'Unlock Period' : 'Buka Kunci') : ($isEn ? 'Lock Period' : 'Kunci Periode') }}</span>
                         </button>
                     @endif
                 @endif
@@ -488,11 +504,48 @@
         </div>
     @endif
 
-    {{-- UNGGAH: laporannya sudah ditentukan oleh halaman ini --}}
+    {{-- UNGGAH: alur 2 langkah terstruktur (Pilih File -> Periksa & Terbitkan) --}}
     @if ($canUploadType)
         <div data-pp-panel="upload" class="pp-subtab-panel {{ $defaultSubtab === 'upload' ? '' : 'hidden' }}">
-                <input type="radio" name="pp-report-type" class="sr-only" tabindex="-1" aria-hidden="true" value="{{ $pmsType->value }}" data-pp-report-type data-label="{{ $pmsType->label($locale ?? 'id') }}" checked>
-                <div class="{{ $ppCard }} p-4 sm:p-5 space-y-4 min-w-0">
+            <input type="radio" name="pp-report-type" class="sr-only" tabindex="-1" aria-hidden="true" value="{{ $pmsType->value }}" data-pp-report-type data-label="{{ $pmsType->label($locale ?? 'id') }}" checked>
+            <div class="{{ $ppCard }} overflow-hidden min-w-0">
+                {{-- Header & Stepper 2 Langkah --}}
+                <div class="px-4 sm:px-5 py-4 border-b border-slate-100 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    @foreach ($uploadReports->where('report_type', $pmsType->value) as $report)
+                        <div data-pp-report-head="{{ $report['report_type'] }}" class="min-w-0">
+                            <h3 class="text-sm font-heading font-extrabold text-navy dark:text-white">{{ $report['label'] }}</h3>
+                            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                {{ $report['description'] }} · {{ $report['periodic'] ? ($isEn ? '1 file per month' : '1 file per bulan') : ($isEn ? '1 file per date (multi-file supported)' : '1 file per tanggal (bisa banyak sekaligus)') }}
+                            </p>
+                        </div>
+                    @endforeach
+
+                    <ol class="flex items-center gap-2 text-2xs font-semibold shrink-0" aria-label="{{ $isEn ? 'Upload steps' : 'Langkah unggah' }}">
+                        <li data-pp-step="1" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-navy text-white transition">
+                            <span data-pp-step-num class="w-4 h-4 rounded-full bg-white/20 inline-flex items-center justify-center font-mono-num text-[10px]">1</span>
+                            <span>{{ $isEn ? 'Select File' : 'Pilih File' }}</span>
+                        </li>
+                        <span class="w-4 h-px bg-slate-200 dark:bg-white/15" aria-hidden="true"></span>
+                        <li data-pp-step="2" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-white/5 text-slate-400 transition">
+                            <span data-pp-step-num class="w-4 h-4 rounded-full bg-slate-200/80 dark:bg-white/10 inline-flex items-center justify-center font-mono-num text-[10px]">2</span>
+                            <span>{{ $isEn ? 'Verify & Publish' : 'Periksa & Terbitkan' }}</span>
+                        </li>
+                    </ol>
+                </div>
+
+                <div class="p-4 sm:p-5 space-y-4">
+                    @if ($isPeriodLocked ?? false)
+                        <div class="rounded-xl border border-rose-200 dark:border-rose-400/30 bg-rose-50/80 dark:bg-rose-500/10 px-4 py-3 text-xs text-crimson-dark dark:text-rose-200 flex items-start gap-2.5">
+                            <svg class="w-4 h-4 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                            <div>
+                                <span class="font-bold">{{ $isEn ? 'Period Locked:' : 'Periode Terkunci (Tutup Buku):' }}</span>
+                                {{ $isEn
+                                    ? ($dataCompleteness['month_label'] ?? '').' is currently closed. Files dated in this month will be rejected until unlocked by GM / IT Admin.'
+                                    : 'Bulan '.($dataCompleteness['month_label'] ?? '').' sedang dikunci. File dengan tanggal di bulan ini akan ditolak sampai dibuka oleh GM / IT Admin.' }}
+                            </div>
+                        </div>
+                    @endif
+
                     @if (request()->boolean('replace') && auth()->user()->isItAdmin())
                         <div class="rounded-xl border border-amber-200 dark:border-amber-400/30 bg-amber-50/80 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
                             <span class="font-bold">{{ $isEn ? 'Replace Published Document (IT Admin)' : 'Mode Ganti Dokumen Terbit (Khusus IT Admin)' }}:</span>
@@ -501,62 +554,65 @@
                                 : 'Unggah file Excel pengganti untuk tanggal/periode yang sama. Versi terbit sebelumnya otomatis diarsipkan (Superseded) dan dicatat di Audit Trail.' }}
                         </div>
                     @endif
-                    <p class="text-xs font-extrabold text-navy dark:text-white">1. {{ $isEn ? 'Choose the Excel file from Power Pro' : 'Pilih file Excel dari Power Pro' }}</p>
-                    @foreach ($uploadReports->where('report_type', $pmsType->value) as $report)
-                        <div data-pp-report-head="{{ $report['report_type'] }}">
-                            <h3 class="text-sm font-heading font-extrabold text-navy dark:text-white">{{ $report['label'] }}</h3>
-                            <p class="text-xs text-slate-500 dark:text-slate-400">
-                                {{ $report['description'] }} · {{ $report['periodic'] ? ($isEn ? 'one file per month' : 'satu file per bulan') : ($isEn ? 'one file per date, several dates at once are fine' : 'satu file per tanggal, boleh beberapa tanggal sekaligus') }}
-                            </p>
-                        </div>
-                    @endforeach
 
                     @php
                         $acceptAttr = collect($pmsType->allowedExtensions())->map(fn (string $ext) => '.'.ltrim($ext, '.'))->implode(',');
                         $extHint = collect($pmsType->allowedExtensions())->map(fn (string $ext) => '.'.strtoupper($ext))->implode(' / ');
                     @endphp
+                    <input type="file" data-pp-role="file-input" class="hidden" multiple accept="{{ $acceptAttr }}">
+
+                    {{-- Dropzone Utama (otomatis mengecil saat file sudah masuk pratinjau) --}}
                     <div data-pp-role="dropzone" tabindex="0" role="button"
-                        class="rounded-xl border-2 border-dashed border-slate-300 dark:border-white/20 bg-slate-50/70 dark:bg-white/[0.02] hover:border-crimson hover:bg-crimson/[0.03] transition px-4 py-10 text-center cursor-pointer">
-                        <input type="file" data-pp-role="file-input" class="sr-only" multiple accept="{{ $acceptAttr }}">
-                        <span class="mx-auto mb-3 flex w-11 h-11 items-center justify-center rounded-full bg-crimson/10 text-crimson-dark dark:text-rose-300" aria-hidden="true">
+                        class="rounded-xl border-2 border-dashed border-slate-300 dark:border-white/20 bg-slate-50/70 dark:bg-white/[0.02] hover:border-crimson hover:bg-crimson/[0.03] transition px-4 py-8 text-center cursor-pointer">
+                        <span data-pp-role="drop-icon" class="mx-auto mb-3 flex w-11 h-11 items-center justify-center rounded-full bg-crimson/10 text-crimson-dark dark:text-rose-300" aria-hidden="true">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
                         </span>
-                        <p class="text-sm text-slate-600 dark:text-slate-300">
-                            {{ $isEn ? 'Drop' : 'Seret file' }} <span data-pp-role="drop-label" class="font-bold text-navy dark:text-white">{{ $pmsType->label($locale ?? 'id') }}</span> ({{ $extHint }}) {{ $isEn ? 'files here, or' : 'ke sini, atau' }}
-                            <span class="font-bold text-crimson-dark dark:text-rose-300 underline">{{ $isEn ? 'choose a file' : 'pilih file' }}</span>
+                        <p data-pp-role="drop-copy" class="text-sm text-slate-700 dark:text-slate-200">
+                            {{ $isEn ? 'Drop' : 'Seret file' }} <span data-pp-role="drop-label" class="font-bold text-navy dark:text-white">{{ $pmsType->label($locale ?? 'id') }}</span> {{ $isEn ? 'here, or' : 'ke sini, atau' }}
+                            <span class="inline-flex items-center px-2.5 py-0.5 ml-1 rounded-lg bg-navy/10 dark:bg-white/10 font-bold text-navy dark:text-white text-xs">{{ $isEn ? 'Browse files' : 'Pilih file' }}</span>
+                        </p>
+                        <p data-pp-role="drop-hint" class="mt-2 text-2xs text-slate-400">
+                            {{ $isEn ? 'Format:' : 'Format:' }} <span class="font-mono-num font-semibold text-slate-500 dark:text-slate-300">{{ $extHint }}</span> · {{ $isEn ? 'Direct export from Power Pro PMS' : 'Ekspor langsung dari Power Pro PMS' }}
                         </p>
                     </div>
 
-                    <div data-pp-role="preview-loading" class="hidden flex items-center justify-center gap-2.5 py-4 text-xs font-semibold text-teal">
+                    <div data-pp-role="preview-loading" class="hidden flex items-center justify-center gap-2.5 py-6 text-xs font-semibold text-teal">
                         <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                             <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                             <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
                         </svg>
-                        <span>{{ $isEn ? 'Reading files...' : 'Membaca file...' }}</span>
+                        <span>{{ $isEn ? 'Reading & validating Power Pro files...' : 'Membaca & memvalidasi file Power Pro...' }}</span>
                     </div>
 
-                    <div data-pp-role="preview-area" class="hidden space-y-3">
-                        <p class="pt-3 border-t border-slate-100 dark:border-white/10 text-xs font-extrabold text-navy dark:text-white">2. {{ $isEn ? 'Check, then publish' : 'Periksa, lalu terbitkan' }}</p>
-                        <div class="flex items-center justify-between gap-2">
-                            <p data-pp-role="preview-meta" class="text-xs text-slate-500 dark:text-slate-400"></p>
-                            <button type="button" data-pp-role="clear-preview" class="shrink-0 text-xs font-semibold text-slate-500 hover:text-navy dark:hover:text-white underline cursor-pointer">
-                                {{ $isEn ? 'Reset' : 'Bersihkan' }}
+                    {{-- Langkah 2: Pratinjau, Validasi, & Aksi Terbitkan --}}
+                    <div data-pp-role="preview-area" class="hidden space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p data-pp-role="preview-meta" class="text-xs font-semibold text-navy dark:text-slate-200"></p>
+                            <button type="button" data-pp-role="add-more-files" class="text-xs font-semibold text-teal hover:underline cursor-pointer">
+                                + {{ $isEn ? 'Choose different files' : 'Pilih file lain' }}
                             </button>
                         </div>
 
                         <div data-pp-role="preview-list" class="space-y-3"></div>
 
-                        <div data-pp-role="commit-bar" class="hidden flex flex-col sm:flex-row-reverse sm:items-center sm:justify-end gap-3 pt-3 border-t border-slate-100 dark:border-white/10">
+                        <div data-pp-role="commit-bar" class="hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-white/10">
                             <p class="text-2xs text-slate-500 dark:text-slate-400">
-                                {{ $isEn ? 'Re-uploading the same date/period replaces the previous version.' : 'Unggah ulang tanggal/periode yang sama menggantikan versi sebelumnya.' }}
+                                {{ $isEn ? 'Existing reports on the same date/period are automatically archived as previous versions.' : 'Laporan pada tanggal/periode yang sama otomatis diarsipkan sebagai versi sebelumnya.' }}
                             </p>
-                            <button type="button" data-pp-role="commit-publish"
-                                class="shrink-0 px-5 py-2 rounded-lg exec-brand-btn text-xs font-bold hover:brightness-105 cursor-pointer disabled:opacity-60">
-                                {{ $isEn ? 'Publish Data' : 'Terbitkan Data' }}
-                            </button>
+                            <div class="flex items-center justify-end gap-2 shrink-0">
+                                <button type="button" data-pp-role="clear-preview"
+                                    class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 text-xs font-semibold text-slate-600 dark:text-slate-300 transition cursor-pointer">
+                                    {{ $isEn ? 'Cancel' : 'Batal' }}
+                                </button>
+                                <button type="button" data-pp-role="commit-publish"
+                                    class="px-5 py-2 rounded-xl exec-brand-btn text-xs font-bold hover:brightness-105 transition cursor-pointer disabled:opacity-50">
+                                    {{ $isEn ? 'Publish Data' : 'Terbitkan Data' }}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
+            </div>
         </div>
     @endif
 
@@ -694,6 +750,98 @@
                         ? 'IT Admin can always upload every report, and IT Admin uploads are always published immediately. Changes are saved instantly and logged in the Audit Trail.'
                         : 'IT Admin selalu bisa mengunggah semua laporan, dan unggahan oleh IT Admin selalu langsung terbit. Perubahan tersimpan otomatis dan tercatat di Audit Trail.' }}
                 </p>
+            </div>
+        </div>
+    @endif
+
+    @if (($user->isItAdmin() || $user->isGm()) && ($dataCompleteness ?? null))
+        {{-- Modal Konfirmasi Kunci / Buka Kunci Periode (Tutup Buku) --}}
+        <div id="modal-period-lock" class="hidden fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="period-lock-modal-title">
+            <div class="bg-white dark:bg-[#161F2E] border border-slate-200 dark:border-white/10 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100 dark:border-white/10 flex items-start justify-between gap-3">
+                    <div class="flex items-start gap-3 min-w-0">
+                        <span id="period-lock-icon-wrap" class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-rose-50 text-crimson-dark dark:bg-rose-500/15 dark:text-rose-300">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path id="period-lock-icon-path" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                            </svg>
+                        </span>
+                        <div class="min-w-0">
+                            <h3 id="period-lock-modal-title" class="text-sm font-heading font-extrabold text-navy dark:text-white leading-snug">
+                                {{ $isEn ? 'Lock Period (Close Books)' : 'Kunci Periode (Tutup Buku)' }}
+                            </h3>
+                            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                                {{ $isEn ? 'Period:' : 'Periode:' }}
+                                <span id="period-lock-period-label" class="font-semibold text-navy dark:text-slate-200">{{ $dataCompleteness['month_label'] }}</span>
+                                <span id="period-lock-period-code" class="font-mono-num text-2xs text-slate-400">({{ $dataCompleteness['month'] }})</span>
+                            </p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="closeModal('modal-period-lock')" class="p-1.5 rounded-lg text-slate-400 hover:text-navy dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer" aria-label="{{ $isEn ? 'Close' : 'Tutup' }}">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                    </button>
+                </div>
+
+                <div class="p-5 space-y-4 text-xs">
+                    {{-- Penjelasan saat mengunci periode --}}
+                    <div id="period-lock-mode-lock" class="space-y-3">
+                        <div class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3.5 space-y-2 text-slate-600 dark:text-slate-300">
+                            <p class="font-semibold text-navy dark:text-white">
+                                {{ $isEn ? 'What happens when this period is locked:' : 'Dampak saat periode ini dikunci:' }}
+                            </p>
+                            <ul class="space-y-1.5 list-disc pl-4 leading-relaxed">
+                                <li>{{ $isEn ? 'No new uploads, replacements, or deletions of PMS reports are allowed for this month.' : 'Tidak ada unggah baru, penimpaan, atau penghapusan laporan PMS di bulan ini.' }}</li>
+                                <li>{{ $isEn ? 'Published reports remain readable, printable, and exportable (Excel/PDF).' : 'Laporan yang sudah terbit tetap dapat dibaca, dicetak, dan diunduh (Excel/PDF).' }}</li>
+                                <li>{{ $isEn ? 'Logged in the Audit Trail. Only GM or IT Admin can unlock it again.' : 'Tercatat di Audit Trail. Hanya GM atau IT Admin yang dapat membuka kunci kembali.' }}</li>
+                            </ul>
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <label for="period-lock-note" class="block text-xs font-semibold text-navy dark:text-slate-200">
+                                {{ $isEn ? 'Closing Note (optional)' : 'Catatan Tutup Buku (opsional)' }}
+                            </label>
+                            <input type="text" id="period-lock-note" maxlength="255"
+                                placeholder="{{ $isEn ? 'e.g. Monthly closing after Finance reconciliation' : 'Contoh: Tutup buku bulanan setelah rekonsiliasi Finance' }}"
+                                class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0F172A] text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-crimson/25 focus:border-crimson">
+                        </div>
+                    </div>
+
+                    {{-- Penjelasan saat membuka kunci periode --}}
+                    <div id="period-lock-mode-unlock" class="hidden space-y-3">
+                        <div id="period-lock-meta-box" class="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3.5 space-y-1.5 text-slate-600 dark:text-slate-300">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-slate-500">{{ $isEn ? 'Locked by' : 'Dikunci oleh' }}</span>
+                                <span id="period-lock-meta-by" class="font-semibold text-navy dark:text-white">-</span>
+                            </div>
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-slate-500">{{ $isEn ? 'Locked at' : 'Waktu kunci' }}</span>
+                                <span id="period-lock-meta-at" class="font-mono-num text-navy dark:text-slate-200">-</span>
+                            </div>
+                            <div id="period-lock-meta-note-row" class="hidden pt-1.5 border-t border-slate-200/70 dark:border-white/10">
+                                <span class="block text-2xs text-slate-500">{{ $isEn ? 'Closing note' : 'Catatan tutup buku' }}</span>
+                                <p id="period-lock-meta-note" class="mt-0.5 text-navy dark:text-slate-200 font-medium"></p>
+                            </div>
+                        </div>
+
+                        <div class="rounded-xl border border-amber-200 dark:border-amber-400/30 bg-amber-50/80 dark:bg-amber-500/10 p-3.5 text-amber-900 dark:text-amber-200 leading-relaxed">
+                            {{ $isEn
+                                ? 'Unlocking this period will allow uploading, replacing, and deleting PMS reports for this month again. This action will be logged in the Audit Trail.'
+                                : 'Membuka kunci periode ini akan mengizinkan kembali unggah, penimpaan, dan penghapusan laporan PMS untuk bulan ini. Aksi ini tercatat di Audit Trail.' }}
+                        </div>
+                    </div>
+
+                    <p id="period-lock-error" class="hidden text-xs font-semibold text-crimson-dark dark:text-rose-300"></p>
+                </div>
+
+                <div class="px-5 py-3.5 bg-slate-50/80 dark:bg-white/[0.02] border-t border-slate-100 dark:border-white/10 flex items-center justify-end gap-2">
+                    <button type="button" onclick="closeModal('modal-period-lock')"
+                        class="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer">
+                        {{ $isEn ? 'Cancel' : 'Batal' }}
+                    </button>
+                    <button type="button" id="period-lock-submit"
+                        class="px-4 py-2 rounded-xl bg-crimson hover:bg-crimson-dark text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50">
+                        {{ $isEn ? 'Lock Period' : 'Kunci Periode' }}
+                    </button>
+                </div>
             </div>
         </div>
     @endif

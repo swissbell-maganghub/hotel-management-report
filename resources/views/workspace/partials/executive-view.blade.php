@@ -114,7 +114,7 @@
     ];
 @endphp
 
-<div class="space-y-7" data-own-kpis data-exec-logo="{{ asset('images/swissbel-icon.png') }}">
+<div class="space-y-7" data-own-kpis data-exec-logo="{{ asset('images/swissbel-icon.png') }}" data-exec-intro="{{ session()->pull('exec_intro_pending') ? '1' : '0' }}">
     {{-- ===================================================================== --}}
     {{-- HEADER RINGAN: Sapaan, Status Singkat, 1 Navigator Tanggal & Cetak    --}}
     {{-- ===================================================================== --}}

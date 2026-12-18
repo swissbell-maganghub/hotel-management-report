@@ -571,7 +571,7 @@
         <!-- Main Executive Content -->
         <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
             <!-- Tab Panels -->
-            <section id="tab-panel-home" class="workspace-panel {{ $activeTab === 'home' ? '' : 'hidden' }}">
+            <section id="tab-panel-home" data-home-intro="{{ ($activeTab === 'home' && session()->pull('home_intro_pending')) ? '1' : '0' }}" class="workspace-panel {{ $activeTab === 'home' ? '' : 'hidden' }}">
                 @include('workspace.partials.tab-home')
             </section>
 

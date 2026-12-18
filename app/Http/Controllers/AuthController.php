@@ -47,7 +47,7 @@ class AuthController extends Controller
             'last_login_at' => now(),
             'last_login_ip' => $request->ip(),
         ]);
-        session(['locale' => $user->locale ?: 'id']);
+        session(['locale' => $user->locale ?: 'id', 'home_intro_pending' => true, 'exec_intro_pending' => true]);
         AuditLog::record($user, 'auth.login_as', 'Auth', "Login testing sebagai {$user->name} ({$user->roleLabel()}).");
 
         return redirect()->route('workspace.index');
@@ -87,7 +87,7 @@ class AuthController extends Controller
             'last_login_at' => now(),
             'last_login_ip' => $request->ip(),
         ]);
-        session(['locale' => $user->locale ?: 'id']);
+        session(['locale' => $user->locale ?: 'id', 'home_intro_pending' => true, 'exec_intro_pending' => true]);
         AuditLog::record($user, 'auth.login', 'Auth', "Login berhasil sebagai {$user->roleLabel()}.");
 
         return redirect()->intended(route('workspace.index'));

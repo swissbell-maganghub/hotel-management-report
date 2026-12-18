@@ -11357,6 +11357,127 @@ function initWorkspace() {
         }
     }
 
+    // Period Locking Modal (Tutup Buku): aktif di semua halaman PMS Report (termasuk dashboard semua laporan).
+    (function initPeriodLockModal() {
+        const modal = document.getElementById('modal-period-lock');
+        const triggers = Array.from(document.querySelectorAll('[data-pp-period-lock]'));
+        if (!modal || triggers.length === 0) return;
+
+        const titleEl = document.getElementById('period-lock-modal-title');
+        const labelEl = document.getElementById('period-lock-period-label');
+        const codeEl = document.getElementById('period-lock-period-code');
+        const iconWrap = document.getElementById('period-lock-icon-wrap');
+        const iconPath = document.getElementById('period-lock-icon-path');
+        const lockBox = document.getElementById('period-lock-mode-lock');
+        const unlockBox = document.getElementById('period-lock-mode-unlock');
+        const noteInput = document.getElementById('period-lock-note');
+        const metaBy = document.getElementById('period-lock-meta-by');
+        const metaAt = document.getElementById('period-lock-meta-at');
+        const metaNoteRow = document.getElementById('period-lock-meta-note-row');
+        const metaNote = document.getElementById('period-lock-meta-note');
+        const errEl = document.getElementById('period-lock-error');
+        const submitBtn = document.getElementById('period-lock-submit');
+
+        const LOCK_SVG = 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z';
+        const UNLOCK_SVG = 'M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z';
+
+        let activeCfg = null;
+
+        triggers.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const isLocked = btn.dataset.ppLocked === '1';
+                activeCfg = {
+                    month: btn.dataset.ppPeriodLock,
+                    label: btn.dataset.ppPeriodLabel || btn.dataset.ppPeriodLock,
+                    isLocked,
+                    lockUrl: btn.dataset.ppLockUrl,
+                    unlockUrl: btn.dataset.ppUnlockUrl,
+                };
+
+                if (labelEl) labelEl.textContent = activeCfg.label;
+                if (codeEl) codeEl.textContent = `(${activeCfg.month})`;
+                if (errEl) {
+                    errEl.textContent = '';
+                    errEl.classList.add('hidden');
+                }
+
+                if (isLocked) {
+                    if (titleEl) titleEl.textContent = IS_EN ? 'Unlock Period' : 'Buka Kunci Periode';
+                    iconPath?.setAttribute('d', UNLOCK_SVG);
+                    if (iconWrap) iconWrap.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
+                    lockBox?.classList.add('hidden');
+                    unlockBox?.classList.remove('hidden');
+                    if (metaBy) metaBy.textContent = btn.dataset.ppLockedBy || '-';
+                    if (metaAt) metaAt.textContent = btn.dataset.ppLockedAt || '-';
+                    const savedNote = (btn.dataset.ppLockNote || '').trim();
+                    if (metaNoteRow && metaNote) {
+                        metaNote.textContent = savedNote;
+                        metaNoteRow.classList.toggle('hidden', savedNote === '');
+                    }
+                    if (submitBtn) {
+                        submitBtn.textContent = IS_EN ? 'Unlock Period' : 'Buka Kunci';
+                        submitBtn.className = 'px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50';
+                    }
+                } else {
+                    if (titleEl) titleEl.textContent = IS_EN ? 'Lock Period (Close Books)' : 'Kunci Periode (Tutup Buku)';
+                    iconPath?.setAttribute('d', LOCK_SVG);
+                    if (iconWrap) iconWrap.className = 'w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-rose-50 text-crimson-dark dark:bg-rose-500/15 dark:text-rose-300';
+                    lockBox?.classList.remove('hidden');
+                    unlockBox?.classList.add('hidden');
+                    if (noteInput) noteInput.value = '';
+                    if (submitBtn) {
+                        submitBtn.textContent = IS_EN ? 'Lock Period' : 'Kunci Periode';
+                        submitBtn.className = 'px-4 py-2 rounded-xl bg-crimson hover:bg-crimson-dark text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50';
+                    }
+                }
+
+                window.openModal('modal-period-lock');
+                if (!isLocked) setTimeout(() => noteInput?.focus(), 60);
+            });
+        });
+
+        submitBtn?.addEventListener('click', async () => {
+            if (!activeCfg) return;
+            submitBtn.disabled = true;
+            const prevLabel = submitBtn.textContent;
+            submitBtn.textContent = IS_EN ? 'Processing...' : 'Memproses...';
+            if (errEl) errEl.classList.add('hidden');
+
+            try {
+                const res = await fetch(activeCfg.isLocked ? activeCfg.unlockUrl : activeCfg.lockUrl, {
+                    method: activeCfg.isLocked ? 'DELETE' : 'POST',
+                    headers: { 'X-CSRF-TOKEN': CSRF_TOKEN, 'Content-Type': 'application/json', Accept: 'application/json' },
+                    body: activeCfg.isLocked
+                        ? undefined
+                        : JSON.stringify({
+                            period_month: activeCfg.month,
+                            note: (noteInput?.value || '').trim() || null,
+                        }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    if (errEl) {
+                        errEl.textContent = extractErrorMessage(data, IS_EN ? 'Could not update period lock.' : 'Gagal memperbarui kunci periode.');
+                        errEl.classList.remove('hidden');
+                    }
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = prevLabel;
+                    return;
+                }
+                window.showToast(data.message || (IS_EN ? 'Period lock updated.' : 'Status kunci periode diperbarui.'), 'success');
+                window.closeModal('modal-period-lock');
+                window.location.reload();
+            } catch {
+                if (errEl) {
+                    errEl.textContent = T.networkError;
+                    errEl.classList.remove('hidden');
+                }
+                submitBtn.disabled = false;
+                submitBtn.textContent = prevLabel;
+            }
+        });
+    })();
+
     const initialTab = boot.activeTab || 'home';
     // Pustaka GSAP hanya dimuat saat membuka Main Navigation atau Executive Dashboard.
     if (initialTab === 'home') import('./main-nav').then((m) => m.initMainNav());

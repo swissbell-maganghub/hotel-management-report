@@ -68,6 +68,40 @@ function setupDial(dial) {
     });
 }
 
+function playHomeLoginEntrance() {
+    const panel = document.getElementById('tab-panel-home');
+    if (!panel || panel.dataset.homeIntro !== '1' || prefersReducedMotion()) return;
+
+    const bar = document.createElement('div');
+    bar.setAttribute('aria-hidden', 'true');
+    bar.className = 'exec-no-print fixed top-0 left-0 right-0 h-[3px] z-[80] pointer-events-none origin-left';
+    bar.style.background = 'linear-gradient(90deg, #0F2942 0%, #EF4E31 55%, #F59E0B 100%)';
+    document.body.appendChild(bar);
+    gsap.timeline({ onComplete: () => bar.remove() })
+        .fromTo(bar, { scaleX: 0, opacity: 1 }, { scaleX: 1, duration: 0.7, ease: 'expo.out' })
+        .to(bar, { opacity: 0, duration: 0.35, ease: 'power2.out' }, '+=0.15');
+
+    const root = panel.querySelector('[data-main-nav]');
+    if (!root) return;
+
+    const banner = root.querySelector(':scope > section');
+    const tiles = Array.from(root.querySelectorAll('section button, section a'));
+
+    const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
+    if (banner) {
+        tl.fromTo(banner, { y: -14, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.5, clearProps: 'transform,opacity,visibility' }, 0.04);
+    }
+    if (tiles.length) {
+        tl.fromTo(
+            tiles,
+            { y: 26, scale: 0.92, autoAlpha: 0 },
+            { y: 0, scale: 1, autoAlpha: 1, duration: 0.55, stagger: 0.04, ease: 'back.out(1.2)', clearProps: 'transform,opacity,visibility' },
+            0.12
+        );
+    }
+}
+
 export function initMainNav() {
     document.querySelectorAll('[data-dial]').forEach(setupDial);
+    playHomeLoginEntrance();
 }

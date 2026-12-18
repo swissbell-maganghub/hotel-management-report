@@ -91,35 +91,40 @@ class PowerProReconciliationService
         $summary = $parsed['summary'] ?? [];
         $checks = [];
 
-        if (isset($metrics['total_revenue'])) {
-            $importedTotal = (float) ($metrics['total_revenue']['today_val'] ?? 0);
-            $sourceTotal = (float) ($summary['total_revenue_today'] ?? $importedTotal);
+        if (isset($metrics['total_revenue'], $summary['total_revenue_today'])) {
             $checks[] = $this->makeCheck(
                 'drr_total_revenue',
-                'Total Revenue Hari Ini',
-                'Today Total Revenue',
+                'Total Revenue Hari Ini (Excel vs Impor)',
+                'Today Total Revenue (Excel vs Imported)',
                 'money',
-                $sourceTotal,
-                $importedTotal,
+                (float) $summary['total_revenue_today'],
+                (float) ($metrics['total_revenue']['today_val'] ?? 0),
                 self::MONEY_TOLERANCE,
             );
         }
 
-        if (isset($metrics['total_fb_revenue'], $metrics['total_food_revenue'], $metrics['total_beverage_revenue'])) {
-            $fbTotal = (float) ($metrics['total_fb_revenue']['today_val'] ?? 0);
-            $partsSum = (float) ($metrics['total_food_revenue']['today_val'] ?? 0)
-                + (float) ($metrics['total_beverage_revenue']['today_val'] ?? 0);
-            if ($fbTotal > 0 && $partsSum > 0) {
-                $checks[] = $this->makeCheck(
-                    'drr_fb_sum',
-                    'Total F&B vs Food + Beverage',
-                    'F&B Total vs Food + Beverage',
-                    'money',
-                    $fbTotal,
-                    $partsSum,
-                    self::MONEY_TOLERANCE,
-                );
-            }
+        if (isset($metrics['total_room_revenue'], $summary['room_revenue_today'])) {
+            $checks[] = $this->makeCheck(
+                'drr_room_revenue',
+                'Total Room Revenue Hari Ini (Excel vs Impor)',
+                'Today Room Revenue (Excel vs Imported)',
+                'money',
+                (float) $summary['room_revenue_today'],
+                (float) ($metrics['total_room_revenue']['today_val'] ?? 0),
+                self::MONEY_TOLERANCE,
+            );
+        }
+
+        if (isset($summary['metrics_count'])) {
+            $checks[] = $this->makeCheck(
+                'drr_metrics_count',
+                'Jumlah Baris Metrik (Excel vs Impor)',
+                'Metric Row Count (Excel vs Imported)',
+                'count',
+                (float) $summary['metrics_count'],
+                (float) count($parsed['metrics'] ?? []),
+                self::COUNT_TOLERANCE,
+            );
         }
 
         return $checks;
@@ -132,26 +137,43 @@ class PowerProReconciliationService
     private function validateRs(array $parsed): array
     {
         $metrics = $this->indexMetrics($parsed['metrics'] ?? []);
+        $summary = $parsed['summary'] ?? [];
         $checks = [];
 
-        if (isset($metrics['available_room'], $metrics['room_sold'], $metrics['vacant_room'])) {
-            $available = (float) ($metrics['available_room']['today_val'] ?? 0);
-            $accounted = (float) ($metrics['room_sold']['today_val'] ?? 0)
-                + (float) ($metrics['vacant_room']['today_val'] ?? 0)
-                + (float) ($metrics['complimentary']['today_val'] ?? 0)
-                + (float) ($metrics['house_use']['today_val'] ?? 0);
+        if (isset($metrics['total_room_revenue'], $summary['room_revenue_gross_today'])) {
+            $checks[] = $this->makeCheck(
+                'rs_room_revenue',
+                'Total Room Revenue Hari Ini (Excel vs Impor)',
+                'Today Room Revenue (Excel vs Imported)',
+                'money',
+                (float) $summary['room_revenue_gross_today'],
+                (float) ($metrics['total_room_revenue']['today_val'] ?? 0),
+                self::MONEY_TOLERANCE,
+            );
+        }
 
-            if ($available > 0) {
-                $checks[] = $this->makeCheck(
-                    'rs_room_balance',
-                    'Kamar Tersedia vs (Terjual + Kosong + Comp + HU)',
-                    'Available Rooms vs (Sold + Vacant + Comp + HU)',
-                    'count',
-                    $available,
-                    $accounted,
-                    self::COUNT_TOLERANCE,
-                );
-            }
+        if (isset($metrics['room_sold'], $summary['room_sold_today'])) {
+            $checks[] = $this->makeCheck(
+                'rs_room_sold',
+                'Room Sold Hari Ini (Excel vs Impor)',
+                'Today Room Sold (Excel vs Imported)',
+                'count',
+                (float) $summary['room_sold_today'],
+                (float) ($metrics['room_sold']['today_val'] ?? 0),
+                self::COUNT_TOLERANCE,
+            );
+        }
+
+        if (isset($summary['metrics_count'])) {
+            $checks[] = $this->makeCheck(
+                'rs_metrics_count',
+                'Jumlah Baris Metrik (Excel vs Impor)',
+                'Metric Row Count (Excel vs Imported)',
+                'count',
+                (float) $summary['metrics_count'],
+                (float) count($parsed['metrics'] ?? []),
+                self::COUNT_TOLERANCE,
+            );
         }
 
         return $checks;
